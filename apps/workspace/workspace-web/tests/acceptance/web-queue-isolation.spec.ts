@@ -347,7 +347,9 @@ test('WEB-A09: three authenticated tenants isolate queue capacity from physical 
             await expect(a.getByRole('alert')).toContainText(
                 '当前账号的任务队列已满。等一个排队任务开始后再提交。',
             );
-            await expect(a.getByLabel('任务要求')).toHaveValue('noop');
+            await expect(
+                a.getByRole('textbox', { name: '任务要求' }),
+            ).toHaveText('noop');
             await expect(
                 a.getByRole('button', { name: '发送要求', exact: true }),
             ).toBeEnabled();
