@@ -107,8 +107,8 @@ function Composer({ account }: { account: string }) {
         submit.mutate(pending);
     }
     return (
-        <main className="mx-auto max-w-4xl space-y-8 px-5 py-12">
-            <div className="space-y-2 text-center">
+        <main className="workspace-home mx-auto max-w-4xl space-y-6 px-5">
+            <div className="space-y-2">
                 <h1 className="text-3xl font-semibold tracking-tight">
                     今天想让 Bento 做什么？
                 </h1>
@@ -119,10 +119,7 @@ function Composer({ account }: { account: string }) {
             {projects.error && (
                 <Notice message={errorMessage(projects.error)} />
             )}
-            <form
-                onSubmit={send}
-                className="space-y-3 rounded-2xl border border-zinc-200 p-4 shadow-sm"
-            >
+            <form onSubmit={send} className="workspace-surface space-y-3 p-5">
                 <label>
                     任务要求
                     <textarea
@@ -193,7 +190,10 @@ function Composer({ account }: { account: string }) {
                     </p>
                 )}
             </form>
-            <section aria-label="最近任务" className="space-y-2">
+            <section
+                aria-label="最近任务"
+                className="workspace-surface space-y-2 p-5"
+            >
                 <h2 className="text-lg font-semibold">最近任务</h2>
                 {runs.error && <Notice message={errorMessage(runs.error)} />}
                 {selected && runs.isPending && (
