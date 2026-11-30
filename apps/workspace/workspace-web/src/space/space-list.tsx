@@ -34,7 +34,7 @@ export function SpaceList() {
         create.mutate(payload);
     }
     return (
-        <section className="space-y-3 rounded-xl border border-zinc-200 p-5">
+        <section className="space-y-3 workspace-surface p-5">
             <h2 className="text-lg font-semibold">云端空间</h2>
             <p className="text-sm text-zinc-600">
                 已用 {((saved + reserved) / 1e6).toFixed(2)} / {quota / 1e6}{' '}
