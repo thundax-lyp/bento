@@ -17,9 +17,7 @@ export function Button({
         <Component
             className={
                 'inline-flex min-h-10 items-center justify-center rounded-lg border px-3.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 ' +
-                (primary
-                    ? 'border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-700 '
-                    : 'border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-100 ') +
+                (primary ? 'workspace-primary ' : 'workspace-secondary ') +
                 className
             }
             {...props}

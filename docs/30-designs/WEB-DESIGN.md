@@ -17,8 +17,8 @@
 │   └── 账号操作：退出、重新认证与注销
 ├── 密码开发入口 /login、/register
 └── 工作台 Workbench
-    ├── 导航与账号栏
-    │   ├── 对话、任务、Workspace
+    ├── 可收起导航与账号栏
+    │   ├── 新建任务、任务、Workspace
     │   └── 当前账号、账号设置与退出
     ├── 对话首页 Dashboard /
     │   ├── TaskComposer：创建空白任务

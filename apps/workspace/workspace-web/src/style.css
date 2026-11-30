@@ -2,7 +2,9 @@
 
 @layer base {
     body {
-        @apply bg-white font-sans text-zinc-900;
+        @apply font-sans antialiased;
+        color: #252237;
+        background: #f7f6fa;
     }
 
     label {
@@ -14,4 +16,127 @@
     textarea {
         @apply rounded-lg border border-zinc-300 bg-white p-2.5 focus-visible:outline-2 focus-visible:outline-offset-2;
     }
+}
+
+/* DSH Web's browser layout uses a 280px sidebar and a 56px collapsed rail.
+   Keep this shell independent of DSH Host and Bento account state. */
+.workbench-frame {
+    --workbench-sidebar-width: 280px;
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: var(--workbench-sidebar-width) minmax(0, 1fr);
+}
+
+.workbench-sidebar {
+    @apply self-start overflow-y-auto border-r p-4;
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    border-color: #e4e0ed;
+    background: #f0edf6;
+}
+
+.workbench-sidebar-header {
+    @apply mb-5 flex items-center justify-between gap-2;
+}
+
+.workbench-sidebar-toggle {
+    @apply grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg text-zinc-700 hover:bg-zinc-200 focus-visible:outline-2;
+}
+
+.workbench-frame[data-sidebar='false'] {
+    --workbench-sidebar-width: 56px;
+
+    .workbench-sidebar {
+        padding: 0.5rem;
+    }
+
+    .workbench-brand,
+    .workbench-navigation {
+        display: none;
+    }
+}
+
+@media (width < 768px) {
+    .workbench-frame {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+    }
+
+    .workbench-sidebar {
+        @apply border-r-0 border-b;
+        position: static;
+        height: auto;
+    }
+
+    .workbench-sidebar-header {
+        margin-bottom: 0;
+    }
+
+    .workbench-frame[data-sidebar='true'] .workbench-navigation {
+        margin-top: 0.5rem;
+    }
+}
+
+.workspace-surface {
+    border: 1px solid #e5e1ed;
+    border-radius: 1rem;
+    background: #fff;
+    box-shadow: 0 2px 5px rgb(36 20 73 / 4%);
+}
+
+.workspace-primary {
+    border-color: #55418a;
+    background: #55418a;
+    color: white;
+}
+
+.workspace-primary:hover:not(:disabled) {
+    background: #453270;
+}
+
+.workspace-secondary {
+    border-color: #ddd7e9;
+    background: white;
+    color: #352750;
+}
+
+.workspace-secondary:hover:not(:disabled) {
+    background: #f1edf7;
+}
+
+.workbench-link {
+    @apply block rounded-lg px-3 py-2.5 text-sm font-medium;
+    color: #443b59;
+}
+
+.workbench-link:hover,
+.workbench-link-active {
+    background: #e6dff3;
+    color: #402b72;
+}
+
+.workbench-brand {
+    @apply px-2 tracking-tight;
+    color: #34234f;
+}
+
+.workbench-topbar {
+    @apply flex min-h-15 flex-wrap items-center justify-between gap-2 border-b px-5 py-2 md:px-8;
+    border-color: #e9e4ef;
+    background: #faf9fc;
+}
+
+.workbench-account {
+    @apply max-w-full rounded-full px-3 py-1.5 font-medium break-all hover:underline;
+    background: #eee9f6;
+    color: #49336e;
+}
+
+.workspace-home {
+    padding-block: clamp(2.5rem, 8vh, 6rem);
+}
+
+.workspace-auth-page {
+    background: radial-gradient(ellipse at top left, #e8dff8, #f7f6fa 64%);
 }
