@@ -47,8 +47,13 @@ async function createTask(page: Page, name: string) {
     return { id: task.id, root };
 }
 
-async function submit(page: Page, root: string, prompt: string) {
-    await page.getByLabel('任务要求').fill(prompt);
+async function submit(
+    page: Page,
+    root: string,
+    prompt: string,
+    label = '任务要求',
+) {
+    await page.getByLabel(label).fill(prompt);
     const accepting = page.waitForResponse(
         (response) =>
             new URL(response.url()).pathname === root + '/runs' &&
@@ -61,7 +66,11 @@ async function submit(page: Page, root: string, prompt: string) {
     return root + '/runs/' + run.id;
 }
 
-async function verifyPatch(page: Page, path: string, empty: boolean) {
+async function verifyPatch(
+    page: Page,
+    path: string,
+    empty: boolean | { cumulative: boolean; incremental: boolean },
+) {
     await expect(page.getByRole('link', { name: '下载 diff' })).toBeVisible();
     const { result } = await get<{ result: TaskResult }>(
         page,
@@ -70,6 +79,7 @@ async function verifyPatch(page: Page, path: string, empty: boolean) {
     expect(result.runId).toBe(path.split('/').at(-1));
     expect(result.version).toBe(1);
     for (const view of ['cumulative', 'incremental'] as const) {
+        const emptyView = typeof empty === 'boolean' ? empty : empty[view];
         await page.getByLabel('补丁范围').selectOption(view);
         const previewURL = path + '/results/1/diff?view=' + view;
         const download = page.getByRole('link', { name: '下载 diff' });
@@ -80,12 +90,12 @@ async function verifyPatch(page: Page, path: string, empty: boolean) {
         const response = await page.request.get(previewURL);
         expect(response.status()).toBe(200);
         const bytes = await response.body();
-        expect(bytes.length === 0).toBe(empty);
+        expect(bytes.length === 0).toBe(emptyView);
         expect(bytes.toString()).not.toContain(privateCanary);
         expect(createHash('sha256').update(bytes).digest('hex')).toBe(
             result[`${view}Sha256`],
         );
-        if (empty)
+        if (emptyView)
             await expect(
                 page.getByText('这次任务没有文件变更。'),
             ).toBeVisible();
@@ -124,26 +134,31 @@ async function verifyUnavailable(page: Page, path: string) {
     }
 }
 
-test('WEB-06-02 / WEB-08-04 production HTTP, persisted results and Chromium with synthetic Worker', async ({
-    page,
-}) => {
+async function login(page: Page, account: string) {
     const password = randomUUID();
     await page.goto('/login');
     await page.getByRole('link', { name: '使用邀请码注册' }).click();
     const registration = page.locator('form').filter({
         has: page.getByRole('heading', { name: '受邀注册', exact: true }),
     });
-    await registration.getByLabel('账号').fill('demo');
+    await registration.getByLabel('账号').fill(account);
     await registration.getByLabel('邀请码').fill('demo-invite');
     await registration.getByLabel('新密码').fill(password);
     await registration
         .getByRole('button', { name: '注册', exact: true })
         .click();
     await expect(page).toHaveURL(/\/login(?:\?|$)/);
-    await page.getByLabel('账号').fill('demo');
+    await page.getByLabel('账号').fill(account);
     await page.getByLabel('密码', { exact: true }).fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await expect(page.getByLabel('任务名称')).toBeVisible();
+}
+
+test('WEB-06-02 / WEB-08-04 production HTTP, persisted results and Chromium with synthetic Worker', async ({
+    page,
+    browser,
+}) => {
+    await login(page, 'demo');
 
     const changed = await createTask(page, '非空补丁');
     const changedPath = await submit(page, changed.root, 'terminal-nonempty');
@@ -151,6 +166,41 @@ test('WEB-06-02 / WEB-08-04 production HTTP, persisted results and Chromium with
     expect((await get<{ run: TaskRun }>(page, changedPath)).run.status).toBe(
         'succeeded',
     );
+
+    await page.reload();
+    await expect(
+        page.getByText('terminal-nonempty', { exact: true }),
+    ).toBeVisible();
+    const followUp = await submit(page, changed.root, 'noop', '后续要求');
+    await expect(page).toHaveURL(
+        '/tasks/' + changed.id + '?run=' + followUp.split('/').at(-1),
+    );
+    await expect
+        .poll(
+            async () =>
+                (await get<{ run: TaskRun }>(page, followUp)).run.status,
+        )
+        .toBe('succeeded');
+    await verifyPatch(page, followUp, { cumulative: false, incremental: true });
+
+    const guestContext = await browser.newContext();
+    try {
+        const guest = await guestContext.newPage();
+        await login(guest, 'guest');
+        await guest.goto('/tasks/' + changed.id);
+        await expect(
+            guest.getByRole('heading', { name: '任务不可访问' }),
+        ).toBeVisible();
+        for (const path of [
+            changed.root,
+            changed.root + '/events?after=0',
+            changedPath + '/results/1/diff?view=incremental&download=1',
+        ]) {
+            expect((await guest.request.get(path)).status()).toBe(404);
+        }
+    } finally {
+        await guestContext.close();
+    }
 
     const empty = await createTask(page, '空补丁');
     const emptyPath = await submit(page, empty.root, 'noop');

@@ -25,12 +25,9 @@ import {
     useParams,
     useSearchParams,
 } from 'react-router';
-import {
-    checkLabels,
-    retryReasonLabels,
-    taskEventLabels,
-    taskStatusLabel,
-} from '../labels.ts';
+import { retryReasonLabels, taskStatusLabel } from '../labels.ts';
+import { maxTaskPromptLength, TaskComposer } from './task-composer.tsx';
+import { TaskConversation } from './task-conversation.tsx';
 import { TaskRunResult } from './run-result.tsx';
 
 const errorMessage = (error: unknown) =>
@@ -55,6 +52,7 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
     const navigate = useNavigate();
     const [params] = useSearchParams();
     const [prompt, setPrompt] = useState('');
+    const [composerRevision, setComposerRevision] = useState(0);
     const [pendingSubmission, setPendingSubmission] = useState<string | null>(
         null,
     );
@@ -100,6 +98,7 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
         async onSuccess(run) {
             setPendingSubmission(null);
             setPrompt('');
+            setComposerRevision((revision) => revision + 1);
             await refresh();
             await navigate(taskUrl(id, run.id));
         },
@@ -194,7 +193,7 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
                     {last ? ' · ' + runLabels[last.status] : ''}
                 </p>
             </header>
-            <section className="space-y-2 rounded-xl border border-zinc-200 p-4">
+            <section className="space-y-2 workspace-surface p-4">
                 <h2 className="font-semibold">冻结输入</h2>
                 {data.sourceSpaceId ? (
                     <Link
@@ -288,29 +287,10 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
             {failures.map((error, index) => (
                 <Notice key={index} message={errorMessage(error)} />
             ))}
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-                <section className="space-y-3 rounded-xl border border-zinc-200 p-4">
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <section className="min-w-0 space-y-3 workspace-surface p-4">
                     <h2 className="font-semibold">任务记录</h2>
-                    <ol className="divide-y divide-zinc-200">
-                        {events.data?.map((event) => (
-                            <li key={event.id} className="py-2 text-sm">
-                                <p className="font-medium">
-                                    {taskEventLabels[event.kind]}
-                                </p>
-                                <p className="whitespace-pre-wrap break-words">
-                                    {event.text}
-                                </p>
-                                {event.check && (
-                                    <p>
-                                        {checkLabels[event.check.status]}
-                                        {event.check.output
-                                            ? ' · ' + event.check.output
-                                            : ''}
-                                    </p>
-                                )}
-                            </li>
-                        ))}
-                    </ol>
+                    <TaskConversation events={events.data ?? []} />
                     {last &&
                         [
                             'pending_approval',
@@ -342,31 +322,38 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
                         className="space-y-3"
                         onSubmit={(event) => {
                             event.preventDefault();
-                            if (canSend && prompt.trim() && !pending)
+                            if (
+                                canSend &&
+                                prompt.trim() &&
+                                prompt.length <= maxTaskPromptLength &&
+                                !pending
+                            )
                                 sending.mutate(prompt.trim());
                         }}
                     >
-                        <label>
-                            {last ? '后续要求' : '任务要求'}
-                            <textarea
-                                className={fieldClass}
-                                value={prompt}
-                                maxLength={8000}
-                                disabled={!canSend}
-                                onChange={(event) =>
-                                    setPrompt(event.target.value)
-                                }
-                            />
-                        </label>
+                        <TaskComposer
+                            key={composerRevision}
+                            label={last ? '后续要求' : '任务要求'}
+                            enabled={canSend}
+                            onChange={setPrompt}
+                        />
+                        {prompt.length > maxTaskPromptLength && (
+                            <Notice message="任务要求最多 8000 个字符。" />
+                        )}
                         <Button
                             primary
-                            disabled={!canSend || !prompt.trim() || pending}
+                            disabled={
+                                !canSend ||
+                                !prompt.trim() ||
+                                prompt.length > maxTaskPromptLength ||
+                                pending
+                            }
                         >
                             发送要求
                         </Button>
                     </form>
                 </section>
-                <section className="space-y-3 rounded-xl border border-zinc-200 p-4">
+                <section className="min-w-0 space-y-3 workspace-surface p-4">
                     <h2 className="font-semibold">执行与结果</h2>
                     {!!runs.data?.length && (
                         <label>
