@@ -28,10 +28,7 @@ export function AccountSettings() {
     return (
         <main className="mx-auto max-w-3xl space-y-5 px-5 py-10">
             <h1 className="text-2xl font-semibold">账号设置</h1>
-            <form
-                onSubmit={submit}
-                className="space-y-4 rounded-xl border border-zinc-200 p-5"
-            >
+            <form onSubmit={submit} className="space-y-4 workspace-surface p-5">
                 <h2 className="text-lg font-semibold">注销账号</h2>
                 <p className="text-sm text-zinc-700">
                     确认后立即失去登录权限。已提交的任务会先结束，随后清理项目、工作区、文件、任务记录和
