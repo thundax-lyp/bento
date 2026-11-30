@@ -161,7 +161,22 @@ test('WEB-06-02 / WEB-08-04 production HTTP, persisted results and Chromium with
     await login(page, 'demo');
 
     const changed = await createTask(page, '非空补丁');
+    const resultsPanel = page.locator('#task-results-panel');
+    const openResults = page.getByRole('button', { name: '查看执行与结果' });
+    await expect(openResults).toHaveAttribute('aria-expanded', 'false');
+    await expect(resultsPanel).toBeHidden();
+    await openResults.click();
+    await expect(resultsPanel).toBeVisible();
+    await expect(resultsPanel.getByText('暂无执行记录。')).toBeVisible();
+    await page.getByRole('button', { name: '收起执行与结果' }).click();
+    await expect(resultsPanel).toBeHidden();
+
     const changedPath = await submit(page, changed.root, 'terminal-nonempty');
+    await expect(page).toHaveURL(
+        '/tasks/' + changed.id + '?run=' + changedPath.split('/').at(-1),
+    );
+    await page.reload();
+    await expect(resultsPanel).toBeVisible();
     await verifyPatch(page, changedPath, false);
     expect((await get<{ run: TaskRun }>(page, changedPath)).run.status).toBe(
         'succeeded',

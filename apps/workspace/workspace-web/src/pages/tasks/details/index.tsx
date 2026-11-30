@@ -70,6 +70,9 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
     });
     const last = runs.data?.at(-1);
     const selectedId = params.get('run');
+    const [resultPanelPreference, setResultPanelPreference] =
+        useState<boolean>();
+    const resultPanelOpen = resultPanelPreference ?? selectedId !== null;
     const selected = selectedId
         ? runs.data?.find((run) => run.id === selectedId)
         : last;
@@ -182,16 +185,26 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
         cancel.isPending ||
         retry.isPending;
     return (
-        <main className="mx-auto max-w-6xl space-y-5 px-5 py-10">
+        <main className="mx-auto max-w-7xl space-y-5 px-5 py-8">
             <Link className="text-sm underline" to="/runs">
                 返回任务
             </Link>
-            <header>
-                <h1 className="text-2xl font-semibold">{data.name}</h1>
-                <p className="text-sm text-zinc-600" role="status">
-                    {taskStatusLabel[data.status]}
-                    {last ? ' · ' + runLabels[last.status] : ''}
-                </p>
+            <header className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <h1 className="text-2xl font-semibold">{data.name}</h1>
+                    <p className="text-sm text-zinc-600" role="status">
+                        {taskStatusLabel[data.status]}
+                        {last ? ' · ' + runLabels[last.status] : ''}
+                    </p>
+                </div>
+                <Button
+                    type="button"
+                    aria-controls="task-results-panel"
+                    aria-expanded={resultPanelOpen}
+                    onClick={() => setResultPanelPreference(!resultPanelOpen)}
+                >
+                    {resultPanelOpen ? '收起执行与结果' : '查看执行与结果'}
+                </Button>
             </header>
             <section className="space-y-2 workspace-surface p-4">
                 <h2 className="font-semibold">冻结输入</h2>
@@ -287,7 +300,13 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
             {failures.map((error, index) => (
                 <Notice key={index} message={errorMessage(error)} />
             ))}
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div
+                className={
+                    resultPanelOpen
+                        ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'
+                        : 'grid'
+                }
+            >
                 <section className="min-w-0 space-y-3 workspace-surface p-4">
                     <h2 className="font-semibold">任务记录</h2>
                     <TaskConversation events={events.data ?? []} />
@@ -353,8 +372,18 @@ function TaskDetailsContent({ account, id }: { account: string; id: string }) {
                         </Button>
                     </form>
                 </section>
-                <section className="min-w-0 space-y-3 workspace-surface p-4">
-                    <h2 className="font-semibold">执行与结果</h2>
+                <section
+                    id="task-results-panel"
+                    hidden={!resultPanelOpen}
+                    aria-labelledby="task-results-heading"
+                    className="order-first min-w-0 space-y-3 workspace-surface p-4 lg:order-none"
+                >
+                    <h2 id="task-results-heading" className="font-semibold">
+                        执行与结果
+                    </h2>
+                    {runs.isSuccess && !runs.data.length && (
+                        <p className="text-sm text-zinc-600">暂无执行记录。</p>
+                    )}
                     {!!runs.data?.length && (
                         <label>
                             执行轮次
