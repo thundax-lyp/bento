@@ -224,6 +224,16 @@ test('Task routes retain idempotency, history, and versioned results across brow
     const task = [...tasks.values()][0]!;
     const detail = '/tasks/' + task.id;
 
+    const draft = page.getByRole('textbox', { name: '任务要求' });
+    await draft.fill('需要保留的任务要求');
+    await draft.press('ControlOrMeta+a');
+    await draft.press('Backspace');
+    await expect(draft).toHaveText('');
+    await draft.press('ControlOrMeta+z');
+    await expect(draft).toHaveText('需要保留的任务要求');
+    await draft.press('ControlOrMeta+Shift+z');
+    await expect(draft).toHaveText('');
+
     await page.getByLabel('任务要求').fill('第一轮要求');
     await page.getByRole('button', { name: '发送要求' }).click();
     await expect(page.getByText('第1轮累计')).toBeVisible();

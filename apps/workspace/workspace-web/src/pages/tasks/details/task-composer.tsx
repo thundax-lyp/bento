@@ -1,9 +1,11 @@
+import { createEmptyHistoryState, registerHistory } from '@lexical/history';
 import { registerPlainText } from '@lexical/plain-text';
 import { createEditor } from 'lexical';
 import { useId, useLayoutEffect, useState } from 'react';
 import { ComposerContentEditable } from './dsh/composer-content-editable.tsx';
 
 export const maxTaskPromptLength = 8000;
+const historyMergeDelayMs = 1000;
 
 export function TaskComposer({
     label,
@@ -18,9 +20,15 @@ export function TaskComposer({
     const [editor] = useState(() => createEditor({ namespace: 'bento-task' }));
     useLayoutEffect(() => {
         const unregisterPlainText = registerPlainText(editor);
+        const unregisterHistory = registerHistory(
+            editor,
+            createEmptyHistoryState(),
+            historyMergeDelayMs,
+        );
         const unregisterListener = editor.registerTextContentListener(onChange);
         return () => {
             unregisterListener();
+            unregisterHistory();
             unregisterPlainText();
         };
     }, [editor, onChange]);
