@@ -165,7 +165,7 @@ function CloudProject({ account, id }: { account: string; id: string }) {
     });
     if (serverDeleting || projectAccepted || (missing && confirmedProject)) {
         return (
-            <main className="mx-auto max-w-4xl space-y-5 px-5 py-10">
+            <main className="mx-auto max-w-6xl space-y-5 px-5 py-10">
                 <Link className="text-sm underline" to="/workspaces">
                     返回 Workspace
                 </Link>
@@ -246,7 +246,7 @@ function CloudProject({ account, id }: { account: string; id: string }) {
             setFileChoices(droppedChoices(event.dataTransfer.items));
     }
     return (
-        <main className="mx-auto max-w-4xl space-y-5 px-5 py-10">
+        <main className="mx-auto max-w-6xl space-y-5 px-5 py-10">
             <Link className="text-sm underline" to="/workspaces">
                 返回 Workspace
             </Link>
@@ -262,7 +262,7 @@ function CloudProject({ account, id }: { account: string; id: string }) {
             {confirmProject && (
                 <section
                     aria-label="确认删除项目"
-                    className="space-y-3 rounded-xl border border-zinc-200 p-5"
+                    className="space-y-3 workspace-surface p-5"
                 >
                     <h2 className="font-semibold">确认删除项目</h2>
                     <p>
@@ -316,246 +316,260 @@ function CloudProject({ account, id }: { account: string; id: string }) {
             {deleteProject.error && (
                 <Notice message={message(deleteProject.error)} />
             )}
-            <form
-                onSubmit={send}
-                onDragOver={(event) => {
-                    if (event.dataTransfer.types.includes('Files'))
-                        event.preventDefault();
-                }}
-                onDrop={drop}
-                aria-label="文件拖放上传"
-                className="space-y-3 rounded-xl border border-zinc-200 p-5"
-            >
-                <h2 className="font-semibold">上传文件</h2>
-                <p className="text-sm text-zinc-600">
-                    将文件拖到这里，或使用选择入口。单文件最大{' '}
-                    {config.fileLimit / 1e6} MB，中断后可重选原文件续传。
-                </p>
-                <label>
-                    文件{' '}
-                    <input
-                        name="file"
-                        onChange={(event) => pick(event, setFileChoices)}
-                        type="file"
-                        multiple
-                        disabled={upload.isPending}
-                    />
-                </label>
-                <label>
-                    文件夹{' '}
-                    <input
-                        name="folder"
-                        onChange={(event) => pick(event, setFolderChoices)}
-                        type="file"
-                        ref={(input) => {
-                            input?.setAttribute('webkitdirectory', '');
-                        }}
-                        multiple
-                        disabled={upload.isPending}
-                    />
-                </label>
-                {checklist.length > 0 && (
-                    <section
-                        aria-label="上传前清单"
-                        className="space-y-2 text-sm"
-                    >
-                        <p>目标项目：{name}</p>
-                        <p>
-                            总大小{' '}
-                            {checklist.reduce(
-                                (sum, row) => sum + (row.size ?? 0),
-                                0,
-                            )}{' '}
-                            字节， 可用额度 {available}{' '}
-                            字节（以服务端受理时为准）。
+            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <section className="workspace-surface min-w-0 space-y-3 p-5">
+                    <h2 className="font-semibold">文件与执行范围</h2>
+                    {legacyEnabled && (
+                        <p role="status" className="text-sm text-zinc-600">
+                            {executionLabels[execution.state]}
                         </p>
-                        <ul>
-                            {checklist.map(({ path, size, label }, index) => (
-                                <li key={index} className="break-all">
-                                    {path} ·{' '}
-                                    {size === undefined
-                                        ? '大小未知'
-                                        : size + ' 字节'}{' '}
-                                    · {label}
-                                </li>
-                            ))}
-                        </ul>
-                    </section>
-                )}
-                <Button primary disabled={upload.isPending || !selected.length}>
-                    确认上传
-                </Button>
-                {checklist.length > 0 && (
-                    <Button
-                        type="button"
-                        disabled={upload.isPending}
-                        onClick={() => {
-                            setFileChoices([]);
-                            setFolderChoices([]);
-                        }}
-                    >
-                        放弃本次选择
-                    </Button>
-                )}
-                {uploadRows.length > 0 && (
-                    <ul
-                        aria-label="上传结果"
-                        aria-live="polite"
-                        className="text-sm"
-                    >
-                        {uploadRows.map(({ path, status, parts }) => (
-                            <li key={path} className="break-all">
-                                {path} · {status}
-                                {parts &&
-                                    ` · 已确认 ${parts.confirmedParts} / ${parts.totalParts} 块`}
+                    )}
+                    {(tree.directories.size > 0 || tree.files.length > 0) && (
+                        <SavedFiles
+                            directory={tree}
+                            label="已保存文件"
+                            selectable={selectable}
+                            files={files}
+                            setFiles={setFiles}
+                            setPreviewId={setPreviewId}
+                            deleting={remove.isPending}
+                            onDelete={(file) => {
+                                remove.reset();
+                                setDeleteTarget({
+                                    id: file.id,
+                                    path: file.path,
+                                });
+                            }}
+                        />
+                    )}
+                    <ul className="divide-y divide-zinc-200">
+                        {pendingUploads.map((file) => (
+                            <li
+                                key={file.id}
+                                className="flex justify-between gap-3 py-2"
+                            >
+                                <span>{file.path}</span>
+                                <span className="text-sm text-zinc-600">
+                                    {
+                                        {
+                                            preparing: '准备中',
+                                            uploading: '可续传',
+                                            completing: '正在确认',
+                                            cleaning: '清理中',
+                                            deleting: '正在删除',
+                                            cancelled: '已取消',
+                                            expired: '已过期',
+                                            failed: '失败',
+                                        }[file.state]
+                                    }
+                                </span>
+                                {['preparing', 'uploading'].includes(
+                                    file.state,
+                                ) && (
+                                    <Button
+                                        type="button"
+                                        disabled={
+                                            cancel.isPending || upload.isPending
+                                        }
+                                        onClick={() => cancel.mutate(file.id)}
+                                    >
+                                        取消上传
+                                    </Button>
+                                )}
                             </li>
                         ))}
                     </ul>
-                )}
-                {upload.error && <Notice message={message(upload.error)} />}
-            </form>
-            <section className="space-y-3 rounded-xl border border-zinc-200 p-5">
-                <h2 className="font-semibold">文件与执行范围</h2>
-                {legacyEnabled && (
-                    <p role="status" className="text-sm text-zinc-600">
-                        {executionLabels[execution.state]}
-                    </p>
-                )}
-                {(tree.directories.size > 0 || tree.files.length > 0) && (
-                    <SavedFiles
-                        directory={tree}
-                        label="已保存文件"
-                        selectable={selectable}
-                        files={files}
-                        setFiles={setFiles}
-                        setPreviewId={setPreviewId}
-                        deleting={remove.isPending}
-                        onDelete={(file) => {
-                            remove.reset();
-                            setDeleteTarget({ id: file.id, path: file.path });
-                        }}
-                    />
-                )}
-                <ul className="divide-y divide-zinc-200">
-                    {pendingUploads.map((file) => (
-                        <li
-                            key={file.id}
-                            className="flex justify-between gap-3 py-2"
+                    {deleteTarget && (
+                        <div
+                            role="group"
+                            aria-label="确认删除文件"
+                            className="space-y-2 rounded border border-zinc-200 p-3"
                         >
-                            <span>{file.path}</span>
-                            <span className="text-sm text-zinc-600">
-                                {
-                                    {
-                                        preparing: '准备中',
-                                        uploading: '可续传',
-                                        completing: '正在确认',
-                                        cleaning: '清理中',
-                                        deleting: '正在删除',
-                                        cancelled: '已取消',
-                                        expired: '已过期',
-                                        failed: '失败',
-                                    }[file.state]
-                                }
-                            </span>
-                            {['preparing', 'uploading'].includes(
-                                file.state,
-                            ) && (
+                            <p className="break-all">{deleteTarget.path}</p>
+                            <p>
+                                将删除这个原文件，清理完成后释放额度。已有任务与补丁仍可查看。
+                            </p>
+                            <div className="flex flex-wrap gap-2">
                                 <Button
                                     type="button"
-                                    disabled={
-                                        cancel.isPending || upload.isPending
-                                    }
-                                    onClick={() => cancel.mutate(file.id)}
+                                    disabled={remove.isPending}
+                                    onClick={() => setDeleteTarget(undefined)}
                                 >
-                                    取消上传
+                                    保留文件
                                 </Button>
-                            )}
-                        </li>
-                    ))}
-                </ul>
-                {deleteTarget && (
-                    <div
-                        role="group"
-                        aria-label="确认删除文件"
-                        className="space-y-2 rounded border border-zinc-200 p-3"
-                    >
-                        <p className="break-all">{deleteTarget.path}</p>
-                        <p>
-                            将删除这个原文件，清理完成后释放额度。已有任务与补丁仍可查看。
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                            <Button
-                                type="button"
-                                disabled={remove.isPending}
-                                onClick={() => setDeleteTarget(undefined)}
-                            >
-                                保留文件
-                            </Button>
-                            <Button
-                                type="button"
-                                primary
-                                disabled={remove.isPending}
-                                onClick={() => remove.mutate(deleteTarget.id)}
-                            >
-                                确认删除
-                            </Button>
+                                <Button
+                                    type="button"
+                                    primary
+                                    disabled={remove.isPending}
+                                    onClick={() =>
+                                        remove.mutate(deleteTarget.id)
+                                    }
+                                >
+                                    确认删除
+                                </Button>
+                            </div>
                         </div>
-                    </div>
-                )}
-                {removalError && <Notice message={removalError} />}
-                {preview && (
-                    <FilePreview
-                        key={preview.id}
-                        id={preview.id}
-                        path={preview.path}
-                        onClose={() => setPreviewId(undefined)}
-                    />
-                )}
-                {selectable && (
-                    <Button
-                        type="button"
-                        disabled={
-                            !executionFiles.length ||
-                            init.isPending ||
-                            snapshotTask.isPending ||
-                            remove.isPending
-                        }
-                        onClick={() =>
-                            taskEnabled
-                                ? snapshotTask.mutate({
-                                      name,
-                                      fileIds: executionFiles,
-                                  })
-                                : init.mutate(executionFiles)
-                        }
-                    >
-                        {taskEnabled ? '从所选文件新建任务' : '准备执行文件'}
-                    </Button>
-                )}
-                {cancel.error && <Notice message={message(cancel.error)} />}
-                {init.error && <Notice message={message(init.error)} />}
-                {snapshotTask.error && (
-                    <Notice message={message(snapshotTask.error)} />
-                )}
-                {snapshotTask.error instanceof ApiError && (
-                    <FileIssues issues={snapshotTask.error.issues} />
-                )}
-                <FileIssues issues={execution.issues} />
-                {execution.state === 'ready' && execution.projectId && (
-                    <Button asChild primary>
-                        <Link
-                            to={
-                                '/?' +
-                                new URLSearchParams({
-                                    project: execution.projectId,
-                                })
+                    )}
+                    {removalError && <Notice message={removalError} />}
+                    {preview && (
+                        <FilePreview
+                            key={preview.id}
+                            id={preview.id}
+                            path={preview.path}
+                            onClose={() => setPreviewId(undefined)}
+                        />
+                    )}
+                    {selectable && (
+                        <Button
+                            type="button"
+                            disabled={
+                                !executionFiles.length ||
+                                init.isPending ||
+                                snapshotTask.isPending ||
+                                remove.isPending
+                            }
+                            onClick={() =>
+                                taskEnabled
+                                    ? snapshotTask.mutate({
+                                          name,
+                                          fileIds: executionFiles,
+                                      })
+                                    : init.mutate(executionFiles)
                             }
                         >
-                            在对话中使用
-                        </Link>
+                            {taskEnabled
+                                ? '从所选文件新建任务'
+                                : '准备执行文件'}
+                        </Button>
+                    )}
+                    {cancel.error && <Notice message={message(cancel.error)} />}
+                    {init.error && <Notice message={message(init.error)} />}
+                    {snapshotTask.error && (
+                        <Notice message={message(snapshotTask.error)} />
+                    )}
+                    {snapshotTask.error instanceof ApiError && (
+                        <FileIssues issues={snapshotTask.error.issues} />
+                    )}
+                    <FileIssues issues={execution.issues} />
+                    {execution.state === 'ready' && execution.projectId && (
+                        <Button asChild primary>
+                            <Link
+                                to={
+                                    '/?' +
+                                    new URLSearchParams({
+                                        project: execution.projectId,
+                                    })
+                                }
+                            >
+                                在对话中使用
+                            </Link>
+                        </Button>
+                    )}
+                </section>
+                <form
+                    onSubmit={send}
+                    onDragOver={(event) => {
+                        if (event.dataTransfer.types.includes('Files'))
+                            event.preventDefault();
+                    }}
+                    onDrop={drop}
+                    aria-label="文件拖放上传"
+                    className="workspace-surface min-w-0 space-y-3 p-5"
+                >
+                    <h2 className="font-semibold">上传文件</h2>
+                    <p className="text-sm text-zinc-600">
+                        将文件拖到这里，或使用选择入口。单文件最大{' '}
+                        {config.fileLimit / 1e6} MB，中断后可重选原文件续传。
+                    </p>
+                    <label>
+                        文件{' '}
+                        <input
+                            name="file"
+                            onChange={(event) => pick(event, setFileChoices)}
+                            type="file"
+                            multiple
+                            disabled={upload.isPending}
+                        />
+                    </label>
+                    <label>
+                        文件夹{' '}
+                        <input
+                            name="folder"
+                            onChange={(event) => pick(event, setFolderChoices)}
+                            type="file"
+                            ref={(input) => {
+                                input?.setAttribute('webkitdirectory', '');
+                            }}
+                            multiple
+                            disabled={upload.isPending}
+                        />
+                    </label>
+                    {checklist.length > 0 && (
+                        <section
+                            aria-label="上传前清单"
+                            className="space-y-2 text-sm"
+                        >
+                            <p>目标项目：{name}</p>
+                            <p>
+                                总大小{' '}
+                                {checklist.reduce(
+                                    (sum, row) => sum + (row.size ?? 0),
+                                    0,
+                                )}{' '}
+                                字节， 可用额度 {available}{' '}
+                                字节（以服务端受理时为准）。
+                            </p>
+                            <ul>
+                                {checklist.map(
+                                    ({ path, size, label }, index) => (
+                                        <li key={index} className="break-all">
+                                            {path} ·{' '}
+                                            {size === undefined
+                                                ? '大小未知'
+                                                : size + ' 字节'}{' '}
+                                            · {label}
+                                        </li>
+                                    ),
+                                )}
+                            </ul>
+                        </section>
+                    )}
+                    <Button
+                        primary
+                        disabled={upload.isPending || !selected.length}
+                    >
+                        确认上传
                     </Button>
-                )}
-            </section>
+                    {checklist.length > 0 && (
+                        <Button
+                            type="button"
+                            disabled={upload.isPending}
+                            onClick={() => {
+                                setFileChoices([]);
+                                setFolderChoices([]);
+                            }}
+                        >
+                            放弃本次选择
+                        </Button>
+                    )}
+                    {uploadRows.length > 0 && (
+                        <ul
+                            aria-label="上传结果"
+                            aria-live="polite"
+                            className="text-sm"
+                        >
+                            {uploadRows.map(({ path, status, parts }) => (
+                                <li key={path} className="break-all">
+                                    {path} · {status}
+                                    {parts &&
+                                        ` · 已确认 ${parts.confirmedParts} / ${parts.totalParts} 块`}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    {upload.error && <Notice message={message(upload.error)} />}
+                </form>
+            </div>
         </main>
     );
 }

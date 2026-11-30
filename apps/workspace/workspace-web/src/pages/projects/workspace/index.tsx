@@ -67,52 +67,54 @@ export function Workspace() {
     return (
         <main className="mx-auto max-w-4xl space-y-6 px-5 py-10">
             <h1 className="text-2xl font-semibold">Workspace</h1>
-            <SpaceList />
             {projects.error && (
                 <Notice message={errorMessage(projects.error)} />
             )}
             {workspaceId && !projects.isPending && !project && (
                 <Notice message="找不到这个项目。" />
             )}
-            <ul className="divide-y divide-zinc-200 border-t border-zinc-200">
-                {projects.data?.map((item) => (
-                    <li
-                        key={item.id}
-                        className="flex items-center justify-between gap-3 py-3"
-                    >
-                        <Link
-                            to={'/workspaces/' + encodeURIComponent(item.id)}
-                            className="underline"
+            <section className="workspace-surface space-y-3 p-5">
+                <h2 className="font-semibold">执行项目</h2>
+                <ul className="divide-y divide-zinc-200">
+                    {projects.data?.map((item) => (
+                        <li
+                            key={item.id}
+                            className="flex items-center justify-between gap-3 py-3"
                         >
-                            {item.name}
-                        </Link>
-                        {item.status === 'ready' ? (
-                            <Button asChild>
-                                <Link
-                                    to={
-                                        '/?' +
-                                        new URLSearchParams({
-                                            project: item.id,
-                                        })
-                                    }
-                                >
-                                    在对话中使用
-                                </Link>
-                            </Button>
-                        ) : (
-                            <span className="text-sm text-zinc-600">
-                                {item.status === 'importing'
-                                    ? '正在准备'
-                                    : '导入失败'}
-                            </span>
-                        )}
-                    </li>
-                ))}
-            </ul>
-            <form
-                onSubmit={submit}
-                className="space-y-4 rounded-xl border border-zinc-200 p-5"
-            >
+                            <Link
+                                to={
+                                    '/workspaces/' + encodeURIComponent(item.id)
+                                }
+                                className="underline"
+                            >
+                                {item.name}
+                            </Link>
+                            {item.status === 'ready' ? (
+                                <Button asChild>
+                                    <Link
+                                        to={
+                                            '/?' +
+                                            new URLSearchParams({
+                                                project: item.id,
+                                            })
+                                        }
+                                    >
+                                        在对话中使用
+                                    </Link>
+                                </Button>
+                            ) : (
+                                <span className="text-sm text-zinc-600">
+                                    {item.status === 'importing'
+                                        ? '正在准备'
+                                        : '导入失败'}
+                                </span>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            </section>
+            <SpaceList />
+            <form onSubmit={submit} className="space-y-4 workspace-surface p-5">
                 <h2 className="text-lg font-semibold">导入文本项目</h2>
                 <p className="text-sm text-zinc-600">
                     选择 UTF-8 文本文件，最多 100 个，合计不超过 1 MiB。

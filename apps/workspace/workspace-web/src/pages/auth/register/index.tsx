@@ -28,10 +28,10 @@ export function Register() {
         mutation.mutate(new FormData(event.currentTarget));
     }
     return (
-        <main className="grid min-h-screen place-items-center bg-zinc-50 px-5">
+        <main className="grid min-h-screen place-items-center workspace-auth-page px-5">
             <form
                 onSubmit={submit}
-                className="w-full max-w-sm space-y-5 rounded-2xl border border-zinc-200 bg-white p-8"
+                className="w-full max-w-sm space-y-5 workspace-surface p-8"
             >
                 <h1 className="text-2xl font-semibold">受邀注册</h1>
                 <label>

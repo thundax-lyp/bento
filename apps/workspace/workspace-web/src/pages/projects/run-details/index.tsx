@@ -123,7 +123,7 @@ export function RunDetails() {
                     <Notice message={errorMessage(cancel.error)} />
                 )}
             <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-                <section className="space-y-3 rounded-xl border border-zinc-200 p-4">
+                <section className="space-y-3 workspace-surface p-4">
                     <h2 className="font-semibold">任务记录</h2>
                     {run.data?.prompt && (
                         <div className="rounded-lg bg-zinc-50 p-3 text-sm">
@@ -145,7 +145,7 @@ export function RunDetails() {
                         在此项目发起新任务
                     </Link>
                 </section>
-                <section className="min-w-0 space-y-3 rounded-xl border border-zinc-200 p-4">
+                <section className="min-w-0 space-y-3 workspace-surface p-4">
                     <h2 className="font-semibold">文件变更</h2>
                     {detailReady && status === 'succeeded' ? (
                         <RunResult

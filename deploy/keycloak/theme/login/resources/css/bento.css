@@ -3,13 +3,13 @@
 }
 html.login-pf,
 .login-pf body {
-    background: #e9eee8;
+    background: radial-gradient(ellipse at top left, #e8dff8, #f7f6fa 64%);
 }
 #kc-header-wrapper {
-    color: #25382b;
+    color: #252237;
     font-weight: 700;
     letter-spacing: 0.05em;
 }
 #kc-login {
-    background: #315941;
+    background: #55418a;
 }

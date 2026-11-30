@@ -27,10 +27,17 @@ export function TaskComposer({ account }: { account: string }) {
         },
     });
     return (
-        <main className="mx-auto max-w-3xl space-y-5 px-5 py-10">
-            <h1 className="text-2xl font-semibold">新建任务</h1>
+        <main className="workspace-home mx-auto max-w-3xl space-y-6 px-5">
+            <header className="space-y-2">
+                <h1 className="text-3xl font-semibold tracking-tight">
+                    今天想完成什么？
+                </h1>
+                <p className="text-sm text-zinc-600">
+                    创建任务后，可以交代要求、查看进展和审阅结果。
+                </p>
+            </header>
             <form
-                className="space-y-4 rounded-xl border border-zinc-200 p-5"
+                className="workspace-surface space-y-4 p-5"
                 onSubmit={(event) => {
                     event.preventDefault();
                     if (name.trim() && !mutation.isPending) mutation.mutate();

@@ -21,7 +21,6 @@ import {
     Register,
     RunDetails,
     TaskList,
-    TaskDetails,
     Workspace,
     Workbench,
 } from './pages/index.ts';
@@ -120,7 +119,10 @@ const router = createBrowserRouter([
             { path: '/runs', Component: TaskList },
             {
                 path: '/tasks/:taskId',
-                Component: TaskDetails,
+                lazy: async () => ({
+                    Component: (await import('./pages/tasks/details/index.tsx'))
+                        .TaskDetails,
+                }),
                 ErrorBoundary: RouteError,
             },
             { path: '/account', Component: AccountSettings },

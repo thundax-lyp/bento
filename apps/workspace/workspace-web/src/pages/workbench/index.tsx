@@ -1,6 +1,7 @@
 import type { Session } from '@workspace-web/api.ts';
 import { ApiError, logout, sessionQuery } from '@workspace-web/api.ts';
 import { Button, Notice } from '@workspace-web/ui.tsx';
+import { useState, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     Link,
@@ -15,12 +16,25 @@ import {
 const errorMessage = (error: unknown) =>
     error instanceof ApiError ? error.message : '暂时无法连接，请稍后重试。';
 
+const desktopLayout = '(min-width: 1024px)';
+
+function subscribeDesktop(callback: () => void) {
+    const media = window.matchMedia(desktopLayout);
+    media.addEventListener('change', callback);
+    return () => media.removeEventListener('change', callback);
+}
+
+const isDesktop = () => window.matchMedia(desktopLayout).matches;
+
 export function Workbench() {
     const initial = useLoaderData<Session>();
     const session = useQuery({ ...sessionQuery, initialData: initial });
     const client = useQueryClient();
     const navigate = useNavigate();
     const location = useLocation();
+    const desktop = useSyncExternalStore(subscribeDesktop, isDesktop);
+    const [sidebarPreference, setSidebarPreference] = useState<boolean>();
+    const expanded = sidebarPreference ?? desktop;
     const exit = useMutation({
         mutationFn: logout,
         async onSuccess() {
@@ -44,45 +58,88 @@ export function Workbench() {
     }
     const account = session.data.account;
     const menu = ({ isActive }: { isActive: boolean }) =>
-        'block rounded-lg px-3 py-2 text-sm ' +
-        (isActive
-            ? 'bg-zinc-200 font-medium text-zinc-900'
-            : 'text-zinc-700 hover:bg-zinc-100');
+        isActive ? 'workbench-link workbench-link-active' : 'workbench-link';
     return (
-        <div className="min-h-screen md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
-            <aside className="border-b border-zinc-200 bg-zinc-50 p-4 md:border-r md:border-b-0">
-                <Link to="/" className="mb-5 block text-lg font-semibold">
-                    ◇ Bento
-                </Link>
+        <div className="workbench-frame" data-sidebar={expanded}>
+            <aside className="workbench-sidebar">
+                <div className="workbench-sidebar-header">
+                    <Link
+                        to="/"
+                        className="workbench-brand text-lg font-semibold"
+                    >
+                        Bento
+                    </Link>
+                    <button
+                        type="button"
+                        className="workbench-sidebar-toggle"
+                        aria-controls="workbench-navigation"
+                        aria-expanded={expanded}
+                        aria-label={expanded ? '收起导航' : '展开导航'}
+                        onClick={() => setSidebarPreference(!expanded)}
+                    >
+                        <svg
+                            aria-hidden="true"
+                            width="20"
+                            height="20"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                        >
+                            <rect x="3" y="4" width="18" height="16" rx="3" />
+                            <path d="M9 4v16" />
+                        </svg>
+                    </button>
+                </div>
                 <nav
+                    id="workbench-navigation"
                     aria-label="工作台导航"
-                    className="flex flex-wrap gap-1 md:block md:space-y-1"
+                    className="workbench-navigation space-y-1"
                 >
                     <NavLink end to="/" className={menu}>
-                        对话
+                        新建任务
                     </NavLink>
-                    <NavLink end to="/runs" className={menu}>
+                    <NavLink
+                        to="/runs"
+                        className={({ isActive }) =>
+                            menu({
+                                isActive:
+                                    isActive ||
+                                    location.pathname.startsWith('/tasks/'),
+                            })
+                        }
+                    >
                         任务
                     </NavLink>
-                    <NavLink to="/workspaces" className={menu}>
+                    <NavLink
+                        to="/workspaces"
+                        className={({ isActive }) =>
+                            menu({
+                                isActive:
+                                    isActive ||
+                                    location.pathname.startsWith('/space/'),
+                            })
+                        }
+                    >
                         Workspace
                     </NavLink>
-                    <span className="block px-3 py-2 text-sm text-zinc-500">
-                        计划任务 · 待接入
-                    </span>
-                    <span className="block px-3 py-2 text-sm text-zinc-500">
-                        Skill · 待接入
-                    </span>
                 </nav>
             </aside>
             <div className="min-w-0">
-                <header className="flex min-h-15 items-center justify-between gap-3 border-b border-zinc-200 px-5 md:px-8">
-                    <span className="text-sm text-zinc-600">云端工作台</span>
-                    <div className="flex items-center gap-3 text-sm">
+                <header className="workbench-topbar">
+                    <span className="text-sm font-medium text-zinc-600">
+                        {location.pathname.startsWith('/space/') ||
+                        location.pathname.startsWith('/workspaces')
+                            ? '工作区'
+                            : location.pathname === '/'
+                              ? '工作台'
+                              : '任务'}
+                    </span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
                         {import.meta.env.VITE_BENTO_KEYCLOAK_AUTH === '1' ? (
                             <>
                                 <a
-                                    className="underline"
+                                    className="workbench-account"
                                     href="/auth"
                                     aria-label="账号设置"
                                 >
@@ -95,7 +152,7 @@ export function Workbench() {
                         ) : (
                             <>
                                 <Link
-                                    className="underline"
+                                    className="workbench-account"
                                     to="/account"
                                     aria-label="账号设置"
                                 >

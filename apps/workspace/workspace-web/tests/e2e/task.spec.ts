@@ -31,6 +31,14 @@ test('登录、导入文本、提交任务、关闭后找回并下载修改', as
     await page.getByLabel('密码', { exact: true }).fill(demoPassword);
     await page.getByRole('button', { name: '登录', exact: true }).click();
 
+    const sidebar = page.getByRole('navigation', { name: '工作台导航' });
+    await expect(sidebar).toBeVisible();
+    await page.getByRole('button', { name: '收起导航' }).click();
+    await expect(sidebar).toBeHidden();
+    await expect(page).toHaveURL(baseURL + '/');
+    await page.getByRole('button', { name: '展开导航' }).press('Enter');
+    await expect(sidebar).toBeVisible();
+
     await page.getByRole('link', { name: 'Workspace', exact: true }).click();
     await page.getByLabel('项目名称').fill('产品手册');
     await page.getByLabel('项目文件').setInputFiles({
