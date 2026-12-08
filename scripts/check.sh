@@ -2,12 +2,12 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-unformatted=$(gofmt -l cmd)
+unformatted=$(gofmt -l apps/bento-server)
 if [ -n "$unformatted" ]; then
     printf 'Go files need formatting:\n%s\n' "$unformatted" >&2
     exit 1
 fi
 
-go vet ./...
-go test ./...
-test "$(go run ./cmd/bento)" = Bento
+go -C apps/bento-server vet ./...
+go -C apps/bento-server test ./...
+test "$(go -C apps/bento-server run .)" = Bento

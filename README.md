@@ -7,13 +7,13 @@ Bento 是一个独立的 Agent 托管平台工程。当前仓库提供开发骨�
 安装 Go 1.25.3 或更新版本。在仓库根目录执行：
 
 ```sh
-go run ./cmd/bento
+go -C apps/bento-server run .
 ./scripts/check.sh
 ```
 
 | 目录 | 用途 |
 | --- | --- |
-| `cmd/bento/` | 当前用于验证 Go 工具链的入口 |
+| `apps/bento-server/` | 当前用于验证 Go 工具链的入口 |
 | `scripts/` | 本地与 CI 共用的检查脚本 |
 | `docs/00-governance/` | 仓库治理约定 |
 | `.agents/skills/` | 仓库协作技能 |
