@@ -1,6 +1,16 @@
 # Bento 仓库协作约定
 
 - 各任务使用独立的 Git clone。使用用户指定且已核实的 checkout，避免复用旧 Bento 的执行或部署目录。
-- 环境相关工作先查看 `ENVIRONMENTS.md`，缺少该文件时用 `ENVIRONMENTS.example.md`。可移植的工具版本和初始化命令应记录在受 Git 管理的文件中。
-- 提交前执行 `./scripts/check.sh`。若增加正常入口或工具依赖，同步更新 README、环境模板及 CI。
-- 工程规则见 [仓库治理](docs/00-governance/REPOSITORY.md)，技能位于 `.agents/skills/`。
+- 机器专属信息见本地 `ENVIRONMENTS.md`（如存在）。运行环境变量见 `.env.example`，工具版本和初始化命令见仓库配置及 README 的本地开发说明。
+- 仓库自有的开发、检查、部署和 Agent hook 脚本统一使用 Node.js ESM（`.mjs`），按功能放在 `scripts/<用途>/`，如 `scripts/checks/` 和 `scripts/hooks/`。
+- 仓库协作技能位于 `.agents/skills/`。
+
+## 文档路由
+
+README 面向人类读者。Agent 按任务从这里进入对应目录：
+
+- [需求索引](docs/10-requirements/INDEX.md) · 产品行为、交付范围与验收。
+- [接口索引](docs/20-interfaces/INDEX.md) · 请求、应答和跨模块调用契约。
+- [设计索引](docs/30-designs/INDEX.md) · 系统结构、接口、时序和部署。
+- [治理索引](docs/00-governance/INDEX.md) · 文档、提交和 PR 规则。
+- [Readiness 索引](docs/40-readiness/INDEX.md) · 核对实现状态、验收证据与未覆盖范围。

@@ -1,0 +1,14 @@
+{
+    "name": "bento-tooling",
+    "private": true,
+    "scripts": {
+        "dev": "go -C apps/bento-server run .",
+        "check": "node scripts/checks/repository.mjs",
+        "check:go": "node scripts/checks/repository.mjs --go-only",
+        "format": "prettier --write '*.{md,yaml,yml,json}' '{docs,.agents,.codex,.github}/**/*.{md,yaml,yml,json}'",
+        "format:check": "prettier --check '*.{md,yaml,yml,json}' '{docs,.agents,.codex,.github}/**/*.{md,yaml,yml,json}'"
+    },
+    "devDependencies": {
+        "prettier": "3.10.2"
+    }
+}
