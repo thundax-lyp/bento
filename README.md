@@ -1,22 +1,31 @@
 # Bento
 
-Bento 是一个独立的 Agent 托管平台工程。当前仓库提供开发骨架，平台设计待讨论。
+Bento 是一个独立的 Agent 托管平台工程。当前代码提供 Go 开发骨架和基础 CI。
 
 ## 本地开发
 
-安装 Go 1.25.3 或更新版本。在仓库根目录执行：
+安装 Go 1.25.3 或更新版本，以及 `.node-version` 指定的 Node.js 版本。在仓库根目录执行：
 
 ```sh
-go -C apps/bento-server run .
-./scripts/check.sh
+npm ci --ignore-scripts
+npm run dev
+npm run check
 ```
 
-| 目录 | 用途 |
-| --- | --- |
-| `apps/bento-server/` | 当前用于验证 Go 工具链的入口 |
-| `scripts/` | 本地与 CI 共用的检查脚本 |
-| `docs/00-governance/` | 仓库治理约定 |
-| `.agents/skills/` | 仓库协作技能 |
-| `.github/workflows/` | GitHub Actions 基础检查 |
+`npm run format` 用于格式化仓库中的 Markdown、YAML 和 JSON。
 
-机器特有的开发信息使用 [环境说明模板](ENVIRONMENTS.example.md)。旧项目和历史见 [bento-legacy](https://github.com/thundax-lyp/bento-legacy)。
+| 目录                  | 用途                                              |
+| --------------------- | ------------------------------------------------- |
+| `apps/bento-server/`  | 当前用于验证 Go 工具链的入口                      |
+| `scripts/`            | 按功能存放 Node.js 脚本，如 `checks/` 和 `hooks/` |
+| `docs/00-governance/` | 仓库治理约定                                      |
+| `.agents/skills/`     | 仓库协作技能                                      |
+| `.github/workflows/`  | GitHub Actions 基础检查                           |
+
+## 本地配置
+
+[.env.example](.env.example) 是运行配置模板。当前 Bento Server 没有运行环境变量，模板与本地 `.env` 仅含注释。新 checkout 可用 `cp -n .env.example .env` 初始化本地配置。凭据留在 Git 忽略的本地文件、密钥链或运行时注入。
+
+Codex 的项目 hook 位于 `.codex/hooks.json`。受信项目中的 hook 经信任后，会在 `apply_patch` 完成时格式化该补丁涉及的 Markdown、YAML 和 JSON。其他编辑可以运行 `npm run format`。
+
+旧项目和历史见 [bento-legacy](https://github.com/thundax-lyp/bento-legacy)。

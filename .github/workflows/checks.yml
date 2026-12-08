@@ -16,8 +16,25 @@ jobs:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
                   persist-credentials: false
+                  fetch-depth: 0
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version-file: .node-version
+                  package-manager-cache: false
+            - name: Select checks
+              id: scope
+              run: node scripts/checks/ci-scope.mjs
             - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+              if: steps.scope.outputs.go == 'true'
               with:
                   go-version-file: apps/bento-server/go.mod
                   cache: false
-            - run: ./scripts/check.sh
+            - name: Go checks
+              if: steps.scope.outputs.go == 'true'
+              run: npm run check:go
+            - name: Install formatter
+              if: steps.scope.outputs.format == 'true'
+              run: npm ci --ignore-scripts
+            - name: Format check
+              if: steps.scope.outputs.format == 'true'
+              run: npm run format:check

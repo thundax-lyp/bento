@@ -1,8 +1,18 @@
+# 本地环境配置
 /ENVIRONMENTS.md
-/.env
-/.env.*
-!/.env.example
+.env
+.env.*
+!.env.example
+
+# 依赖
+node_modules/
+
+# 构建产物
 /bin/
 /dist/
-node_modules/
+/apps/bento-server/bento-server
+/apps/bento-server/bento-server.exe
+
+# IDE 与系统文件
+.idea/
 .DS_Store
