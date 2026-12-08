@@ -1,6 +1,6 @@
 # Bento
 
-Bento 是一个独立的 Agent 托管平台工程。当前代码提供 Go 开发骨架和基础 CI。
+Bento 是一个独立的 Agent 托管平台工程。当前代码提供 Go 开发骨架和基础 CI。产品范围与验收见 [需求索引](docs/10-requirements/INDEX.md)，待实现方案见 [设计索引](docs/30-designs/INDEX.md)。
 
 ## 本地开发
 
@@ -14,13 +14,17 @@ npm run check
 
 `npm run format` 用于格式化仓库中的 Markdown、YAML 和 JSON。
 
-| 目录                  | 用途                                              |
-| --------------------- | ------------------------------------------------- |
-| `apps/bento-server/`  | 当前用于验证 Go 工具链的入口                      |
-| `scripts/`            | 按功能存放 Node.js 脚本，如 `checks/` 和 `hooks/` |
-| `docs/00-governance/` | 仓库治理约定                                      |
-| `.agents/skills/`     | 仓库协作技能                                      |
-| `.github/workflows/`  | GitHub Actions 基础检查                           |
+| 目录                    | 用途                                              |
+| ----------------------- | ------------------------------------------------- |
+| `apps/bento-server/`    | 当前用于验证 Go 工具链的入口                      |
+| `scripts/`              | 按功能存放 Node.js 脚本，如 `checks/` 和 `hooks/` |
+| `docs/00-governance/`   | 仓库治理约定                                      |
+| `docs/10-requirements/` | 整体产品需求与验收                                |
+| `docs/20-interfaces/`   | 接口契约                                          |
+| `docs/30-designs/`      | 平台设计、部署拓扑和业务时序                      |
+| `docs/40-readiness/`    | 实现状态和验收证据                                |
+| `.agents/skills/`       | 仓库协作技能                                      |
+| `.github/workflows/`    | GitHub Actions 基础检查                           |
 
 ## 本地配置
 
