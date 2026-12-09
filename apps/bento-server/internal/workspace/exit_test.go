@@ -32,9 +32,10 @@ func TestExitRevokesImmediatelyAndRetainsAfterRelease(t *testing.T) {
  VALUES ('member','workspace','open','alloc','dsh','pvc/pv','pod','sandbox','http://pod')`)
 	ctx := context.Background()
 	notified := 0
+	known := true
 	service := Service{
 		DB: db, Retention: 30 * time.Minute, Operators: map[string]bool{"operator": true},
-		KnownMember: func(member string) bool { return member == "member" || member == "operator" },
+		KnownMember: func(member string) bool { return (known && member == "member") || member == "operator" },
 		ExitSession: func(r *http.Request) (auth.Session, bool) {
 			id := r.Header.Get("X-Test-Session")
 			s := auth.Session{SessionID: id}
@@ -93,8 +94,9 @@ func TestExitRevokesImmediatelyAndRetainsAfterRelease(t *testing.T) {
 		first.DisconnectRequestedAt == nil || first.RetainUntil == nil || first.RetainUntil.Sub(first.EffectiveAt) != service.Retention {
 		t.Fatalf("invalid pending exit: %d %s", accepted.Code, accepted.Body)
 	}
+	known = false
 	if retry := send("POST", target, "operator-session", portal, "key", reason); retry.Code != 202 || retry.Header().Get("Location") != location {
-		t.Fatal("retry changed the exit identity")
+		t.Fatal("retry changed the exit identity after the member was removed from configuration")
 	}
 	if send("POST", target, "operator-session", portal, "key", `{"reason":"different"}`).Code != 409 ||
 		send("GET", location, "member-session", "", "", "").Code != 401 ||
@@ -151,7 +153,7 @@ func TestExitDoesNotTreatPendingReopenAsRetained(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	s := Service{DB: db, Retention: time.Hour}
+	s := Service{DB: db, Retention: time.Hour, KnownMember: func(id string) bool { return id == "member" }}
 	if _, err := s.close(ctx, "member", "workspace", "stop", "stop"); err != nil {
 		t.Fatal(err)
 	}

@@ -70,6 +70,9 @@ func (s Service) exit(ctx context.Context, actor auth.Session, member, key, reas
 	if !missing(err) {
 		return "", err
 	}
+	if s.KnownMember == nil || !s.KnownMember(member) {
+		return "", sql.ErrNoRows
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO bento_member_revocations (member_id, revoked_at) VALUES ($1, clock_timestamp())`, member); err != nil {
 		return "", err
 	}
@@ -180,10 +183,6 @@ func (s Service) exitHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	member := r.PathValue("memberId")
-	if s.KnownMember == nil || !s.KnownMember(member) {
-		http.NotFound(w, r)
-		return
-	}
 	var input struct{ Reason string }
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
@@ -200,6 +199,8 @@ func (s Service) exitHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	case errors.Is(err, errExitConflict):
 		w.WriteHeader(http.StatusConflict)
+	case missing(err):
+		http.NotFound(w, r)
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
 	default:
