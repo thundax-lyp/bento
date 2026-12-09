@@ -98,7 +98,7 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
 	return
 }
 
-// Serialize initial provisioning with revocation, including retries from operation polling.
+// Serialize initial provisioning with revocation and close acceptance.
 func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -107,7 +107,15 @@ func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) {
 		return
 	}
 	defer tx.Rollback()
-	if auth.RequireActiveMember(ctx, tx, a.MemberID) == nil {
+	if auth.RequireActiveMember(ctx, tx, a.MemberID) != nil {
+		return
+	}
+	var eligible bool
+	err = tx.QueryRowContext(ctx, `SELECT true FROM default_workspace
+ WHERE member_id = $1 AND workspace_id = $2 AND allocation_key = $3 AND template = $4
+ AND instance IS NULL AND NOT closing AND NOT released
+ FOR UPDATE`, a.MemberID, a.WorkspaceID, a.Key, a.Template).Scan(&eligible)
+	if err == nil {
 		_ = s.Provider.Ensure(ctx, a)
 	}
 }

@@ -194,3 +194,50 @@ func (d delayedObservation) Inspect(ctx context.Context, allocation environment.
 		return environment.Observation{}, ctx.Err()
 	}
 }
+
+func TestOpenOperationPollDoesNotRetryAfterClose(t *testing.T) {
+	for _, kind := range []string{"stop", "release"} {
+		t.Run(kind, func(t *testing.T) {
+			db := workspaceTestDB(t)
+			if _, err := db.Exec(Schema + `
+ INSERT INTO default_workspace (member_id, workspace_id, operation_id, allocation_key, template)
+ VALUES ('alice','workspace','open','allocation','dsh');`); err != nil {
+				t.Fatal(err)
+			}
+			mux := http.NewServeMux()
+			provider := &pollCloseProvider{inspect: func() {
+				// Accept close after the poll loaded the unbound row but before Inspect returns.
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/workspace/"+kind, nil)
+				req.Header.Set("Idempotency-Key", "close")
+				out := httptest.NewRecorder()
+				mux.ServeHTTP(out, req)
+				if out.Code != http.StatusAccepted {
+					t.Fatalf("close returned %d: %s", out.Code, out.Body.String())
+				}
+			}}
+			Service{DB: db, Provider: provider}.Register(mux, func(*http.Request) (string, bool) {
+				return "alice", true
+			})
+			out := httptest.NewRecorder()
+			mux.ServeHTTP(out, httptest.NewRequest(http.MethodGet, "/api/v1/operations/open", nil))
+			var got operation
+			if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil || out.Code != http.StatusOK ||
+				got != (operation{ID: "open", Kind: "open", Status: "pending_confirmation"}) {
+				t.Fatalf("unexpected poll response: %d %s", out.Code, out.Body.String())
+			}
+			if provider.ensures != 0 {
+				t.Fatalf("poll called Ensure %d times after close was accepted", provider.ensures)
+			}
+		})
+	}
+}
+
+type pollCloseProvider struct {
+	exitInitialProvider
+	inspect func()
+}
+
+func (p *pollCloseProvider) Inspect(context.Context, environment.Allocation) (environment.Observation, error) {
+	p.inspect()
+	return environment.Observation{}, nil
+}
