@@ -1,0 +1,11 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+    name: retrieval-isolated
+    namespace: bento-sandbox
+spec:
+    podSelector:
+        matchExpressions:
+            - key: bento-retrieval
+              operator: Exists
+    policyTypes: [Ingress, Egress]

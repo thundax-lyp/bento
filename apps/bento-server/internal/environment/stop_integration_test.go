@@ -1,6 +1,7 @@
 package environment
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -18,10 +19,14 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	if config == "" || nodeContainer == "" {
 		t.Skip("requires a disposable K3s cluster with Agent Sandbox and HostPath CSI")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 220*time.Second)
 	defer cancel()
+	image := os.Getenv("BENTO_STOP_TEST_IMAGE")
+	if image == "" {
+		image = "bento-l2-kube-fixture:1"
+	}
 	k := Kubernetes{Kubeconfig: config, Context: "default", Namespace: "bento-sandbox",
-		Template: "stop-test", Image: "bento-l2-kube-fixture:1", StorageClass: "bento-stop-rwop",
+		Template: "stop-test", Image: image, StorageClass: "bento-stop-rwop",
 		Capacity: "1Gi", AppDomain: "apps.example", Port: 3080}
 	id := fmt.Sprint(time.Now().UnixNano())
 	a := Allocation{WorkspaceID: id, MemberID: "stop-test", Key: id, Template: k.Template}
@@ -49,6 +54,18 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	}
 	target := StopTarget{a, "test-stop", running.Instance, running.Version, running.Volume}
 	reopen := ReopenTarget{Released: target, OperationID: "test-reopen", Generation: "2"}
+	runnerConfig := os.Getenv("BENTO_RETRIEVAL_TEST_KUBECONFIG")
+	ret := KubernetesRetrier{Provider: k, Runner: k, Image: k.Image}
+	ret.Runner.Kubeconfig = runnerConfig
+	fetch := RetrievalTarget{Released: target, OperationID: "test-retrieval-" + id,
+		RelativePath: "reopen-proof.txt", RetainUntil: time.Now().Add(10 * time.Minute)}
+	if runnerConfig != "" {
+		if _, err := k.run(ctx, nil, "exec", sandboxName, "-c", "dsh", "--",
+			"ln", "-s", "reopen-proof.txt", "/workspace/retrieval-alias.txt"); err != nil {
+			t.Fatal(err)
+		}
+		assertRetrievalRejected(t, ctx, ret, fetch)
+	}
 	wrong := target
 	wrong.Instance = "different-pod"
 	if state, err := k.Stop(ctx, wrong); state != StopPending || err == nil {
@@ -63,6 +80,9 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	})
 	if state, err := k.Stop(ctx, target); state != StopPending || err != nil {
 		t.Fatalf("Sandbox suspension alone completed the stop: %s, %v", state, err)
+	}
+	if runnerConfig != "" {
+		assertRetrievalRejected(t, ctx, ret, fetch)
 	}
 	if _, err := k.Reopen(ctx, reopen); err == nil {
 		t.Fatal("reopen resumed a Sandbox without verified write-right recovery")
@@ -120,6 +140,9 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 		t.Fatalf("original PVC/PV not retained: %v", err)
 	}
 	t.Log("Sandbox suspended; original CRI process stopped and CSI NodeUnpublish succeeded; original PVC/PV retained")
+	if runnerConfig != "" {
+		exerciseRetrieval(t, ctx, ret, fetch, payload)
+	}
 
 	for _, mutate := range []func(*ReopenTarget){
 		func(r *ReopenTarget) { r.Released.OperationID = "stale-stop" },
@@ -248,4 +271,40 @@ func localFence(ctx context.Context, k Kubernetes, nodeContainer string, target 
 	}
 	e.ObservedAt = time.Now().UTC()
 	return e, nil
+}
+
+func exerciseRetrieval(t *testing.T, ctx context.Context, r KubernetesRetrier, target RetrievalTarget, want []byte) {
+	t.Helper()
+	for _, change := range []func(*RetrievalTarget){
+		func(x *RetrievalTarget) { x.RetainUntil = time.Now().Add(-time.Second) },
+		func(x *RetrievalTarget) { x.Released.Volume = "different-pvc/different-pv" },
+		func(x *RetrievalTarget) { x.RelativePath = "../reopen-proof.txt" },
+	} {
+		modified := target
+		change(&modified)
+		assertRetrievalRejected(t, ctx, r, modified)
+	}
+	var out bytes.Buffer
+	result, err := r.Retrieve(ctx, target, &out)
+	if err != nil || result.Cleanup != "confirmed" || result.JobUID == "" || !bytes.Equal(out.Bytes(), want) {
+		t.Fatalf("authorized retrieval did not return exact bytes with confirmed cleanup: %v (%+v)", err, result)
+	}
+	alias := target
+	alias.OperationID += "-alias"
+	alias.RelativePath = "retrieval-alias.txt"
+	out.Reset()
+	result, err = r.Retrieve(ctx, alias, &out)
+	if err == nil || out.Len() != 0 || result.Cleanup != "confirmed" || result.JobUID == "" {
+		t.Fatalf("symlink was not rejected with confirmed cleanup: %v (%+v)", err, result)
+	}
+	t.Log("retrieved the authorized original file; invalid states and symlink refused; both Jobs cleaned")
+}
+
+func assertRetrievalRejected(t *testing.T, ctx context.Context, r KubernetesRetrier, target RetrievalTarget) {
+	t.Helper()
+	var out bytes.Buffer
+	result, err := r.Retrieve(ctx, target, &out)
+	if err == nil || out.Len() != 0 || result.Cleanup != "not_started" || result.JobUID != "" {
+		t.Fatalf("invalid retrieval started a Job or returned data: %v (%+v)", err, result)
+	}
 }

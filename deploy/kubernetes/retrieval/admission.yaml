@@ -1,0 +1,70 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+    name: bento-retrieval-read-only
+spec:
+    failurePolicy: Fail
+    matchConstraints:
+        resourceRules:
+            - apiGroups: [batch]
+              apiVersions: [v1]
+              operations: [CREATE]
+              resources: [jobs]
+    matchConditions:
+        - name: retrieval-runner
+          expression: request.userInfo.username == "system:serviceaccount:bento-sandbox:bento-retrieval"
+    variables:
+        - name: pod
+          expression: object.spec.template.spec
+    validations:
+        - expression: >
+              request.namespace == "bento-sandbox" && request.name.startsWith("retrieve-") &&
+              has(object.spec.template.metadata.labels) &&
+              "bento-retrieval" in object.spec.template.metadata.labels &&
+              has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= 120 &&
+              has(object.spec.ttlSecondsAfterFinished) && object.spec.ttlSecondsAfterFinished <= 30
+          message: retrieval Jobs require isolation labels and a bounded lifetime
+        - expression: >
+              has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+              !has(variables.pod.initContainers) && size(variables.pod.containers) == 1 &&
+              size(variables.pod.volumes) == 1 && has(variables.pod.volumes[0].persistentVolumeClaim) &&
+              has(variables.pod.volumes[0].persistentVolumeClaim.readOnly) &&
+              variables.pod.volumes[0].persistentVolumeClaim.readOnly &&
+              variables.pod.containers[0].volumeMounts.all(mount,
+                  has(mount.readOnly) && mount.readOnly)
+          message: retrieval Jobs can mount one PVC read-only without a Kubernetes token
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+    name: bento-retrieval-read-only
+spec:
+    policyName: bento-retrieval-read-only
+    validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+    name: bento-retrieval-exec
+spec:
+    failurePolicy: Fail
+    matchConstraints:
+        resourceRules:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CONNECT]
+              resources: [pods/exec]
+    matchConditions:
+        - name: retrieval-runner
+          expression: request.userInfo.username == "system:serviceaccount:bento-sandbox:bento-retrieval"
+    validations:
+        - expression: request.namespace == "bento-sandbox" && request.name.startsWith("retrieve-")
+          message: the retrieval runner can exec only into retrieval Pods
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+    name: bento-retrieval-exec
+spec:
+    policyName: bento-retrieval-exec
+    validationActions: [Deny]
