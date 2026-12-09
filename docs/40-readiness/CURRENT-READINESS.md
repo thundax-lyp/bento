@@ -100,13 +100,15 @@
 | BEN-05-02  | 卷不可用或挂错     | A04                                 | 待实现   | 受阻     |
 | BEN-05-03  | 写入失败           | A04                                 | 待实现   | 受阻     |
 | BEN-05-04  | 节点失联时的写入权 | A04                                 | 待实现   | 受阻     |
-| BEN-05-05  | 浏览器导入并复用   | A02                                 | 待实现   | 受阻     |
+| BEN-05-05  | 浏览器导入并复用   | A02                                 | 部分实现 | 受阻     |
 | BEN-05-06  | 超限与重名         | A02（基本限额与重名） / A04（其余） | 待实现   | 受阻     |
 | BEN-05-07  | 导入中断或回执丢失 | A04                                 | 待实现   | 受阻     |
 | BEN-05-08  | 路径与归属限制     | A04                                 | 待实现   | 受阻     |
 | BEN-05-09  | DSH 数据挂载与重连 | A04                                 | 待实现   | 受阻     |
 
 2026-12-09，基于 `89f47e3` 的 Kubernetes 重开候选改动通过[隔离验收](../../apps/bento-server/internal/environment/stop_integration_test.go)。K3s v1.34.1、Agent Sandbox v1.0.10 与 CSI HostPath v1.17.1 上，先确认旧写入端停止，再用同一预留重开，获得新 Pod UID 和绑定版本，原 PVC/PV 与原路径的测试文件 SHA-256 不变。重试复用新绑定；缺卷、同名替换卷和旧证据不匹配均保持关闭。测试文件由容器内写入，目标 CSI、HTTP 生命周期装配和原生 DSH 浏览器 PDF 路径仍待验证。
+
+2026-12-09，基于 `2c07f8f` 在两套隔离 K3s v1.34.1 集群运行 [Provider 验收](../../scripts/acceptance/ben-a02-provider.mjs)。平台 Pod 以 900 秒有效的 Provider 身份通过受信 TLS 查询沙盒 API，并访问 Pod 私网端口；缺少证据时停止仍待确认。独立沙盒节点以短期观察身份发布匹配的 CRI/CSI 证据后，Provider 完成释放并重开。原 PVC/PV 身份不变，Pod UID 和绑定版本更新，测试文件原路径的 SHA-256 一致。该证据不包含 HTTP 停止与重开装配、原生 DSH PDF 浏览器联动或目标环境验收。
 
 ### BEN-06 生产集群故障切换
 
@@ -189,7 +191,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | BEN-A01 登录和分配          | 受邀账号准入、未获准账号拒绝、双账号分别绑定 Workspace/PVC/实例、登出旧会话失效且重登找回原 Workspace。            | 部分实现 | **受阻**。隔离 Keycloak 与 PostgreSQL 已验证准入、会话和默认 Workspace 调用。浏览器复验通过重登复用，仍缺目标双集群的 PVC 与实例绑定及重登证据。 |
 | BEN-A01 原生 DSH Web 和隔离 | 从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。                           | 部分实现 | **受阻**。隔离浏览器已通过原生 DSH 对话、跨账号拒绝与登出断连。仍缺目标双集群的浏览器和长连接验收。                                              |
-| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。已验证 HTTP 受理到确认释放，并独立验证 Provider 重挂。仍缺 HTTP 重开、目标写入权及浏览器 PDF 读回证据。                                |
+| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。已验证隔离 Server 的 HTTP 释放确认及隔离双集群原卷重挂。仍缺 HTTP 重开、目标写入权及浏览器 PDF 读回证据。                              |
 | BEN-A02 小规模导入边界      | 核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。                                      | 待实现   | **受阻**。缺 DSH 导入能力与配置定案、限额执行及拒绝后原文件和用量证据。                                                                          |
 | BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 待实现   | **受阻**。缺运营入口、取回流程及会话、原卷、文件校验和审计证据。                                                                                 |
 | BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 待实现   | **受阻**。缺销毁接口、锁定与原绑定复核，以及 PVC、底层卷和 DSH 数据的处置证据。                                                                  |
@@ -204,11 +206,13 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 ### BEN-A02 原生 PDF 上传取证
 
-2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。BEN-05-05 的 Workspace 导入受阻，BEN-05-01 的这份 PDF 重开读回尚未执行。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)
+2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。原生附件路径的 Workspace 导入受阻。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)
 
 读回脚本已用本地替身验证同一 Workspace 与 PVC、新实例、原相对路径及 SHA-256 的判定。实际通过还需先取得 Workspace 保存回执，并分别执行停止和释放后重开，独立核对旧写入端与新 DSH 会话。
 
-现有插件可作为候选。 `dsh-workspace-upload` 提供工作区分块上传、保存路径、重名选项和下载，适合先核对固定版兼容性与配额。 `dsh-doc-attach` 声明写入工作区的 `.dsh-drops/` 并插入文件引用，可核对 PDF 读取及部署依赖。两者此次均未安装验证，不能计为导入通过。 [工作区上传插件](https://github.com/LI-Huaa/dsh-workspace-upload) · [文档附件插件](https://github.com/kkc97328-ship-it/dsh-doc-attach)
+固定版兼容性实测中，`dsh-workspace-upload` 0.1.0（`941b300`）写入 `/workspace/bento-a02.pdf`，重复上传返回跳过。 `dsh-doc-attach` 0.1.2（`6129aa7`）写入 `/workspace/.dsh-drops/bento-a02.pdf`，重复上传使用带编号的新文件名。两者均需补足实际文件系统目录边界和并发重名保护。扩展沿用 DSH 的认证 Fetch 路由和界面插槽。 [工作区上传插件](https://github.com/LI-Huaa/dsh-workspace-upload/tree/941b30062ca529571d1106ae9b8808afe0a6fd8b) · [文档附件插件](https://github.com/kkc97328-ship-it/dsh-doc-attach/tree/6129aa788558946fe9f497d23780bad3be09f86d)
+
+2026-12-09，含扩展的隔离沙盒在 Chromium 用「导入 PDF」将同一 594 字节文件保存至 `/workspace/bento-a02.pdf`。HTTP 201，界面显示完整保存路径，落盘 SHA-256 与上述源文件一致。不同内容的同名 PDF 返回 409，原件摘要不变。未认证请求返回 401。本地回归验证只写根目录、拒绝符号链接及并发同名覆盖，单文件上限 256 KiB。目标环境的 Workspace 总配额、每用户在途限制、停止和释放后原路径读回仍待验证。 [浏览器验收脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [沙盒上传扩展](../../runtimes/dsh/pdf-import/host.mjs)
 
 ### BEN-A02 停止与释放受理证据
 
