@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	if config == "" || nodeContainer == "" {
 		t.Skip("requires a disposable K3s cluster with Agent Sandbox and HostPath CSI")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
 	defer cancel()
 	k := Kubernetes{Kubeconfig: config, Context: "default", Namespace: "bento-sandbox",
 		Template: "stop-test", Image: "bento-l2-kube-fixture:1", StorageClass: "bento-stop-rwop",
@@ -41,7 +42,13 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 		running, _ = k.Inspect(ctx, a)
 		return running.Confirms(a)
 	})
+	payload := []byte("retained workspace data across a verified release")
+	if _, err := k.run(ctx, payload, "exec", "-i", sandboxName, "-c", "dsh", "--",
+		"sh", "-c", "cat > /workspace/reopen-proof.txt"); err != nil {
+		t.Fatal(err)
+	}
 	target := StopTarget{a, "test-stop", running.Instance, running.Version, running.Volume}
+	reopen := ReopenTarget{Released: target, OperationID: "test-reopen", Generation: "2"}
 	wrong := target
 	wrong.Instance = "different-pod"
 	if state, err := k.Stop(ctx, wrong); state != StopPending || err == nil {
@@ -56,6 +63,9 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	})
 	if state, err := k.Stop(ctx, target); state != StopPending || err != nil {
 		t.Fatalf("Sandbox suspension alone completed the stop: %s, %v", state, err)
+	}
+	if _, err := k.Reopen(ctx, reopen); err == nil {
+		t.Fatal("reopen resumed a Sandbox without verified write-right recovery")
 	}
 	if _, err := k.Inspect(ctx, a); err == nil {
 		t.Fatal("suspended environment remained ready")
@@ -86,6 +96,74 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 		t.Fatalf("original PVC/PV not retained: %v", err)
 	}
 	t.Log("Sandbox suspended; original CRI process stopped and CSI NodeUnpublish succeeded; original PVC/PV retained")
+
+	for _, mutate := range []func(*ReopenTarget){
+		func(r *ReopenTarget) { r.Released.OperationID = "stale-stop" },
+		func(r *ReopenTarget) { r.Released.Instance = "stale-writer" },
+		func(r *ReopenTarget) { r.Released.Volume = "replaced-volume" },
+	} {
+		invalid := reopen
+		mutate(&invalid)
+		if _, err := k.Reopen(ctx, invalid); err == nil {
+			t.Fatal("mismatched stop evidence or volume allowed reopen")
+		}
+	}
+	var reopened Observation
+	wait(func() bool {
+		reopened, _ = k.Reopen(ctx, reopen)
+		return reopened.Confirms(a)
+	})
+	if reopened.Instance == running.Instance || reopened.Version == running.Version || reopened.Volume != running.Volume {
+		t.Fatal("reopen did not rotate the writer and retain the exact volume identity")
+	}
+	replayed, err := k.Reopen(ctx, reopen)
+	if err != nil || replayed.Instance != reopened.Instance || replayed.Version != reopened.Version {
+		t.Fatalf("reopen replay changed the binding: %v", err)
+	}
+	another := reopen
+	another.OperationID = "another-reopen"
+	if _, err := k.Reopen(ctx, another); err == nil {
+		t.Fatal("another reopen consumed the same old stop checkpoint")
+	}
+	if state, err := k.Stop(ctx, target); state != StopPending || err == nil {
+		t.Fatal("the old stop was able to act on the new binding")
+	}
+	content, err := k.run(ctx, nil, "exec", sandboxName, "-c", "dsh", "--", "cat", "/workspace/reopen-proof.txt")
+	if err != nil || sha256.Sum256(content) != sha256.Sum256(payload) {
+		t.Fatalf("reopened Pod did not read the original file checksum: %v", err)
+	}
+	t.Log("reopen retained file SHA-256 on the original PVC/PV, rotated Pod UID and binding, and reused the reservation")
+
+	secondStop := StopTarget{a, "second-stop", reopened.Instance, reopened.Version, reopened.Volume}
+	wait(func() bool {
+		state, _ := k.Stop(ctx, secondStop)
+		return state == StopReleased
+	})
+	if _, err := k.run(ctx, nil, "delete", "pvc", claim); err != nil {
+		t.Fatal(err)
+	}
+	next := ReopenTarget{Released: secondStop, OperationID: "second-reopen", Generation: "3"}
+	if _, err := k.Reopen(ctx, next); err == nil {
+		t.Fatal("missing claim allowed reopen")
+	}
+	if err := k.create(ctx, "v1", "PersistentVolumeClaim", claim, map[string]string{"bento-owner": owner}, object{
+		"storageClassName": k.StorageClass, "accessModes": []string{"ReadWriteOncePod"},
+		"resources": object{"requests": object{"storage": k.Capacity}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wait(func() bool {
+		currentClaim, currentPV, err := k.volume(ctx, claim, owner)
+		return err == nil && currentClaim != claimUID && currentPV != volumeUID
+	})
+	if _, err := k.Reopen(ctx, next); err == nil {
+		t.Fatal("replacement claim with the same name allowed reopen")
+	}
+	state, err := k.get(ctx, sandboxResource, sandboxName)
+	if err != nil || !state.suspended() {
+		t.Fatalf("missing or replaced volume resumed the Sandbox: %v", err)
+	}
+	t.Log("same-name replacement PVC/PV leaves the Sandbox suspended")
 }
 
 // localFence is only an observer for a trusted, single-node test fixture.

@@ -8,6 +8,7 @@ type Allocation struct {
 }
 
 // Binding carries a private upstream target and a credential-free public AppURL.
+// Version is opaque and changes when a new writer resumes the Sandbox.
 type Binding struct {
 	Instance, Version, Target, AppURL, LaunchToken string
 }
