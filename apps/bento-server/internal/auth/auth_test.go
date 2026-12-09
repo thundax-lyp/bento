@@ -1,0 +1,162 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	_ "github.com/lib/pq"
+	"golang.org/x/oauth2"
+)
+
+func TestLoginLifecycle(t *testing.T) {
+	dsn := os.Getenv("BENTO_AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set BENTO_AUTH_TEST_DATABASE_URL to an isolated PostgreSQL database")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	schema, err := os.ReadFile("schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(string(schema)); err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin = "https://portal.example"
+	type flow struct{ issuer, nonce, challenge string }
+	var pending atomic.Pointer[flow]
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		issuer := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys"})
+		case "/keys":
+			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey}}})
+		case "/token":
+			login := pending.Load()
+			if r.FormValue("redirect_uri") != origin+"/auth/callback" || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != login.challenge {
+				http.Error(w, "PKCE or redirect mismatch", http.StatusBadRequest)
+				return
+			}
+			code := r.FormValue("code")
+			nonce, audience, issuer := login.nonce, "client", login.issuer
+			switch code {
+			case "wrong-nonce":
+				nonce = "other"
+			case "wrong-audience":
+				audience = "other"
+			case "wrong-issuer":
+				issuer = "https://other.example"
+			}
+			payload, _ := json.Marshal(map[string]any{"iss": issuer, "sub": code, "aud": audience, "nonce": nonce, "exp": time.Now().Add(time.Minute).Unix()})
+			signed, _ := signer.Sign(payload)
+			raw, _ := signed.CompactSerialize()
+			json.NewEncoder(w).Encode(map[string]string{"access_token": "unused", "token_type": "Bearer", "id_token": raw})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer idp.Close()
+	members := map[Identity]string{{idp.URL, "alice"}: "member-a", {idp.URL, "bob"}: "member-b"}
+	ctx := context.Background()
+	var revoked Session
+	service := func() *Auth {
+		t.Helper()
+		a, err := New(ctx, idp.URL, "client", "secret", origin, members, db, func(s Session) { revoked = s })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	mux := http.NewServeMux()
+	auth := service()
+	auth.Register(mux)
+	request := func(method, path, from string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, origin+path, nil)
+		r.Header.Set("Origin", from)
+		for _, cookie := range cookies {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	login := func(subject string, want int) string {
+		t.Helper()
+		start := request("GET", "/login", "").Result()
+		u, err := start.Location()
+		if err != nil || start.StatusCode != 303 || u.Path != "/authorize" {
+			t.Fatalf("invalid login redirect: %v %v", u, err)
+		}
+		query := u.Query()
+		pending.Store(&flow{idp.URL, query.Get("nonce"), query.Get("code_challenge")})
+		path := "/auth/callback?code=" + subject + "&state=" + query.Get("state")
+		cookie := start.Cookies()[0]
+		if request("GET", path, "").Code != 400 {
+			t.Fatal("callback without browser cookie was accepted")
+		}
+		response := request("GET", path, "", cookie)
+		if response.Code != want || request("GET", path, "", cookie).Code != 400 {
+			t.Fatalf("callback for %s: got %d, want %d, or replay was accepted", subject, response.Code, want)
+		}
+		for _, c := range response.Result().Cookies() {
+			if c.Name == sessionCookie {
+				if want != 303 || !c.Secure || !c.HttpOnly || c.Domain != "" {
+					t.Fatal("unexpected session cookie")
+				}
+				return c.Value
+			}
+		}
+		if want == 303 {
+			t.Fatal("session cookie missing")
+		}
+		return ""
+	}
+	login("unapproved", 403)
+	login("wrong-nonce", 401)
+	login("wrong-audience", 401)
+	login("wrong-issuer", 401)
+	alice, bob := login("alice", 303), login("bob", 303)
+	other := service()
+	for token, member := range map[string]string{alice: "member-a", bob: "member-b"} {
+		if got, ok := other.LookupSession(ctx, sessionID(token)); !ok || got.MemberID != member {
+			t.Fatalf("session unavailable from fresh service: %+v", got)
+		}
+	}
+	cookie := &http.Cookie{Name: sessionCookie, Value: alice}
+	if request("POST", "/logout", "https://other.example", cookie).Code != 403 || request("POST", "/logout", origin, cookie).Code != 303 {
+		t.Fatal("unexpected logout status")
+	}
+	if _, ok := other.LookupSession(ctx, sessionID(alice)); ok || revoked != (Session{"member-a", sessionID(alice)}) {
+		t.Fatal("logout did not revoke persisted session and notify Gateway")
+	}
+	if _, ok := other.LookupSession(ctx, sessionID(bob)); !ok {
+		t.Fatal("logging out Alice revoked Bob")
+	}
+	next := login("alice", 303)
+	if got, ok := other.LookupSession(ctx, sessionID(next)); !ok || got.MemberID != "member-a" || next == alice {
+		t.Fatal("relogin did not preserve member with a fresh session")
+	}
+}
