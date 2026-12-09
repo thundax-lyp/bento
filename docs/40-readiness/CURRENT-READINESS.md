@@ -100,7 +100,7 @@
 | BEN-05-02  | 卷不可用或挂错     | A04                                 | 待实现   | 受阻     |
 | BEN-05-03  | 写入失败           | A04                                 | 待实现   | 受阻     |
 | BEN-05-04  | 节点失联时的写入权 | A04                                 | 待实现   | 受阻     |
-| BEN-05-05  | 浏览器导入并复用   | A02                                 | 待实现   | 受阻     |
+| BEN-05-05  | 浏览器导入并复用   | A02                                 | 部分实现 | 受阻     |
 | BEN-05-06  | 超限与重名         | A02（基本限额与重名） / A04（其余） | 待实现   | 受阻     |
 | BEN-05-07  | 导入中断或回执丢失 | A04                                 | 待实现   | 受阻     |
 | BEN-05-08  | 路径与归属限制     | A04                                 | 待实现   | 受阻     |
@@ -204,11 +204,13 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 ### BEN-A02 原生 PDF 上传取证
 
-2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。BEN-05-05 的 Workspace 导入受阻，BEN-05-01 的这份 PDF 重开读回尚未执行。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)
+2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。原生附件路径的 Workspace 导入受阻。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)
 
 读回脚本已用本地替身验证同一 Workspace 与 PVC、新实例、原相对路径及 SHA-256 的判定。实际通过还需先取得 Workspace 保存回执，并分别执行停止和释放后重开，独立核对旧写入端与新 DSH 会话。
 
-现有插件可作为候选。 `dsh-workspace-upload` 提供工作区分块上传、保存路径、重名选项和下载，适合先核对固定版兼容性与配额。 `dsh-doc-attach` 声明写入工作区的 `.dsh-drops/` 并插入文件引用，可核对 PDF 读取及部署依赖。两者此次均未安装验证，不能计为导入通过。 [工作区上传插件](https://github.com/LI-Huaa/dsh-workspace-upload) · [文档附件插件](https://github.com/kkc97328-ship-it/dsh-doc-attach)
+固定版兼容性实测中，`dsh-workspace-upload` 0.1.0（`941b300`）写入 `/workspace/bento-a02.pdf`，重复上传返回跳过。 `dsh-doc-attach` 0.1.2（`6129aa7`）写入 `/workspace/.dsh-drops/bento-a02.pdf`，重复上传使用带编号的新文件名。两者均需补足实际文件系统目录边界和并发重名保护。扩展沿用 DSH 的认证 Fetch 路由和界面插槽。 [工作区上传插件](https://github.com/LI-Huaa/dsh-workspace-upload/tree/941b30062ca529571d1106ae9b8808afe0a6fd8b) · [文档附件插件](https://github.com/kkc97328-ship-it/dsh-doc-attach/tree/6129aa788558946fe9f497d23780bad3be09f86d)
+
+2026-12-09，含扩展的隔离沙盒在 Chromium 用「导入 PDF」将同一 594 字节文件保存至 `/workspace/bento-a02.pdf`。HTTP 201，界面显示完整保存路径，落盘 SHA-256 与上述源文件一致。不同内容的同名 PDF 返回 409，原件摘要不变。未认证请求返回 401。本地回归验证只写根目录、拒绝符号链接及并发同名覆盖，单文件上限 256 KiB。目标环境的 Workspace 总配额、每用户在途限制、停止和释放后原路径读回仍待验证。 [浏览器验收脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [沙盒上传扩展](../../runtimes/dsh/pdf-import/host.mjs)
 
 ### BEN-A02 停止与释放受理证据
 

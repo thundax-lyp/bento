@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const usage = `Usage:
   node scripts/acceptance/ben-a02-pdf.mjs probe <config.json> <new-evidence.json>
+  node scripts/acceptance/ben-a02-pdf.mjs import <config.json> <new-evidence.json>
   node scripts/acceptance/ben-a02-pdf.mjs verify-readback <config.json> <new-evidence.json>
 
 Probe uses a dedicated DSH 0.2.2-rc.5 Web instance with fresh DSH Home and Workspace.
@@ -14,6 +15,8 @@ Mount the DSH Home and /workspace for local read-only observation by this script
 Use the parent process or container logs to establish the exact DSH version.
 Probe success records what the browser uploaded and where the bytes landed.
 A Workspace import is marked blocked if only the attachment store receives the PDF.
+Import uses the Bento sandbox PDF control. Set conflictingPdf to a second small
+PDF to verify same-name rejection and preservation of the original.
 
 Readback uses importEvidence from a successful Workspace import and a fresh,
 independently observed reopened mount. Provide the same workspaceId and pvcUid,
@@ -27,7 +30,7 @@ if (mode === "--help") {
     process.exit(0);
 }
 if (
-    !["probe", "verify-readback"].includes(mode) ||
+    !["probe", "import", "verify-readback"].includes(mode) ||
     !configPath ||
     !evidencePath
 ) {
@@ -213,6 +216,10 @@ async function probe(config) {
             "DSH did not persist the selected /workspace directory",
         );
         evidence.selectedWorkspace = "/workspace";
+        if (mode === "import") {
+            await importPdf(page, config, workspace, source, input);
+            return;
+        }
 
         stage = "upload PDF from native browser composer";
         let uploadStatus;
@@ -271,6 +278,79 @@ async function probe(config) {
     } finally {
         await browser.close();
     }
+}
+
+async function importPdf(page, config, workspace, source, input) {
+    stage = "import PDF using Bento Workspace control";
+    const field = page.getByLabel("选择要导入 Workspace 的 PDF");
+    const notice = page.locator("[data-bento-pdf-status]");
+    async function submit(bytes) {
+        const response = page.waitForResponse(
+            (item) =>
+                new URL(item.url()).pathname === "/api/bento/workspace-pdf" &&
+                item.request().method() === "POST",
+        );
+        response.catch(() => {});
+        await field.setInputFiles({
+            name: source.name,
+            mimeType: "application/pdf",
+            buffer: bytes,
+        });
+        return response;
+    }
+    const response = await submit(input);
+    assert(
+        response.status() === 201,
+        `Workspace import returned HTTP ${response.status()}`,
+    );
+    const receipt = await response.json();
+    const expectedPath = "/workspace/" + source.name;
+    assert(
+        receipt.path === expectedPath &&
+            receipt.sha256 === source.sha256 &&
+            receipt.bytes === source.bytes,
+        "Import receipt differs from the selected PDF",
+    );
+    await notice.filter({ hasText: expectedPath }).waitFor();
+    const saved = join(workspace, source.name);
+    assert(
+        (await realpath(saved)) === saved &&
+            sha256(await readFile(saved)) === source.sha256,
+        "The saved Workspace PDF differs from the source",
+    );
+    evidence.workspaceImport = {
+        result: "passed",
+        relativePath: source.name,
+        sha256: source.sha256,
+    };
+    evidence.browser = {
+        uploadHttpStatus: response.status(),
+        savedPath: receipt.path,
+    };
+    if (config.binding) evidence.binding = binding(config.binding);
+    if (!config.conflictingPdf) return;
+    stage = "reject conflicting PDF name and preserve original";
+    const conflict = await readFile(config.conflictingPdf);
+    assert(
+        conflict.length <= 64 * 1024 &&
+            conflict.subarray(0, 5).toString() === "%PDF-" &&
+            sha256(conflict) !== source.sha256,
+        "Supply a different small PDF for the conflict check",
+    );
+    const rejected = await submit(conflict);
+    assert(
+        rejected.status() === 409,
+        "Expected HTTP 409 for the same file name",
+    );
+    await notice.filter({ hasText: "原文件已保留" }).waitFor();
+    assert(
+        sha256(await readFile(saved)) === source.sha256,
+        "The existing PDF changed after conflict",
+    );
+    evidence.conflict = {
+        uploadHttpStatus: rejected.status(),
+        originalSha256: source.sha256,
+    };
 }
 
 async function verifyReadback(config) {
@@ -334,12 +414,12 @@ async function verifyReadback(config) {
 try {
     output = await open(evidencePath, "wx", 0o600);
     const config = JSON.parse(await readFile(configPath, "utf8"));
-    if (mode === "probe") await probe(config);
+    if (mode === "probe" || mode === "import") await probe(config);
     else await verifyReadback(config);
     evidence.result = "passed";
     process.stdout.write(
-        mode === "probe"
-            ? `Native PDF probe passed; Workspace import ${evidence.workspaceImport.result}\n`
+        mode !== "verify-readback"
+            ? `PDF browser check passed; Workspace import ${evidence.workspaceImport.result}\n`
             : "Reopened Workspace path and PDF digest match\n",
     );
 } catch (error) {
