@@ -100,3 +100,82 @@ test("enforces the byte ceiling before publishing", async (t) => {
     );
     assert.deepEqual(await readdir(root), ["limit.pdf"]);
 });
+
+test("holds one admission across an incomplete body and releases it after cancellation", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const abort = new AbortController();
+    let stream;
+    const first = upload(
+        new Request(
+            "https://workspace.example/api/bento/workspace-pdf?name=held.pdf",
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/pdf" },
+                body: new ReadableStream({
+                    start(controller) {
+                        stream = controller;
+                        controller.enqueue(bytes);
+                    },
+                }),
+                duplex: "half",
+                signal: abort.signal,
+            },
+        ),
+    );
+    const competing = await upload(request("second.pdf"));
+    assert.equal(competing.status, 409);
+    assert.equal((await competing.json()).code, "import_in_progress");
+    abort.abort();
+    stream.close();
+    assert.equal((await first).status, 400);
+    assert.deepEqual(await readdir(root), []);
+    assert.equal((await upload(request("second.pdf"))).status, 201);
+});
+
+test("quota counts nested user files while excluding DSH Home and staging", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    for (const dir of ["documents", ".dsh", ".bento-pdf-ABC123"]) {
+        await mkdir(join(root, dir));
+    }
+    await writeFile(join(root, ".dsh", "history"), Buffer.alloc(1024 * 1024));
+    await writeFile(
+        join(root, ".bento-pdf-ABC123", "upload"),
+        Buffer.alloc(256 * 1024),
+    );
+    await writeFile(
+        join(root, "documents", "existing"),
+        Buffer.alloc(1024 * 1024 - bytes.length),
+    );
+    assert.equal((await upload(request("fits.pdf"))).status, 201);
+    const rejected = await upload(request("over.pdf"));
+    assert.equal(rejected.status, 507);
+    assert.equal((await rejected.json()).code, "workspace_quota_exceeded");
+    assert.deepEqual(await readFile(join(root, "fits.pdf")), bytes);
+    assert.deepEqual((await readdir(root)).sort(), [
+        ".bento-pdf-ABC123",
+        ".dsh",
+        "documents",
+        "fits.pdf",
+    ]);
+    assert.equal((await upload(request("fits.pdf"))).status, 409);
+});
+
+test("two uploads cannot both claim the last quota bytes", async (t) => {
+    const root = await workspace(t);
+    await writeFile(
+        join(root, "existing"),
+        Buffer.alloc(1024 * 1024 - bytes.length),
+    );
+    const upload = uploadTo(root);
+    const [first, second] = await Promise.all([
+        upload(request("first.pdf")),
+        upload(request("second.pdf")),
+    ]);
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 409);
+    assert.equal((await second.json()).code, "import_in_progress");
+    assert.equal((await upload(request("second.pdf"))).status, 507);
+    assert.deepEqual((await readdir(root)).sort(), ["existing", "first.pdf"]);
+});
