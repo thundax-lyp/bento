@@ -42,7 +42,7 @@
 
 ### 仓库检查证据
 
-- **PR 标题校验（2026-12-09，本地）。** `node --test scripts/checks/pr-title.test.mjs` 的 14 项用例通过。PR #6 和 #7 的历史标题被拒，修正后的标题通过。已核对工作流仅对 PR 运行标题校验，`main` push 保留原检查。GitHub Actions 上的首次运行和改标题后重跑待取证。这项检查属于仓库治理，业务验收计数不变。 [标题校验回归测试](../../scripts/checks/pr-title.test.mjs) · [必需检查工作流](../../.github/workflows/checks.yml)
+- **PR 标题校验（2026-12-09）。** `node --test scripts/checks/pr-title.test.mjs` 的 14 项用例通过。PR #6 和 #7 的历史标题被拒，修正后的标题通过。已核对工作流仅对 PR 运行标题校验，`main` push 保留原检查。GitHub Actions 在 PR 新建和标题修改后均运行了标题检查步骤并通过。这项检查属于仓库治理，业务验收计数不变。 [标题校验回归测试](../../scripts/checks/pr-title.test.mjs) · [必需检查工作流](../../.github/workflows/checks.yml) · [新建 PR 运行](https://github.com/thundax-lyp/bento/actions/runs/48254129835) · [标题修改后运行](https://github.com/thundax-lyp/bento/actions/runs/48254171392)
 
 ## 需求编号主表
 
