@@ -202,6 +202,14 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 复测命令为 `node scripts/acceptance/ben-a01.mjs <config.json> <new-evidence.json>`。目标双集群仍需提供门户、OIDC 测试账号及实际 PVC、Sandbox 证据。 [验收脚本](../../scripts/acceptance/ben-a01.mjs) · [配置示例](../../scripts/acceptance/ben-a01.example.json)
 
+### BEN-A02 原生 PDF 上传取证
+
+2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。BEN-05-05 的 Workspace 导入受阻，BEN-05-01 的这份 PDF 重开读回尚未执行。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)
+
+读回脚本已用本地替身验证同一 Workspace 与 PVC、新实例、原相对路径及 SHA-256 的判定。实际通过还需先取得 Workspace 保存回执，并分别执行停止和释放后重开，独立核对旧写入端与新 DSH 会话。
+
+现有插件可作为候选。 `dsh-workspace-upload` 提供工作区分块上传、保存路径、重名选项和下载，适合先核对固定版兼容性与配额。 `dsh-doc-attach` 声明写入工作区的 `.dsh-drops/` 并插入文件引用，可核对 PDF 读取及部署依赖。两者此次均未安装验证，不能计为导入通过。 [工作区上传插件](https://github.com/LI-Huaa/dsh-workspace-upload) · [文档附件插件](https://github.com/kkc97328-ship-it/dsh-doc-attach)
+
 ### BEN-A02 停止与释放受理证据
 
 2026-12-09，BEN-04-01、BEN-04-04 已验证受理子路径。隔离 PostgreSQL 17 上以 `BENTO_WORKSPACE_TEST_DATABASE_URL` 运行 `go -C apps/bento-server test -race -count=3 ./...`，覆盖存量记录升级、同键重投、跨成员拒绝、迟到就绪和原卷绑定保留。[受理测试](../../apps/bento-server/internal/workspace/closing_test.go)
