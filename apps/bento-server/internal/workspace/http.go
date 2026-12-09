@@ -13,7 +13,7 @@ type summary struct {
 	AppURL           string `json:"appUrl,omitempty"`
 }
 
-// Register installs the B routes. member resolves a validated server-side session.
+// Register installs the Workspace routes. member resolves a validated server-side session.
 func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string, bool)) {
 	const base = "/api/v1/workspaces/default"
 	const operations = "/api/v1/operations/"
@@ -26,6 +26,19 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			return
 		}
 		ctx := req.Context()
+		op := req.PathValue("operationId")
+		if op != "" {
+			closed, err := s.closeOperation(ctx, id, op)
+			if err == nil {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(closed)
+				return
+			}
+			if !missing(err) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+		}
 		var r record
 		var err error
 		if req.Method == http.MethodPost {
@@ -38,18 +51,20 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		} else {
 			r, err = s.load(ctx, id)
 		}
-		op := req.PathValue("operationId")
 		status, body := http.StatusOK, any(summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"})
 		switch {
 		case err != nil && !missing(err):
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case req.Method == http.MethodPost && r.closing:
+			w.WriteHeader(http.StatusConflict)
 			return
 		case op != "" && r.operationID != op:
 			http.NotFound(w, req)
 			return
 		case err == nil:
 			binding, ready := s.observe(ctx, r)
-			if op != "" && !ready && !r.instance.Valid {
+			if op != "" && !ready && !r.instance.Valid && !r.closing {
 				// Retry the original allocation after delayed binding or a lost Ensure.
 				_ = s.Provider.Ensure(ctx, r.Allocation)
 			}
@@ -57,7 +72,9 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			if ready || r.instance.Valid {
 				state.WorkspaceState = "available"
 			}
-			if ready {
+			if r.closing {
+				state.EnvironmentState = "closing"
+			} else if ready {
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
 			}
 			body = state
@@ -80,4 +97,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 	mux.HandleFunc("GET "+base, handle)
 	mux.Handle("POST "+base+"/open", csrf.Handler(http.HandlerFunc(handle)))
 	mux.HandleFunc("GET "+operations+"{operationId}", handle)
+	for _, kind := range []string{"stop", "release"} {
+		mux.Handle("POST /api/v1/workspaces/{workspaceId}/"+kind, csrf.Handler(s.closeHandler(kind, operations, member)))
+	}
 }

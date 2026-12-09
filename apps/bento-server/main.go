@@ -117,6 +117,7 @@ func serverHandler(ctx context.Context, cfg config, spaces workspace.Service) (h
 	portal := http.NewServeMux()
 	identity.Register(portal)
 	web.RegisterPortal(portal, identity)
+	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.Register(portal, func(r *http.Request) (string, bool) {
 		s, ok := identity.FromRequest(r)
 		return s.MemberID, ok

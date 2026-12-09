@@ -260,3 +260,22 @@ func TestNativeDSH(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseWorkspaceCancelsMatchingConnections(t *testing.T) {
+	var g Gateway
+	owner, cancelOwner := context.WithCancel(context.Background())
+	defer cancelOwner()
+	anotherSession, cancelAnother := context.WithCancel(context.Background())
+	defer cancelAnother()
+	otherWorkspace, cancelOther := context.WithCancel(context.Background())
+	defer cancelOther()
+	g.connections.Store(&connection{user: Identity{"alice", "first"}, workspace: "target", cancel: cancelOwner}, struct{}{})
+	g.connections.Store(&connection{user: Identity{"alice", "second"}, workspace: "target", cancel: cancelAnother}, struct{}{})
+	g.connections.Store(&connection{user: Identity{"bob", "third"}, workspace: "other", cancel: cancelOther}, struct{}{})
+
+	g.CloseWorkspace("target")
+
+	if owner.Err() != context.Canceled || anotherSession.Err() != context.Canceled || otherWorkspace.Err() != nil {
+		t.Fatal("close must cancel both sessions accessing the target Workspace and keep the other Workspace connected")
+	}
+}

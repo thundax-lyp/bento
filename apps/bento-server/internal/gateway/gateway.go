@@ -46,16 +46,26 @@ func remember(store *sync.Map, value grant, ttl time.Duration) string {
 }
 
 type connection struct {
-	user   Identity
-	cancel context.CancelFunc
+	user      Identity
+	workspace string
+	cancel    context.CancelFunc
 }
 
 // CloseSession terminates active proxy requests, including upgraded connections.
 // The portal must invalidate the login session before calling CloseSession.
 func (g *Gateway) CloseSession(user Identity) {
+	g.closeConnections(func(conn *connection) bool { return conn.user == user })
+}
+
+// CloseWorkspace terminates active requests after the Workspace becomes closing.
+func (g *Gateway) CloseWorkspace(id string) {
+	g.closeConnections(func(conn *connection) bool { return conn.workspace == id })
+}
+
+func (g *Gateway) closeConnections(matches func(*connection) bool) {
 	g.connections.Range(func(key, _ any) bool {
 		conn := key.(*connection)
-		if conn.user == user {
+		if matches(conn) {
 			conn.cancel()
 		}
 		return true
@@ -124,11 +134,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	value := raw.(grant)
 	ctx, cancel := context.WithDeadline(r.Context(), value.expires)
 	defer cancel()
-	conn := &connection{user: value.user, cancel: cancel}
+	conn := &connection{user: value.user, workspace: value.workspace, cancel: cancel}
 	g.connections.Store(conn, struct{}{})
 	defer g.connections.Delete(conn)
 	// Recheck after registration so concurrent logout either sees this request
 	// or invalidates it before it reaches the backend.
+	r = r.WithContext(ctx)
 	if !g.current(r, value) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -143,7 +154,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}}
-	proxy.ServeHTTP(w, r.WithContext(ctx))
+	proxy.ServeHTTP(w, r)
 }
 
 func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
