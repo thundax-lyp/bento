@@ -147,6 +147,9 @@ func (r KubernetesRetrier) verifyRetrieval(ctx context.Context, target Retrieval
 		sandbox.bindingVersion() != stopped.BindingVersion || !sandbox.suspended() {
 		return "", errors.New("original writer suspension could not be verified")
 	}
+	if _, destroying := sandbox.Metadata.Annotations[destructionAnnotation]; destroying {
+		return "", errors.New("original Sandbox is pinned for destruction")
+	}
 	raw := sandbox.Metadata.Annotations[stopAnnotation]
 	var checkpoint stopCheckpoint
 	if json.Unmarshal([]byte(raw), &checkpoint) != nil || checkpoint.Operation != stopped.OperationID ||

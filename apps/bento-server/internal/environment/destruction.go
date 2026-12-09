@@ -4,11 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 )
+
+const destructionAnnotation = "bento.so/destruction"
+
+// ErrDestructionSubmissionUnconfirmed leaves the durable operation pending.
+// Retry the same target and reconcile current objects before submitting again.
+var ErrDestructionSubmissionUnconfirmed = errors.New("PVC deletion submission is unconfirmed")
 
 // DestructionTarget comes from a durable, authorized destruction operation.
 // The caller holds the Workspace destruction lock throughout reconciliation,
@@ -20,7 +27,10 @@ type DestructionTarget struct {
 }
 
 type DestructionResult struct {
-	OnlineDeletion, CapacityRecovery, BackupStatus DestructionState
+	OnlineDeletion, StorageReclamation, CapacityRecovery, BackupStatus DestructionState
+	// CapacityRecoveryKey identifies a single capacity credit for the original
+	// volume. Persist it once when applying confirmed accounting evidence.
+	CapacityRecoveryKey string
 }
 
 type DestructionState string
@@ -32,9 +42,9 @@ const (
 )
 
 type DestructionEvidence struct {
-	Target                           DestructionTarget
-	ObservedAt                       time.Time
-	OnlineDeleted, CapacityRecovered bool
+	Target                                             DestructionTarget
+	ObservedAt                                         time.Time
+	OnlineDeleted, StorageReclaimed, CapacityRecovered bool
 }
 
 // DestructionProbe observes the exact backend volume and its storage accounting.
@@ -47,7 +57,10 @@ type KubernetesDestroyer struct {
 }
 
 func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarget) (DestructionResult, error) {
-	result := DestructionResult{DestructionPending, DestructionPending, DestructionUnobserved}
+	result := DestructionResult{
+		OnlineDeletion: DestructionPending, StorageReclamation: DestructionPending,
+		CapacityRecovery: DestructionPending, BackupStatus: DestructionUnobserved,
+	}
 	stopped := target.Released
 	claimUID, pvUID, ok := strings.Cut(stopped.Volume, "/")
 	if !ok || claimUID == "" || pvUID == "" || strings.Contains(pvUID, "/") ||
@@ -75,6 +88,16 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		checkpoint.NodeUID == "" || checkpoint.RequestedAt.IsZero() ||
 		sandbox.Metadata.Annotations[releasedAnnotation] != bindingDigest([]byte(raw)) {
 		return result, errors.New("original writer release could not be verified")
+	}
+
+	targetJSON, err := json.Marshal(target)
+	if err != nil {
+		return result, err
+	}
+	marker := bindingDigest(targetJSON)
+	recorded, marked := sandbox.Metadata.Annotations[destructionAnnotation]
+	if marked && recorded != marker {
+		return result, errors.New("original Sandbox is pinned to a different destruction target")
 	}
 
 	pvc, err := k.destructionObject(ctx, "pvc", claim)
@@ -110,9 +133,23 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		if pvc.Metadata.ResourceVersion == "" {
 			return result, errors.New("original PVC resource version is unavailable")
 		}
+		if !marked {
+			// Pin the operation before any potentially ambiguous PVC DELETE.
+			err := k.patchSandbox(ctx, name, sandbox, object{
+				"op": "add", "path": "/metadata/annotations/bento.so~1destruction", "value": marker,
+			})
+			if err != nil {
+				return result, err
+			}
+		}
 		options, _ := json.Marshal(object{"preconditions": object{"uid": claimUID, "resourceVersion": pvc.Metadata.ResourceVersion}})
-		_, err := d.Deleter.run(ctx, options, "delete", "--raw", path, "-f", "-")
-		return result, err
+		if _, err := d.Deleter.run(ctx, options, "delete", "--raw", path, "-f", "-"); err != nil {
+			return result, fmt.Errorf("%w: %w", ErrDestructionSubmissionUnconfirmed, err)
+		}
+		return result, nil
+	}
+	if !marked {
+		return result, errors.New("no recorded destruction submission for the original binding")
 	}
 	if pvc != nil || pv != nil {
 		return result, nil
@@ -128,8 +165,12 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 	if evidence.OnlineDeleted {
 		result.OnlineDeletion = DestructionConfirmed
 	}
-	if evidence.CapacityRecovered {
-		result.CapacityRecovery = DestructionConfirmed
+	if evidence.StorageReclaimed {
+		result.StorageReclamation = DestructionConfirmed
+		if evidence.CapacityRecovered {
+			result.CapacityRecovery = DestructionConfirmed
+			result.CapacityRecoveryKey = bindingDigest([]byte(stopped.Volume))
+		}
 	}
 	return result, nil
 }

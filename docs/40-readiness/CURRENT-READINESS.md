@@ -156,10 +156,12 @@
 | BEN-10-01  | 正常销毁           | A03（正常销毁） / P03         | 部分实现 | 受阻     |
 | BEN-10-02  | 越权或目标变更     | A03（角色拒绝） / P03（全量） | 部分实现 | 受阻     |
 | BEN-10-03  | 活动写入或停止未知 | P03                           | 部分实现 | 受阻     |
-| BEN-10-04  | 删除超时或局部完成 | P03                           | 待实现   | 受阻     |
+| BEN-10-04  | 删除超时或局部完成 | P03                           | 部分实现 | 受阻     |
 | BEN-10-05  | 备份仍在保留期     | P03                           | 待实现   | 受阻     |
 
 2026-12-09，基于 `89d0d25` 的 [Provider 销毁测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在独立 K3s v1.34.1 命名空间使用 CSI HostPath v1.17.1 验证。删除前核对原卷上的 Workspace 文件和 DSH 历史、附件与配置测试文件，删除后确认原 PVC/PV 和 CSI 后端目录消失，另一账号仍能读回对照文件。未确认写入权回收、取回未清理、有 Pod 引用、绑定或路径不符、同名换卷及 Retain 策略均被拒绝。PVC 已提交删除但仍存在时，重试保持待确认。运营确认与锁定、真实 DSH 数据、目标双集群、容量计量和备份仍待验。
+
+2026-12-09，基于 `8338168` 的 [删除对账测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在隔离 K3s v1.34.1 与 CSI HostPath v1.17.1 通过。TLS 代理分别在请求转发前和收到真实 Kubernetes DELETE 成功响应后断开，重试保持原操作和 UID，删除中及对象消失后未再发起 DELETE。原 PVC/PV 消失但后端观测超时时保持待确认。原数据目录缺失和 CSI DeleteVolume 成功分别确认在线删除和存储资源回收。同名新卷与第二账号文件保留。模拟计量证据验证重复对账的容量去重键一致，实际入账、容量计量、备份和目标环境待验。
 
 ### BEN-11 生产运行与恢复
 
