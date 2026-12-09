@@ -1,0 +1,32 @@
+package environment
+
+import "context"
+
+// Allocation identifies the original storage and environment request across retries.
+type Allocation struct {
+	WorkspaceID, MemberID, Key, Template string
+}
+
+// Binding carries a private upstream target and a credential-free public AppURL.
+type Binding struct {
+	Instance, Version, Target, AppURL, LaunchToken string
+}
+
+type Observation struct {
+	Binding
+	Allocation            Allocation
+	Volume, MountedVolume string
+	DSHReady              bool
+}
+
+// Provider verifies ownership of Volume and identifies the actual mounted volume
+// independently of the requested mount. Ensure is idempotent by Allocation.Key.
+type Provider interface {
+	Ensure(context.Context, Allocation) error
+	Inspect(context.Context, Allocation) (Observation, error)
+}
+
+func (o Observation) Confirms(a Allocation) bool {
+	return o.Allocation == a && o.Volume != "" && o.Volume == o.MountedVolume &&
+		o.DSHReady && o.Instance != "" && o.Version != "" && o.Target != "" && o.AppURL != ""
+}

@@ -1,0 +1,83 @@
+package workspace
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+type summary struct {
+	WorkspaceID      string `json:"workspaceId,omitempty"`
+	WorkspaceState   string `json:"workspaceState"`
+	EnvironmentState string `json:"environmentState"`
+	AppURL           string `json:"appUrl,omitempty"`
+}
+
+// Register installs the B routes. member resolves a validated server-side session.
+func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string, bool)) {
+	const base = "/api/v1/workspaces/default"
+	const operations = "/api/v1/operations/"
+	csrf := http.NewCrossOriginProtection()
+	handle := func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id, ok := member(req)
+		if !ok || id == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		ctx := req.Context()
+		var r record
+		var err error
+		if req.Method == http.MethodPost {
+			if len(req.Header.Values("Idempotency-Key")) != 1 ||
+				strings.TrimSpace(req.Header.Get("Idempotency-Key")) == "" || req.ContentLength != 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			r, err = s.open(ctx, id)
+		} else {
+			r, err = s.load(ctx, id)
+		}
+		op := req.PathValue("operationId")
+		status, body := http.StatusOK, any(summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"})
+		switch {
+		case err != nil && !missing(err):
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case op != "" && r.operationID != op:
+			http.NotFound(w, req)
+			return
+		case err == nil:
+			binding, ready := s.observe(ctx, r)
+			if op != "" && !ready && !r.instance.Valid {
+				// Retry the original allocation after delayed binding or a lost Ensure.
+				_ = s.Provider.Ensure(ctx, r.Allocation)
+			}
+			state := summary{r.WorkspaceID, "initializing", "provisioning", ""}
+			if ready || r.instance.Valid {
+				state.WorkspaceState = "available"
+			}
+			if ready {
+				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
+			}
+			body = state
+			if op != "" || req.Method == http.MethodPost {
+				progress := "pending_confirmation"
+				if r.instance.Valid || ready {
+					progress = "succeeded"
+				}
+				body = map[string]string{"operationId": r.operationID, "kind": "open", "status": progress}
+				if op == "" {
+					status = http.StatusAccepted
+					w.Header().Set("Location", operations+r.operationID)
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	mux.HandleFunc("GET "+base, handle)
+	mux.Handle("POST "+base+"/open", csrf.Handler(http.HandlerFunc(handle)))
+	mux.HandleFunc("GET "+operations+"{operationId}", handle)
+}

@@ -1,0 +1,84 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+)
+
+const Schema = `CREATE TABLE IF NOT EXISTS default_workspace (
+ member_id text PRIMARY KEY, workspace_id text UNIQUE NOT NULL,
+ operation_id text UNIQUE NOT NULL, allocation_key text UNIQUE NOT NULL,
+ template text NOT NULL, volume text, instance text, version text, target text
+)`
+
+type Service struct {
+	DB       *sql.DB
+	Provider environment.Provider
+	Template string
+}
+
+type record struct {
+	environment.Allocation
+	operationID                       string
+	volume, instance, version, target sql.NullString
+}
+
+func (s Service) load(ctx context.Context, member string) (r record, err error) {
+	r.MemberID = member
+	err = s.DB.QueryRowContext(ctx, `SELECT workspace_id, operation_id, allocation_key,
+ template, volume, instance, version, target FROM default_workspace WHERE member_id = $1`, member).
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target)
+	return
+}
+
+func (s Service) open(ctx context.Context, member string) (record, error) {
+	r := record{Allocation: environment.Allocation{MemberID: member, Template: s.Template}}
+	err := s.DB.QueryRowContext(ctx, `INSERT INTO default_workspace
+ (member_id, workspace_id, operation_id, allocation_key, template)
+ VALUES ($1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),$2)
+ ON CONFLICT (member_id) DO NOTHING RETURNING workspace_id, operation_id, allocation_key`,
+		member, s.Template).Scan(&r.WorkspaceID, &r.operationID, &r.Key)
+	if missing(err) {
+		return s.load(ctx, member)
+	}
+	if err == nil {
+		// A lost response leaves the operation pending. Inspect can confirm it.
+		_ = s.Provider.Ensure(ctx, r.Allocation)
+	}
+	return r, err
+}
+
+func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {
+	o, err := s.Provider.Inspect(ctx, r.Allocation)
+	if err != nil || !o.Confirms(r.Allocation) {
+		return environment.Binding{}, false
+	}
+	if !r.instance.Valid {
+		_, err = s.DB.ExecContext(ctx, `UPDATE default_workspace SET volume=$1, instance=$2, version=$3, target=$4
+ WHERE member_id=$5 AND operation_id=$6 AND instance IS NULL`,
+			o.Volume, o.Instance, o.Version, o.Target, r.MemberID, r.operationID)
+		if err != nil {
+			return environment.Binding{}, false
+		}
+		r, err = s.load(ctx, r.MemberID)
+	}
+	if err != nil || r.volume.String != o.Volume || r.instance.String != o.Instance ||
+		r.version.String != o.Version || r.target.String != o.Target {
+		return environment.Binding{}, false
+	}
+	return o.Binding, true
+}
+
+// Ready is called with a member already authenticated by the caller.
+func (s Service) Ready(ctx context.Context, member, workspaceID string) (environment.Binding, bool) {
+	r, err := s.load(ctx, member)
+	if err != nil || r.WorkspaceID != workspaceID {
+		return environment.Binding{}, false
+	}
+	return s.observe(ctx, r)
+}
+
+func missing(err error) bool { return errors.Is(err, sql.ErrNoRows) }
