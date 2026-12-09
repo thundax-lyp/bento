@@ -1,6 +1,6 @@
 # Bento 环境文件填写指引
 
-在当前 checkout 根目录用本地 `ENVIRONMENTS.md` 记录实际环境。该文件由 Git 忽略。工具版本和初始化命令见 [README](README.md#本地开发)，运行变量见 [.env.example](.env.example)。
+在当前 checkout 根目录用本地 `ENVIRONMENTS.md` 记录实际环境。该文件由 Git 忽略。Go 版本见 [go.mod](apps/bento-server/go.mod)，Node.js 版本见 [.node-version](.node-version)，运行变量见 [.env.example](.env.example)。在仓库根目录用 `npm ci --ignore-scripts` 安装锁定依赖；启动与检查命令见 [package.json](package.json) 中的 `dev` 和 `check`。
 
 | 要提供的环境 | 在 `ENVIRONMENTS.md` 中填写                                                                                                                                                                                   |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
