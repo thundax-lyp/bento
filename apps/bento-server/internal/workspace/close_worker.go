@@ -11,17 +11,22 @@ import (
 // RunCloseOperations advances the durable queue independently of HTTP callers.
 func (s Service) RunCloseOperations(ctx context.Context) {
 	provider, ok := s.Provider.(environment.StopProvider)
-	if !ok {
-		return
+	if ok {
+		runOperationWorker(ctx, func(ctx context.Context) error {
+			return s.advanceClose(ctx, provider, 20*time.Second)
+		})
 	}
+}
+
+func runOperationWorker(ctx context.Context, advance func(context.Context) error) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		attempt, cancel := context.WithTimeout(ctx, 25*time.Second)
-		err := s.advanceClose(attempt, provider, 20*time.Second)
+		err := advance(attempt)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			log.Print("could not persist Workspace stop progress")
+			log.Print("could not persist Workspace lifecycle progress")
 		}
 		select {
 		case <-ctx.Done():

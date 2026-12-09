@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -28,7 +29,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		ctx := req.Context()
 		op := req.PathValue("operationId")
 		if op != "" {
-			closed, err := s.closeOperation(ctx, id, op)
+			closed, err := s.lifecycleOperation(ctx, id, op)
 			if err == nil {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(closed)
@@ -42,9 +43,25 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		var r record
 		var err error
 		if req.Method == http.MethodPost {
+			key := req.Header.Get("Idempotency-Key")
 			if len(req.Header.Values("Idempotency-Key")) != 1 ||
-				strings.TrimSpace(req.Header.Get("Idempotency-Key")) == "" || req.ContentLength != 0 {
+				strings.TrimSpace(key) == "" || len(key) > 255 || req.ContentLength != 0 {
 				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			reserved, reserveErr := s.reserveReopen(ctx, id, key)
+			switch {
+			case reserveErr == nil:
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Location", operations+reserved.ID)
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(reserved)
+				return
+			case errors.Is(reserveErr, errReopenConflict):
+				w.WriteHeader(http.StatusConflict)
+				return
+			case !missing(reserveErr):
+				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
 			r, err = s.open(ctx, id)

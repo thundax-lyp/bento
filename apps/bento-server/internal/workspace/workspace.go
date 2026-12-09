@@ -34,7 +34,17 @@ UPDATE workspace_close_operation o
  WHERE o.workspace_id = w.workspace_id AND o.member_id IS NULL AND w.closing
  AND o.status IN ('accepted', 'pending_confirmation');
 CREATE INDEX IF NOT EXISTS workspace_close_due ON workspace_close_operation(next_attempt_at)
- WHERE status IN ('accepted', 'pending_confirmation');`
+ WHERE status IN ('accepted', 'pending_confirmation');
+CREATE TABLE IF NOT EXISTS workspace_reopen_operation (
+ operation_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+ workspace_id text NOT NULL REFERENCES default_workspace(workspace_id),
+ close_operation_id text UNIQUE NOT NULL REFERENCES workspace_close_operation(operation_id),
+ idempotency_key text NOT NULL, generation text UNIQUE NOT NULL DEFAULT gen_random_uuid()::text,
+ status text NOT NULL DEFAULT 'pending_confirmation', next_attempt_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (workspace_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS workspace_reopen_due ON workspace_reopen_operation(next_attempt_at)
+ WHERE status = 'pending_confirmation';`
 
 type Service struct {
 	DB             *sql.DB

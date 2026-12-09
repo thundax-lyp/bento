@@ -10,14 +10,14 @@ import (
 
 var errClosingConflict = errors.New("workspace has a conflicting close operation")
 
-type closeOperation struct {
+type operation struct {
 	ID     string `json:"operationId"`
 	Kind   string `json:"kind"`
 	Status string `json:"status"`
 }
 
-func (s Service) close(ctx context.Context, member, id, key, kind string) (closeOperation, error) {
-	var op closeOperation
+func (s Service) close(ctx context.Context, member, id, key, kind string) (operation, error) {
+	var op operation
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return op, err
@@ -61,11 +61,14 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (close
 	return op, nil
 }
 
-func (s Service) closeOperation(ctx context.Context, member, opID string) (closeOperation, error) {
-	var op closeOperation
+func (s Service) lifecycleOperation(ctx context.Context, member, opID string) (operation, error) {
+	var op operation
 	err := s.DB.QueryRowContext(ctx, `SELECT o.operation_id, o.kind, o.status
  FROM workspace_close_operation o JOIN default_workspace w USING (workspace_id)
- WHERE w.member_id = $1 AND o.operation_id = $2`, member, opID).Scan(&op.ID, &op.Kind, &op.Status)
+ WHERE w.member_id = $1 AND o.operation_id = $2
+ UNION ALL
+ SELECT r.operation_id, 'open', r.status FROM workspace_reopen_operation r JOIN default_workspace w USING (workspace_id)
+ WHERE w.member_id = $1 AND r.operation_id = $2`, member, opID).Scan(&op.ID, &op.Kind, &op.Status)
 	return op, err
 }
 
