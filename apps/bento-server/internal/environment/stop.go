@@ -36,10 +36,12 @@ type FenceTarget struct {
 }
 
 type FenceEvidence struct {
-	Target         FenceTarget
-	ObservedAt     time.Time
-	RuntimeStopped bool
-	StorageFenced  bool
+	Target            FenceTarget
+	ObservedAt        time.Time
+	RuntimeStopped    bool
+	StorageFenced     bool
+	Source            string
+	StorageObservedAt time.Time
 }
 
 // FenceProbe is a trusted node/runtime and CSI-specific observer. It must verify

@@ -90,6 +90,8 @@
 
 2026-12-09，基于 `239082b` 的 Provider 候选改动在隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上通过[停止测试](../../apps/bento-server/internal/environment/stop_integration_test.go)。暂停后，按原 Pod UID 检查 CRI 容器状态，并核对原 CSI 卷与该 Pod 挂载路径的成功卸载观测，确认原 PVC/PV 保留。缺少观测或观测超时仍待确认，错绑或不同操作不会推进原停止。该验证覆盖 Provider。目标 CSI 和运行时观测及浏览器文件读回仍缺证据。
 
+2026-12-09，基于 `c175400` 的候选改动在同版本隔离 K3s/CSI 中通过[证据接入测试](../../apps/bento-server/internal/environment/stop_integration_test.go)。节点采集器核对原 Pod、Sandbox、节点与 CSI 卷，记录 CRI 状态、卸载时间和证据来源。独立服务账号写入专用命名空间，Provider 以只读身份取证后才确认停止，缺失、过期、错绑或信号不全保持待确认。目标运行时与 CSI 仍需匹配的可信采集器，Server 配置装配和目标双集群验收尚未完成。
+
 ### BEN-05 Workspace 文件连续性
 
 | 子场景编号 | 验收场景           | 对应批次                            | 开发状态 | 验收状态 |
