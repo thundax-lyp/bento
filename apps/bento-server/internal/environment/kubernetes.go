@@ -260,7 +260,7 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 			}
 			return Observation{
 				Allocation: a, Volume: claimUID + "/" + volumeUID, MountedVolume: claimUID + "/" + volumeUID, DSHReady: true,
-				Binding: Binding{Instance: pod.Metadata.UID, Version: sandbox.Metadata.UID,
+				Binding: Binding{Instance: pod.Metadata.UID, Version: sandbox.bindingVersion(),
 					Target: "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(k.Port)),
 					AppURL: "https://" + a.WorkspaceID + "." + k.AppDomain, LaunchToken: launchToken},
 			}, nil

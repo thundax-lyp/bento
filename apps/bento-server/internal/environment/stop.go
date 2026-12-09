@@ -74,7 +74,7 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 	if err != nil {
 		return StopPending, err
 	}
-	if sandbox.Metadata.UID != target.BindingVersion || !matches(sandbox, owner, claimUID, volumeUID) {
+	if sandbox.bindingVersion() != target.BindingVersion || !matches(sandbox, owner, claimUID, volumeUID) {
 		return StopPending, errors.New("original Sandbox binding changed")
 	}
 	raw := sandbox.Metadata.Annotations[stopAnnotation]
@@ -96,7 +96,17 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 		checkpoint.Node == "" || checkpoint.NodeUID == "" || checkpoint.RequestedAt.IsZero() {
 		return StopPending, errors.New("stop checkpoint does not match the original execution and volume")
 	}
-	if !sandbox.suspended() || k.ProbeFence == nil || checkpoint.Driver == "" || checkpoint.VolumeHandle == "" {
+	if !sandbox.suspended() || checkpoint.Driver == "" || checkpoint.VolumeHandle == "" {
+		return StopPending, nil
+	}
+	release := bindingDigest([]byte(raw))
+	if recorded := sandbox.Metadata.Annotations[releasedAnnotation]; recorded != "" {
+		if recorded != release {
+			return StopPending, errors.New("release confirmation does not match the stop checkpoint")
+		}
+		return StopReleased, nil
+	}
+	if k.ProbeFence == nil {
 		return StopPending, nil
 	}
 	fence := checkpoint.fence(target)
@@ -123,6 +133,11 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 	}
 	if currentClaimUID != claimUID || currentPV.Metadata.UID != volumeUID || currentPV.Spec.CSI != pv.Spec.CSI {
 		return StopPending, errors.New("volume changed during fence verification")
+	}
+	err = k.patchSandbox(ctx, name, current,
+		object{"op": "add", "path": "/metadata/annotations/bento.so~1released", "value": release})
+	if err != nil {
+		return StopPending, err
 	}
 	return StopReleased, nil
 }
@@ -176,18 +191,22 @@ func (k Kubernetes) suspend(ctx context.Context, target StopTarget, claim, name 
 	if sandbox.Metadata.Annotations == nil {
 		stamp = object{"op": "add", "path": "/metadata/annotations", "value": map[string]string{stopAnnotation: string(checkpoint)}}
 	}
-	patch, err := json.Marshal([]object{
-		{"op": "test", "path": "/metadata/uid", "value": sandbox.Metadata.UID},
-		{"op": "test", "path": "/metadata/resourceVersion", "value": sandbox.Metadata.ResourceVersion},
-		{"op": "test", "path": "/spec/operatingMode", "value": "Running"},
-		stamp,
-		{"op": "replace", "path": "/spec/operatingMode", "value": "Suspended"},
-	})
-	if err != nil {
-		return err
-	}
-	if _, err = k.run(ctx, nil, "patch", sandboxResource, name, "--type=json", "-p", string(patch)); err != nil {
+	if err := k.patchSandbox(ctx, name, sandbox, stamp,
+		object{"op": "replace", "path": "/spec/operatingMode", "value": "Suspended"}); err != nil {
 		return fmt.Errorf("Sandbox suspension outcome unconfirmed: %w", err)
 	}
 	return nil
+}
+
+func (k Kubernetes) patchSandbox(ctx context.Context, name string, sandbox fields, changes ...object) error {
+	guard := []object{
+		{"op": "test", "path": "/metadata/uid", "value": sandbox.Metadata.UID},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": sandbox.Metadata.ResourceVersion},
+	}
+	patch, err := json.Marshal(append(guard, changes...))
+	if err != nil {
+		return err
+	}
+	_, err = k.run(ctx, nil, "patch", sandboxResource, name, "--type=json", "-p", string(patch))
+	return err
 }
