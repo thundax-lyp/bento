@@ -1,0 +1,200 @@
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const execute = promisify(execFile);
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+export async function uploadPdf(page, origin, source, input, status, check) {
+    const field = page.getByLabel('选择要导入 Workspace 的 PDF');
+    await field.waitFor({ state: 'attached' });
+    const receipt = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.origin === origin && url.pathname === '/api/bento/workspace-pdf' && response.request().method() === 'POST';
+    });
+    receipt.catch(() => {});
+    await field.setInputFiles({ name: source.name, mimeType: 'application/pdf', buffer: input });
+    const response = await receipt;
+    status(response.status(), [201]);
+    const saved = await response.json();
+    check(saved.path === source.path && saved.bytes === source.bytes && saved.sha256 === source.sha256,
+        'Browser upload receipt differs from source');
+    await page.locator('[data-bento-pdf-status]').filter({ hasText: source.path }).waitFor();
+}
+
+export async function readPdf(page, origin, source, timeout, check) {
+    const sessionId = 'session-' + randomUUID();
+    const response = await page.evaluate(async ({ origin, path, sessionId, timeout }) => {
+        if (location.origin !== origin) throw new Error('Unexpected DSH origin');
+        const signal = AbortSignal.timeout(timeout);
+        async function rpc(method, args) {
+            const rpcId = crypto.randomUUID();
+            const response = await fetch('/api/' + method, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal,
+                body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
+            });
+            if (!response.ok) throw new Error('DSH RPC returned HTTP ' + response.status);
+            const parts = response.headers.get('content-type')?.startsWith('multipart/form-data')
+                ? await response.formData() : null;
+            const envelope = parts ? JSON.parse(parts.get('metadata')) : await response.json();
+            if (envelope.rpcId !== rpcId || !envelope.result?.ok) throw new Error('Invalid DSH RPC response');
+            return { envelope, value: envelope.result.value, parts };
+        }
+        const created = await rpc('session/create', { request: { cwd: '/workspace', sessionId } });
+        if (created.value.sessionId !== sessionId) throw new Error('DSH did not create the requested session');
+        const { envelope, value, parts } = await rpc('workspaceFiles/readBytes', {
+            workspaceFileScopeId: sessionId, path, options: {},
+        });
+        const attachment = envelope.attachments?.find(item =>
+            item.codec === 'bytes' && item.path?.length === 1 && item.path[0] === 'data');
+        const blob = attachment && parts?.get(attachment.part);
+        if (!(blob instanceof Blob) || blob.size > 64 * 1024) throw new Error('Invalid PDF binary attachment');
+        return { path: value.absolutePath, offset: value.offset, eof: value.eof, bytes: [...new Uint8Array(await blob.arrayBuffer())] };
+    }, { origin, path: source.path, sessionId, timeout });
+    check(response.path === source.path && response.offset === 0 && response.eof === true &&
+        response.bytes.length === source.bytes && digest(Buffer.from(response.bytes)) === source.sha256,
+        'DSH session read back different PDF bytes');
+    return { sessionId, path: source.path, bytes: source.bytes, sha256: source.sha256 };
+}
+
+export async function runLifecycle({
+    config, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
+}) {
+    const { pdf, bindingCommand, kinds = ['stop', 'release'] } = config.lifecycle ?? {};
+    check(Array.isArray(kinds) && kinds.length > 0 && new Set(kinds).size === kinds.length &&
+        kinds.every(kind => kind === 'stop' || kind === 'release'), 'Configure distinct lifecycle.kinds of stop or release');
+    check(typeof pdf === 'string' && pdf && Array.isArray(bindingCommand) && bindingCommand.length &&
+        bindingCommand.every(arg => typeof arg === 'string' && arg), 'Configure lifecycle.pdf and lifecycle.bindingCommand');
+    const input = await readFile(pdf);
+    check(input.length <= 64 * 1024 && input.subarray(0, 5).toString() === '%PDF-', 'Use a small PDF of at most 64 KiB');
+    const name = 'bento-a02-' + randomUUID() + '.pdf';
+    const source = { name, path: '/workspace/' + name, bytes: input.length, sha256: digest(input) };
+    const headers = { Origin: portal };
+    const requestOptions = { maxRedirects: 0, timeout };
+    const open = async requireOpen => {
+        const account = await login('alice', true);
+        return { ...account, ...await openWorkspace(account, requireOpen) };
+    };
+    async function observe(workspaceId) {
+        const [command, ...args] = bindingCommand;
+        const { stdout } = await execute(command, [...args, workspaceId], { timeout, maxBuffer: 8192 });
+        const value = JSON.parse(stdout);
+        const keys = ['workspaceId', 'pvcUid', 'pvUid', 'instanceId'];
+        for (const key of keys) {
+            check(/^[A-Za-z0-9_-]{1,128}$/.test(value[key] ?? '') && typeof value[key] === 'string', 'Invalid binding ' + key);
+        }
+        check(value.workspaceId === workspaceId, 'Observer returned a different Workspace');
+        return Object.fromEntries(keys.map(key => [key, value[key]]));
+    }
+
+    let current, binding, readback;
+    await step('portal opens native DSH', async () => {
+        current = await open(false);
+        return { muxStatus: current.socket.status };
+    });
+    await step('browser imports PDF to Workspace', async () => {
+        const { page, entry } = current;
+        const preview = config.dsh?.continueSelector ? page.locator(config.dsh.continueSelector)
+            : page.getByRole('button', { name: 'Continue', exact: true });
+        await preview.click({ timeout: 5000 }).catch(async error => {
+            if (error.name !== 'TimeoutError' || await preview.isVisible()) throw error;
+        });
+        const add = page.getByRole('button', { name: 'Add workspace', exact: true });
+        await add.click();
+        const picker = page.getByRole('dialog', { name: 'Select Workspace Directory' });
+        await picker.getByRole('button', { name: 'Edit path' }).click();
+        await picker.getByRole('textbox', { name: 'Edit path' }).fill('/workspace');
+        await page.keyboard.press('Enter');
+        await picker.getByRole('button', { name: 'Open', exact: true }).click();
+        await picker.waitFor({ state: 'hidden' });
+        await page.reload();
+        current.socket = await current.activeSocket(current.socket);
+        await uploadPdf(page, entry.origin, source, input, status, check);
+        return { path: source.path, bytes: source.bytes, sha256: source.sha256 };
+    });
+    const sessions = new Set();
+    const instances = new Set();
+    await step('observe initial binding and read PDF in DSH session', async () => {
+        binding = await observe(current.workspaceId);
+        readback = await readPdf(current.page, current.entry.origin, source, timeout, check);
+        sessions.add(readback.sessionId);
+        instances.add(binding.instanceId);
+        return { binding, readback };
+    });
+
+    for (const kind of kinds) {
+        const previous = current;
+        const request = previous.context.request;
+        const workspacePath = '/api/v1/workspaces/' + encodeURIComponent(previous.workspaceId);
+        let operationPath, pending, pendingStarted;
+        await step(kind + ' accepts close and revokes live entry', async () => {
+            pendingStarted = Date.now();
+            const issued = await request.post(portal + route.access(previous.workspaceId), { ...requestOptions, headers });
+            status(issued.status(), [200]);
+            pending = environment((await issued.json()).entryUrl);
+            check(pending.origin === previous.entry.origin && pending.pathname === '/_bento/entry' &&
+                pending.searchParams.has('ticket'), 'Unexpected pending entry URL');
+            check(!previous.socket.closed, 'Expected a live DSH WebSocket before close');
+            const accepted = await request.post(portal + workspacePath + '/' + kind, {
+                ...requestOptions, headers: { ...headers, 'Idempotency-Key': randomUUID() },
+            });
+            status(accepted.status(), [202]);
+            operationPath = accepted.headers().location;
+            const operation = await accepted.json();
+            check(operationPattern.test(operationPath) && operationPath === '/api/v1/operations/' + operation.operationId &&
+                operation.kind === kind, 'Invalid close operation receipt');
+            const entryDenied = await request.get(pending.href, { ...requestOptions, timeout: 10_000 });
+            status(entryDenied.status(), [404]);
+            check(Date.now() - pendingStarted < 45_000, 'Pending entry denial could be due to expiry');
+            await until(() => previous.socket.closed, timeout, 'Close did not disconnect DSH WebSocket');
+            const sessionDenied = await request.get(previous.entry.origin + '/', requestOptions);
+            status(sessionDenied.status(), [401, 403, 404]);
+            return { operationPath, entryStatus: entryDenied.status(), sessionStatus: sessionDenied.status(), muxClosed: true };
+        });
+        await step(kind + ' operation succeeds', async () => {
+            const deadline = Date.now() + timeout;
+            while (Date.now() < deadline) {
+                const response = await request.get(portal + operationPath, {
+                    ...requestOptions, timeout: Math.max(1, deadline - Date.now()),
+                });
+                status(response.status(), [200]);
+                const operation = await response.json();
+                check(operationPath.endsWith('/' + operation.operationId) && operation.kind === kind,
+                    'Close polling returned a different operation');
+                if (operation.status === 'succeeded') {
+                    const summaryResponse = await request.get(portal + route.summary, requestOptions);
+                    status(summaryResponse.status(), [200]);
+                    const summary = await summaryResponse.json();
+                    check(summary.workspaceId === previous.workspaceId && summary.environmentState === 'released' &&
+                        !summary.appUrl, 'Workspace did not reach released state after close');
+                    return { operationStatus: operation.status, environmentState: summary.environmentState };
+                }
+                check(['accepted', 'pending_confirmation'].includes(operation.status), 'Close operation reached an unexpected state');
+                await delay(250);
+            }
+            check(false, 'Close operation did not succeed before timeout');
+        });
+        await step(kind + ' opens fresh browser entry and preserves PVC and PV', async () => {
+            current = await open(true);
+            check(current.workspaceId === previous.workspaceId, 'Workspace changed after reopen');
+            const reopened = await observe(current.workspaceId);
+            check(reopened.pvcUid === binding.pvcUid && reopened.pvUid === binding.pvUid &&
+                !instances.has(reopened.instanceId), 'Reopen changed the volume or reused an old instance');
+            instances.add(reopened.instanceId);
+            const oldSession = await request.get(previous.entry.origin + '/', requestOptions);
+            status(oldSession.status(), [401, 403, 404]);
+            status((await request.get(previous.entry.href, requestOptions)).status(), [404]);
+            status((await request.get(pending.href, requestOptions)).status(), [404]);
+            await previous.context.close();
+            return { binding: reopened, oldSessionStatus: oldSession.status(), muxStatus: current.socket.status };
+        });
+        await step(kind + ' reopened DSH session reads the original path and digest', async () => {
+            readback = await readPdf(current.page, current.entry.origin, source, timeout, check);
+            check(!sessions.has(readback.sessionId), 'Reopen reused an old DSH session');
+            sessions.add(readback.sessionId);
+            return readback;
+        });
+    }
+}

@@ -28,5 +28,10 @@
     "dsh": {
         "assistant": "[data-chat-flow-kind=assistant-step]",
         "continueSelector": "button:has-text(\"Continue\")"
+    },
+    "lifecycle": {
+        "pdf": "/absolute/path/to/source.pdf",
+        "bindingCommand": ["/absolute/path/to/read-active-workspace-binding"],
+        "kinds": ["stop", "release"]
     }
 }
