@@ -199,7 +199,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | BEN-A01 登录和分配          | 受邀账号准入、未获准账号拒绝、双账号分别绑定 Workspace/PVC/实例、登出旧会话失效且重登找回原 Workspace。            | 部分实现 | **受阻**。隔离 Keycloak 与 PostgreSQL 已验证准入、会话和默认 Workspace 调用。浏览器复验通过重登复用，仍缺目标双集群的 PVC 与实例绑定及重登证据。 |
 | BEN-A01 原生 DSH Web 和隔离 | 从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。                           | 部分实现 | **受阻**。隔离浏览器已通过原生 DSH 对话、跨账号拒绝与登出断连。仍缺目标双集群的浏览器和长连接验收。                                              |
-| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。隔离 K3s 已验证经 HTTP 重挂原卷，本地容器替身已验证两条浏览器读回路径。仍缺目标网络、真实卷与 CSI 写入权的浏览器联调证据。             |
+| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。隔离 K3s 与 Chromium 已联合验证原卷重挂、旧写入权回收和两条原路径读回。目标集群网络、权限与 CSI 观察器仍待验。                         |
 | BEN-A02 小规模导入边界      | 核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。                                      | 部分实现 | **受阻**。已在固定版沙盒验证 256 KiB、1 MiB、一次在途及重名保护，待目标 CSI 与完整部署复验。                                                     |
 | BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 部分实现 | **受阻**。隔离环境已分别验证退出到保留及原卷只读取回。仍缺目标环境的授权交付、连接关闭与审计验收。                                               |
 | BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 部分实现 | **受阻**。隔离 K3s 已验证原卷及 DSH 测试数据处置，另一账号仍可读。运营申请、确认与锁、真实 DSH 数据、目标容量与备份待验。                        |
@@ -229,6 +229,14 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 在已包含 HTTP 重开的主干 `8338168` 上，11 项 Chromium 检查通过，同一次验收跑通 stop→open 和 release→open。上传控件显示 `/workspace/bento-a02-<uuid>.pdf`，594 字节，初次及两次新 DSH 会话的二进制读回 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`。两次均通过新入口建立 WebSocket，旧会话和票据仍被拒绝。独立观察确认同一 Workspace、同一本地挂载和三个不同容器。Kubernetes PVC/PV、CSI 写入权回收、DSH 持久数据挂载与目标双集群网络仍待完整联调。
 
 复测用 `node scripts/acceptance/ben-a01.mjs --lifecycle <config.json> <new-evidence.json>`。目标环境需提供专用已准入账号和只读绑定观察命令，从活跃实例及实际挂载对象取得 Workspace ID、PVC UID、PV UID 和实例 ID。 [验收脚本](../../scripts/acceptance/ben-a02-lifecycle.mjs) · [配置示例](../../scripts/acceptance/ben-a01.example.json)
+
+### BEN-A02 隔离 Kubernetes 与浏览器联合取证
+
+2026-12-09，基于 `ef319c6`，在两套独立 K3s v1.34.1、Agent Sandbox v1.0.10、CSI HostPath v1.17.1、PostgreSQL 17、签名测试 OIDC 和 Chromium 上完成一次 13 项联合验收。实际 Bento Server 使用 Kubernetes Provider，原生 DSH `0.2.2-rc.5` 在沙盒 Pod 中运行。Server 经平台节点的受限 TCP 转发访问沙盒 Pod，浏览器使用本地 HTTPS；平台集群内的 Server 部署、目标入口网络和目标 CSI 未纳入。隔离沙盒节点以 overlayfs 运行 DSH 镜像，避免 native 快照的临时空间开销。
+
+Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 release→open 后，新 DSH 会话在原路径各读回 SHA-256 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`。Workspace ID 保持一致，PVC UID 为 `a7771fa6-6b02-4d5d-933c-f95b99ceb5a0`，PV UID 为 `44b2a5f4-f583-4720-b619-5bf96095baae`，三次 Pod UID 各异。两次关闭均断开活动 WebSocket、拒绝未兑换票据和旧会话。节点观察器按旧 Pod UID 和 CSI 卷句柄发布两份独立回执，浏览器验收通过只读身份复核后才触发重开；错误 Pod UID 的回执查询被拒绝。
+
+联合验收沿用浏览器命令的 `--lifecycle`。将两个观察命令配置为 `["node", "<observer.mjs>", "<kubernetes.json>", "binding"]` 和 `["node", "<observer.mjs>", "<kubernetes.json>", "fence"]`，分别填入 `lifecycle.bindingCommand`、`lifecycle.fenceCommand`。观察身份需要读取 PVC/PV、列出专用沙盒命名空间的 Pod、列出可信回执命名空间的 ConfigMap。节点侧观察器独立发布回执。 [Kubernetes 观察脚本](../../scripts/acceptance/ben-a02-kubernetes.mjs) · [配置示例](../../scripts/acceptance/ben-a02-kubernetes.example.json)
 
 ### BEN-05-06 小规模导入边界取证
 

@@ -12,6 +12,10 @@ Add --lifecycle before the paths to exercise BEN-A02 using only Alice.
 Set lifecycle.pdf and lifecycle.bindingCommand in the same config. The command
 receives the Workspace ID as its final argument and emits JSON with workspaceId,
 pvcUid, pvUid and instanceId from the active binding. Use a dedicated test Workspace.
+An optional lifecycle.fenceCommand receives Workspace ID, close operation ID,
+old instance ID, PVC UID and PV UID after close succeeds and before reopen.
+The ben-a02-kubernetes.mjs observer provides both commands with a read-only
+Kubernetes identity. See ben-a02-kubernetes.example.json.
 By default both closures are exercised. Set lifecycle.kinds to ["stop"] or
 ["release"] to reproduce one path on its own dedicated Workspace.
 
