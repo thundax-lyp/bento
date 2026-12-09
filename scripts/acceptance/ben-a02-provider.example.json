@@ -1,0 +1,13 @@
+{
+    "platformKubeconfig": "/tmp/isolated-platform.kubeconfig",
+    "platformContext": "default",
+    "platformPod": "provider-runner",
+    "sandboxContext": "default",
+    "sandboxNodeContainer": "bento-provider-sandbox",
+    "providerKubeconfigInPod": "/tmp/provider.json",
+    "observerKubeconfigOnNode": "/tmp/fence-observer.json",
+    "testBinaryInPod": "/tmp/provider-e2e",
+    "observerBinaryOnNode": "/tmp/hostpath-fence",
+    "image": "bento-test-web:local",
+    "storageClass": "bento-isolated-rwop"
+}
