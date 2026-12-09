@@ -63,6 +63,7 @@ type fields struct {
 	}
 	Status struct {
 		Phase, PodIP string
+		NodeInfo     struct{ BootID string }
 		Conditions   []struct {
 			Type, Status, Reason string
 			ObservedGeneration   int64

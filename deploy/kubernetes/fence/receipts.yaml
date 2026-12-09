@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+    name: bento-fence
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    name: bento-fence-observer
+    namespace: bento-fence
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-fence-writer
+    namespace: bento-fence
+rules:
+    - apiGroups: [""]
+      resources: [configmaps]
+      verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-fence-writer
+    namespace: bento-fence
+subjects:
+    - kind: ServiceAccount
+      name: bento-fence-observer
+      namespace: bento-fence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-fence-writer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-fence-reader
+    namespace: bento-fence
+rules:
+    - apiGroups: [""]
+      resources: [configmaps]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-fence-reader
+    namespace: bento-fence
+subjects:
+    - kind: ServiceAccount
+      name: bento-provider
+      namespace: bento-sandbox
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-fence-reader

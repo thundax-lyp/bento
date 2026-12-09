@@ -84,6 +84,30 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	k.ProbeFence = func(ctx context.Context, target FenceTarget) (FenceEvidence, error) {
 		return localFence(ctx, k, nodeContainer, target)
 	}
+	if binary := os.Getenv("BENTO_STOP_TEST_FENCE_BIN"); binary != "" {
+		observer := os.Getenv("BENTO_STOP_TEST_FENCE_KUBECONFIG")
+		reader := k
+		reader.Kubeconfig = os.Getenv("BENTO_STOP_TEST_FENCE_READER")
+		probe := reader.ConfigMapFenceProbe("bento-fence")
+		k.ProbeFence = probe
+		if state, err := k.Stop(ctx, target); state != StopPending || err == nil {
+			t.Fatalf("missing configured receipt completed the stop: %s, %v", state, err)
+		}
+		k.ProbeFence = func(ctx context.Context, target FenceTarget) (FenceEvidence, error) {
+			input, err := json.Marshal(target.StopTarget)
+			if err != nil {
+				return FenceEvidence{}, err
+			}
+			cmd := exec.CommandContext(ctx, "docker", "exec", "-i", "-e", "BENTO_KUBECONFIG="+observer,
+				"-e", "BENTO_KUBE_CONTEXT=default", "-e", "BENTO_KUBE_NAMESPACE=bento-sandbox",
+				"-e", "BENTO_FENCE_EVIDENCE_NAMESPACE=bento-fence", nodeContainer, binary)
+			cmd.Stdin = strings.NewReader(string(input))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return FenceEvidence{}, fmt.Errorf("node observer: %w: %s", err, out)
+			}
+			return probe(ctx, target)
+		}
+	}
 	wait(func() bool {
 		state, err := k.Stop(ctx, target)
 		if err != nil {
