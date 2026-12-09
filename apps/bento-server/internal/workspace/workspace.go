@@ -13,14 +13,28 @@ const Schema = `CREATE TABLE IF NOT EXISTS default_workspace (
  operation_id text UNIQUE NOT NULL, allocation_key text UNIQUE NOT NULL,
  template text NOT NULL, volume text, instance text, version text, target text
 );
-ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS closing boolean NOT NULL DEFAULT false;
+ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS closing boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS released boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS workspace_close_operation (
  operation_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
  workspace_id text NOT NULL REFERENCES default_workspace(workspace_id),
  idempotency_key text NOT NULL, kind text NOT NULL CHECK (kind IN ('stop', 'release')),
  status text NOT NULL DEFAULT 'accepted', created_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (workspace_id, idempotency_key)
-)`
+);
+ALTER TABLE workspace_close_operation
+ ADD COLUMN IF NOT EXISTS member_id text, ADD COLUMN IF NOT EXISTS allocation_key text,
+ ADD COLUMN IF NOT EXISTS template text, ADD COLUMN IF NOT EXISTS instance text,
+ ADD COLUMN IF NOT EXISTS binding_version text, ADD COLUMN IF NOT EXISTS volume text,
+ ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT now();
+UPDATE workspace_close_operation o
+ SET member_id = w.member_id, allocation_key = w.allocation_key, template = w.template,
+     instance = w.instance, binding_version = w.version, volume = w.volume
+ FROM default_workspace w
+ WHERE o.workspace_id = w.workspace_id AND o.member_id IS NULL AND w.closing
+ AND o.status IN ('accepted', 'pending_confirmation');
+CREATE INDEX IF NOT EXISTS workspace_close_due ON workspace_close_operation(next_attempt_at)
+ WHERE status IN ('accepted', 'pending_confirmation');`
 
 type Service struct {
 	DB             *sql.DB
@@ -32,15 +46,15 @@ type Service struct {
 type record struct {
 	environment.Allocation
 	operationID                       string
-	closing                           bool
+	closing, released                 bool
 	volume, instance, version, target sql.NullString
 }
 
 func (s Service) load(ctx context.Context, member string) (r record, err error) {
 	r.MemberID = member
 	err = s.DB.QueryRowContext(ctx, `SELECT workspace_id, operation_id, allocation_key,
- template, volume, instance, version, target, closing FROM default_workspace WHERE member_id = $1`, member).
-		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing)
+ template, volume, instance, version, target, closing, released FROM default_workspace WHERE member_id = $1`, member).
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released)
 	return
 }
 
@@ -62,7 +76,7 @@ func (s Service) open(ctx context.Context, member string) (record, error) {
 }
 
 func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {
-	if r.closing {
+	if r.closing || r.released {
 		return environment.Binding{}, false
 	}
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
@@ -71,7 +85,7 @@ func (s Service) observe(ctx context.Context, r record) (environment.Binding, bo
 	}
 	if !r.instance.Valid {
 		_, err = s.DB.ExecContext(ctx, `UPDATE default_workspace SET volume=$1, instance=$2, version=$3, target=$4
- WHERE member_id=$5 AND operation_id=$6 AND instance IS NULL AND NOT closing`,
+ WHERE member_id=$5 AND operation_id=$6 AND instance IS NULL AND NOT closing AND NOT released`,
 			o.Volume, o.Instance, o.Version, o.Target, r.MemberID, r.operationID)
 		if err != nil {
 			return environment.Binding{}, false
@@ -79,7 +93,7 @@ func (s Service) observe(ctx context.Context, r record) (environment.Binding, bo
 	}
 	// Inspect can overlap a close; use the current persisted state to authorize access.
 	r, err = s.load(ctx, r.MemberID)
-	if err != nil || r.closing || r.Allocation != o.Allocation || r.volume.String != o.Volume || r.instance.String != o.Instance ||
+	if err != nil || r.closing || r.released || r.Allocation != o.Allocation || r.volume.String != o.Volume || r.instance.String != o.Instance ||
 		r.version.String != o.Version || r.target.String != o.Target {
 		return environment.Binding{}, false
 	}

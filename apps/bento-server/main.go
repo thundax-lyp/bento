@@ -49,11 +49,16 @@ func run() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	handler, err := serverHandler(ctx, cfg, workspace.Service{DB: db, Provider: cfg.kubernetes, Template: cfg.kubernetes.Template})
+	spaces := workspace.Service{DB: db, Provider: cfg.kubernetes, Template: cfg.kubernetes.Template}
+	handler, err := serverHandler(ctx, cfg, &spaces)
 	if err != nil {
 		return err
 	}
 	cancel()
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	defer stopWorker()
+	go spaces.RunCloseOperations(workerCtx)
+
 	server := http.Server{
 		Addr: cfg.listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout: 60 * time.Second,
@@ -79,7 +84,7 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func serverHandler(ctx context.Context, cfg config, spaces workspace.Service) (http.Handler, error) {
+func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (http.Handler, error) {
 	if err := initSchema(ctx, spaces.DB); err != nil {
 		return nil, errors.New("initialize Bento PostgreSQL schema")
 	}

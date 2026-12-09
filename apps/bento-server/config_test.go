@@ -38,6 +38,7 @@ func TestLoadConfig(t *testing.T) {
 		"BENTO_DATABASE_URL": "", "BENTO_PORTAL_ORIGIN": "https://b.workspace.example.test",
 		"BENTO_OIDC_ISSUER": "http://idp.example.test", "BENTO_ENV_DOMAIN": "*.example.test",
 		"BENTO_DSH_PORT": "65536", "BENTO_WORKSPACE_ACCESS_MODE": "ReadWriteMany",
+		"BENTO_FENCE_PROBE": "relative-probe",
 	} {
 		t.Run(name, func(t *testing.T) {
 			previous := env[name]

@@ -24,7 +24,7 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (close
 	}
 	defer tx.Rollback()
 	var closing bool
-	err = tx.QueryRowContext(ctx, `SELECT closing FROM default_workspace
+	err = tx.QueryRowContext(ctx, `SELECT closing OR released FROM default_workspace
  WHERE member_id = $1 AND workspace_id = $2 FOR UPDATE`, member, id).Scan(&closing)
 	if err != nil {
 		return op, err
@@ -41,8 +41,10 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (close
 	case closing:
 		return op, errClosingConflict
 	default:
-		err = tx.QueryRowContext(ctx, `INSERT INTO workspace_close_operation (workspace_id, idempotency_key, kind)
- VALUES ($1, $2, $3) RETURNING operation_id, kind, status`, id, key, kind).Scan(&op.ID, &op.Kind, &op.Status)
+		err = tx.QueryRowContext(ctx, `INSERT INTO workspace_close_operation
+ (workspace_id, idempotency_key, kind, member_id, allocation_key, template, instance, binding_version, volume)
+ SELECT workspace_id, $2, $3, member_id, allocation_key, template, instance, version, volume
+ FROM default_workspace WHERE workspace_id = $1 RETURNING operation_id, kind, status`, id, key, kind).Scan(&op.ID, &op.Kind, &op.Status)
 		if err != nil {
 			return op, err
 		}
