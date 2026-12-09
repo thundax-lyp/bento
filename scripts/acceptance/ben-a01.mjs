@@ -4,7 +4,16 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
+import { runLifecycle } from './ben-a02-lifecycle.mjs';
+
 const usage = `Usage: node scripts/acceptance/ben-a01.mjs <config.json> <new-evidence.json>
+
+Add --lifecycle before the paths to exercise BEN-A02 using only Alice.
+Set lifecycle.pdf and lifecycle.bindingCommand in the same config. The command
+receives the Workspace ID as its final argument and emits JSON with workspaceId,
+pvcUid, pvUid and instanceId from the active binding. Use a dedicated test Workspace.
+By default both closures are exercised. Set lifecycle.kinds to ["stop"] or
+["release"] to reproduce one path on its own dedicated Workspace.
 
 Copy ben-a01.example.json outside the repository and set the target origins,
 Playwright module, IdP selectors and account environment-variable names.
@@ -20,13 +29,14 @@ if (process.argv[2] === '--help') {
     process.stdout.write(usage);
     process.exit(0);
 }
-const [configPath, evidencePath] = process.argv.slice(2);
+const lifecycle = process.argv[2] === '--lifecycle';
+const [configPath, evidencePath] = process.argv.slice(lifecycle ? 3 : 2);
 if (!configPath || !evidencePath) {
     process.stderr.write(usage);
     process.exit(2);
 }
 
-const evidence = { scenario: 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
+const evidence = { scenario: lifecycle ? 'BEN-A02' : 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
 let browser, reserved, stage = 'configuration';
 
 function check(condition, message) {
@@ -109,7 +119,7 @@ try {
     const idp = origin(config.idpOrigin);
     const timeout = config.timeoutMs ?? 120_000;
     check(Number.isSafeInteger(timeout) && timeout > 0, 'Invalid timeoutMs');
-    check(typeof config.dsh?.assistant === 'string' && config.dsh.assistant.length > 0,
+    check(lifecycle || typeof config.dsh?.assistant === 'string' && config.dsh.assistant.length > 0,
         'Configure a selector scoped to DSH assistant messages');
     check(typeof config.environmentSuffix === 'string' && config.environmentSuffix.startsWith('.'),
         'Configure an environment DNS suffix beginning with a dot');
@@ -176,7 +186,7 @@ try {
         return { context, page, callbackStatus };
     }
 
-    async function openWorkspace(account) {
+    async function openWorkspace(account, requireOpen = false) {
         const { context, page } = account;
         const sockets = await observeMux(page);
         let operationPath;
@@ -197,7 +207,10 @@ try {
         });
         issued.catch(() => {});
         redeemed.catch(() => {});
+        const opened = requireOpen ? page.waitForResponse(response => matches(response, portal, route.open, 'POST')) : null;
+        opened?.catch(() => {});
         await page.locator(config.openSelector ?? '#open').click();
+        if (opened) status((await opened).status(), [200, 202]);
         status((await issued).status(), [200]);
         const exchange = await redeemed;
         status(exchange.status(), [303]);
@@ -209,9 +222,13 @@ try {
         const workspace = await summary.json();
         check(workspace.environmentState === 'ready' && typeof workspace.workspaceId === 'string' &&
             workspace.workspaceId && environment(workspace.appUrl).origin === entry.origin, 'Invalid ready Workspace summary');
-        const socket = await until(() => [...sockets.values()].find(item =>
-            item.origin === entry.origin && item.status === 101 && !item.closed), timeout, 'Native DSH WebSocket did not open');
-        return { workspaceId: workspace.workspaceId, operationPath, entry, socket };
+        const activeSocket = previous => until(
+            () => [...sockets.values()].find(item =>
+                item !== previous && item.origin === entry.origin && item.status === 101 && !item.closed),
+            timeout, 'Native DSH WebSocket did not open',
+        );
+        const socket = await activeSocket();
+        return { workspaceId: workspace.workspaceId, operationPath, entry, socket, activeSocket };
     }
 
     async function deniedSocket(page, target) {
@@ -232,99 +249,107 @@ try {
         return { outcome, ...(socket.status === undefined ? {} : { status: socket.status }) };
     }
 
-    let alice, bob, a, b;
-    await step('unadmitted account cannot enter or open', async () => {
-        const denied = await login('unadmitted', false);
-        await denied.context.close();
-        return { callbackStatus: denied.callbackStatus };
-    });
-    await step('two browser accounts open separate ready Workspaces', async () => {
-        alice = await login('alice', true);
-        bob = await login('bob', true);
-        [a, b] = await Promise.all([openWorkspace(alice), openWorkspace(bob)]);
-        check(a.workspaceId !== b.workspaceId && a.entry.origin !== b.entry.origin, 'Accounts share a Workspace or environment');
-        return { aliceMux: a.socket.status, bobMux: b.socket.status };
-    });
-    await step('native DSH conversation returns assistant output', async () => {
-        const page = alice.page;
-        if (config.dsh.continueSelector) {
-            const preview = page.locator(config.dsh.continueSelector);
-            try {
-                await preview.click({ timeout: Math.min(timeout, 5_000) });
-            } catch (error) {
-                if (error.name !== 'TimeoutError' || await preview.isVisible()) throw error;
+    async function runA01() {
+        let alice, bob, a, b;
+        await step('unadmitted account cannot enter or open', async () => {
+            const denied = await login('unadmitted', false);
+            await denied.context.close();
+            return { callbackStatus: denied.callbackStatus };
+        });
+        await step('two browser accounts open separate ready Workspaces', async () => {
+            alice = await login('alice', true);
+            bob = await login('bob', true);
+            [a, b] = await Promise.all([openWorkspace(alice), openWorkspace(bob)]);
+            check(a.workspaceId !== b.workspaceId && a.entry.origin !== b.entry.origin, 'Accounts share a Workspace or environment');
+            return { aliceMux: a.socket.status, bobMux: b.socket.status };
+        });
+        await step('native DSH conversation returns assistant output', async () => {
+            const page = alice.page;
+            if (config.dsh.continueSelector) {
+                const preview = page.locator(config.dsh.continueSelector);
+                try {
+                    await preview.click({ timeout: Math.min(timeout, 5_000) });
+                } catch (error) {
+                    if (error.name !== 'TimeoutError' || await preview.isVisible()) throw error;
+                }
             }
-        }
-        const marker = `BENTO_A01_${randomUUID()}`;
-        const composer = page.locator(config.dsh.composer ?? '[data-composer-input][contenteditable="true"]').first();
-        await composer.fill(`Reply with exactly this plain text and no other text: ${marker}`);
-        await composer.press('Enter');
-        await page.locator(config.dsh.assistant).filter({ hasText: marker }).first().waitFor();
-        check(a.socket.frames > 0 && !a.socket.closed, 'Native WebSocket did not carry traffic');
-    });
-    await step('cross-account access, operation, replay and WebSocket are rejected', async () => {
-        const request = alice.context.request;
-        const cross = await request.post(portal + route.access(b.workspaceId), {
-            headers: { Origin: portal }, maxRedirects: 0,
+            const marker = `BENTO_A01_${randomUUID()}`;
+            const composer = page.locator(config.dsh.composer ?? '[data-composer-input][contenteditable="true"]').first();
+            await composer.fill(`Reply with exactly this plain text and no other text: ${marker}`);
+            await composer.press('Enter');
+            await page.locator(config.dsh.assistant).filter({ hasText: marker }).first().waitFor();
+            check(a.socket.frames > 0 && !a.socket.closed, 'Native WebSocket did not carry traffic');
         });
-        status(cross.status(), [403, 404]);
-        const unknown = await request.post(portal + route.access('missing-' + randomUUID()), {
-            headers: { Origin: portal }, maxRedirects: 0,
+        await step('cross-account access, operation, replay and WebSocket are rejected', async () => {
+            const request = alice.context.request;
+            const cross = await request.post(portal + route.access(b.workspaceId), {
+                headers: { Origin: portal }, maxRedirects: 0,
+            });
+            status(cross.status(), [403, 404]);
+            const unknown = await request.post(portal + route.access('missing-' + randomUUID()), {
+                headers: { Origin: portal }, maxRedirects: 0,
+            });
+            check(cross.status() === unknown.status() && await cross.text() === await unknown.text(),
+                'Cross-account access exposes an existence distinction');
+            const location = b.operationPath ?? config.bobOperationPath;
+            check(typeof location === 'string' && operationPattern.test(location), 'Provide Bob operation path when already ready');
+            status((await bob.context.request.get(portal + location, { maxRedirects: 0 })).status(), [200]);
+            const foreignOperation = await request.get(portal + location, { maxRedirects: 0 });
+            const missingOperation = await request.get(portal + '/api/v1/operations/missing-' + randomUUID(), { maxRedirects: 0 });
+            status(foreignOperation.status(), [403, 404]);
+            check(foreignOperation.status() === missingOperation.status() && await foreignOperation.text() === await missingOperation.text(),
+                'Cross-account operation exposes an existence distinction');
+            status((await request.get(b.entry.href, { maxRedirects: 0 })).status(), [404]);
+            const deniedPage = await alice.context.newPage();
+            const deniedResponse = await deniedPage.goto(b.entry.origin + '/', { timeout });
+            status(deniedResponse.status(), [401, 403, 404]);
+            const websocket = await deniedSocket(deniedPage, b.entry.origin);
+            await deniedPage.close();
+            return { accessStatus: cross.status(), operationStatus: foreignOperation.status(), websocket };
         });
-        check(cross.status() === unknown.status() && await cross.text() === await unknown.text(),
-            'Cross-account access exposes an existence distinction');
-        const location = b.operationPath ?? config.bobOperationPath;
-        check(typeof location === 'string' && operationPattern.test(location), 'Provide Bob operation path when already ready');
-        status((await bob.context.request.get(portal + location, { maxRedirects: 0 })).status(), [200]);
-        const foreignOperation = await request.get(portal + location, { maxRedirects: 0 });
-        const missingOperation = await request.get(portal + '/api/v1/operations/missing-' + randomUUID(), { maxRedirects: 0 });
-        status(foreignOperation.status(), [403, 404]);
-        check(foreignOperation.status() === missingOperation.status() && await foreignOperation.text() === await missingOperation.text(),
-            'Cross-account operation exposes an existence distinction');
-        status((await request.get(b.entry.href, { maxRedirects: 0 })).status(), [404]);
-        const deniedPage = await alice.context.newPage();
-        const deniedResponse = await deniedPage.goto(b.entry.origin + '/', { timeout });
-        status(deniedResponse.status(), [401, 403, 404]);
-        const websocket = await deniedSocket(deniedPage, b.entry.origin);
-        await deniedPage.close();
-        return { accessStatus: cross.status(), operationStatus: foreignOperation.status(), websocket };
-    });
-    await step('logout revokes old credentials and closes only that account connection', async () => {
-        const portalPage = await alice.context.newPage();
-        await portalPage.goto(portal + '/', { timeout });
-        const portalCookies = await alice.context.cookies(portal);
-        const previousCookie = portalCookies.map(({ name, value }) => name + '=' + value).join('; ');
-        check(previousCookie, 'Portal Cookie missing before logout');
-        const pendingStarted = Date.now();
-        const entryResponse = await alice.context.request.post(portal + route.access(a.workspaceId), {
-            headers: { Origin: portal }, maxRedirects: 0,
+        await step('logout revokes old credentials and closes only that account connection', async () => {
+            const portalPage = await alice.context.newPage();
+            await portalPage.goto(portal + '/', { timeout });
+            const portalCookies = await alice.context.cookies(portal);
+            const previousCookie = portalCookies.map(({ name, value }) => name + '=' + value).join('; ');
+            check(previousCookie, 'Portal Cookie missing before logout');
+            const pendingStarted = Date.now();
+            const entryResponse = await alice.context.request.post(portal + route.access(a.workspaceId), {
+                headers: { Origin: portal }, maxRedirects: 0,
+            });
+            status(entryResponse.status(), [200]);
+            const pending = environment((await entryResponse.json()).entryUrl);
+            check(pending.origin === a.entry.origin && pending.pathname === '/_bento/entry'
+                && pending.searchParams.has('ticket'), 'Pending entry changed origin or path');
+            check(!a.socket.closed && !b.socket.closed, 'Expected active browser connections before logout');
+            const observed = portalPage.waitForResponse(response => matches(response, portal, '/logout', 'POST'), { timeout });
+            observed.catch(() => {});
+            await portalPage.evaluate(() => fetch('/logout', { method: 'POST', redirect: 'manual' }).then(() => null));
+            status((await observed).status(), [303]);
+            const request = alice.context.request;
+            status((await request.get(portal + route.summary, {
+                headers: { Cookie: previousCookie }, maxRedirects: 0,
+            })).status(), [401, 403]);
+            status((await request.get(pending.href, { maxRedirects: 0, timeout: 10_000 })).status(), [404]);
+            check(Date.now() - pendingStarted < 45_000, 'Pending entry denial could be due to expiry');
+            await until(() => a.socket.closed, timeout, 'Logout did not close the active DSH WebSocket');
+            status((await request.get(a.entry.origin + '/', { maxRedirects: 0 })).status(), [401, 403, 404]);
+            status((await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status(), [200]);
+            check(!b.socket.closed, 'Logout also closed the other account WebSocket');
         });
-        status(entryResponse.status(), [200]);
-        const pending = environment((await entryResponse.json()).entryUrl);
-        check(pending.origin === a.entry.origin && pending.pathname === '/_bento/entry'
-            && pending.searchParams.has('ticket'), 'Pending entry changed origin or path');
-        check(!a.socket.closed && !b.socket.closed, 'Expected active browser connections before logout');
-        const observed = portalPage.waitForResponse(response => matches(response, portal, '/logout', 'POST'), { timeout });
-        observed.catch(() => {});
-        await portalPage.evaluate(() => fetch('/logout', { method: 'POST', redirect: 'manual' }).then(() => null));
-        status((await observed).status(), [303]);
-        const request = alice.context.request;
-        status((await request.get(portal + route.summary, {
-            headers: { Cookie: previousCookie }, maxRedirects: 0,
-        })).status(), [401, 403]);
-        status((await request.get(pending.href, { maxRedirects: 0, timeout: 10_000 })).status(), [404]);
-        check(Date.now() - pendingStarted < 45_000, 'Pending entry denial could be due to expiry');
-        await until(() => a.socket.closed, timeout, 'Logout did not close the active DSH WebSocket');
-        status((await request.get(a.entry.origin + '/', { maxRedirects: 0 })).status(), [401, 403, 404]);
-        status((await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status(), [200]);
-        check(!b.socket.closed, 'Logout also closed the other account WebSocket');
-    });
-    await step('fresh login reuses the same Workspace and DSH environment', async () => {
-        const repeated = await login('alice', true);
-        const restored = await openWorkspace(repeated);
-        check(restored.workspaceId === a.workspaceId && restored.entry.origin === a.entry.origin,
-            'Re-login changed the ready Workspace or environment');
-    });
+        await step('fresh login reuses the same Workspace and DSH environment', async () => {
+            const repeated = await login('alice', true);
+            const restored = await openWorkspace(repeated);
+            check(restored.workspaceId === a.workspaceId && restored.entry.origin === a.entry.origin,
+                'Re-login changed the ready Workspace or environment');
+        });
+    }
+
+    if (lifecycle) {
+        await runLifecycle({ config, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout });
+    } else {
+        await runA01();
+    }
     evidence.result = 'passed';
 } catch (error) {
     evidence.failure = { stage, reason: error?.acceptanceMessage ?? 'Browser, configuration or transport operation failed' };
