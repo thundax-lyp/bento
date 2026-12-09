@@ -51,7 +51,10 @@ async function inspect() {
                 !mount.readOnly && !mount.subPath && !mount.subPathExpr) &&
             dsh.env?.some(env => env.name === 'DSH_HOME' && env.value === '/workspace/.dsh'),
         'DSH is not ready on the original Workspace mount with persistent DSH Home');
-        return { workspaceId, ...volume, instanceId: pod.metadata.uid };
+        return {
+            workspaceId, ...volume, instanceId: pod.metadata.uid,
+            dshStorage: { mountPath: '/workspace', homePath: '/workspace/.dsh' },
+        };
     }
 
     requireEvidence(fenceNamespace && operationId && instanceId && pvcUid === volume.pvcUid && pvUid === volume.pvUid,

@@ -191,12 +191,12 @@ flowchart LR
 
 采用多工程目录，按可独立构建、测试或发布的交付物划分。MVP 的平台侧仍交付一个 Go 服务，门户、Gateway、环境控制面和 Kubernetes adapter 是该服务内的包。沙盒侧复用上游 DSH Web，在需要时交付运行模板或镜像。后续工程按实际交付需求加入。
 
-| 职责           | 目录                          | 语言与交付                                                                                                                       |
-| -------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Bento 平台服务 | `apps/bento-server/`          | Go。一个服务入口，包含门户、OIDC、Gateway、Workspace、生命周期对账和 Provider adapter。三个 adapter 先作为同一 Go 工程的内部包。 |
-| DSH 沙盒运行包 | `runtimes/dsh/`               | Dockerfile、YAML 和 Node.js 脚本。固定上游 DSH 版本，维护启动配置和镜像。                                                        |
-| DSH Web 扩展   | `packages/dsh-web-extension/` | TypeScript。仅在固定版本的官方配置和现成插件不足以支持默认 Workspace 或 PDF 落盘时建立。通过 DSH 插件入口发布。                  |
-| 集群部署       | `deploy/`                     | YAML 与必要的 Node.js 脚本，按平台、Provider 和验收环境组织。                                                                    |
+| 职责             | 目录                          | 语言与交付                                                                                                                       |
+| ---------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Bento 平台服务   | `apps/bento-server/`          | Go。一个服务入口，包含门户、OIDC、Gateway、Workspace、生命周期对账和 Provider adapter。三个 adapter 先作为同一 Go 工程的内部包。 |
+| DSH 沙盒镜像打包 | `deploy/images/dsh/`          | 固定上游 DSH 版本，打包启动脚本和 PDF 导入扩展。从仓库根目录用 `docker build deploy/images/dsh` 构建。                           |
+| DSH Web 扩展     | `packages/dsh-web-extension/` | TypeScript。仅在固定版本的官方配置和现成插件不足以支持默认 Workspace 或 PDF 落盘时建立。通过 DSH 插件入口发布。                  |
+| 集群部署         | `deploy/kubernetes/`          | YAML 与必要的 Node.js 脚本，按平台、Provider 和验收环境组织。                                                                    |
 
 Bento Server 的唯一 Go 入口位于 `apps/bento-server/main.go`，Go 模块声明与启动入口一起维护在该工程目录。可从仓库根目录运行 `npm run dev`，或在工程目录运行 `go run .`。仓库级检查和开发脚本放在 `scripts/`。新增 Go 工程时按各自的依赖与发布边界声明模块。
 
