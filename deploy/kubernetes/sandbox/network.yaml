@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+    name: dsh-from-platform
+    namespace: bento-sandbox
+spec:
+    podSelector: {}
+    policyTypes: [Ingress]
+    ingress:
+        # Replace the documentation CIDR with the observed platform source after routing/NAT.
+        - from:
+              - ipBlock:
+                    cidr: 192.0.2.1/32
+          ports:
+              - protocol: TCP
+                port: 3080
