@@ -56,7 +56,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		case err != nil && !missing(err):
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
-		case req.Method == http.MethodPost && r.closing:
+		case req.Method == http.MethodPost && (r.closing || r.released):
 			w.WriteHeader(http.StatusConflict)
 			return
 		case op != "" && r.operationID != op:
@@ -64,7 +64,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			return
 		case err == nil:
 			binding, ready := s.observe(ctx, r)
-			if op != "" && !ready && !r.instance.Valid && !r.closing {
+			if op != "" && !ready && !r.instance.Valid && !r.closing && !r.released {
 				// Retry the original allocation after delayed binding or a lost Ensure.
 				_ = s.Provider.Ensure(ctx, r.Allocation)
 			}
@@ -72,7 +72,9 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			if ready || r.instance.Valid {
 				state.WorkspaceState = "available"
 			}
-			if r.closing {
+			if r.released {
+				state.EnvironmentState = "released"
+			} else if r.closing {
 				state.EnvironmentState = "closing"
 			} else if ready {
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL

@@ -18,7 +18,8 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
-func TestCloseWorkspaceOperations(t *testing.T) {
+func workspaceTestDB(t *testing.T) *sql.DB {
+	t.Helper()
 	dsn := os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set BENTO_WORKSPACE_TEST_DATABASE_URL to an isolated PostgreSQL connection URL")
@@ -27,12 +28,12 @@ func TestCloseWorkspaceOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(func() { _ = admin.Close() })
 	schema := "workspace_test_" + strings.ToLower(rand.Text())
 	if _, err := admin.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { _, _ = admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
 	database, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +45,12 @@ func TestCloseWorkspaceOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestCloseWorkspaceOperations(t *testing.T) {
+	db := workspaceTestDB(t)
 	if _, err := db.Exec(`CREATE TABLE default_workspace (
  member_id text PRIMARY KEY, workspace_id text UNIQUE NOT NULL,
  operation_id text UNIQUE NOT NULL, allocation_key text UNIQUE NOT NULL,
@@ -160,7 +166,7 @@ func TestCloseWorkspaceOperations(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("provider observation did not start")
 	}
-	_, err = service.close(ctx, "charlie", "charlie-work", "late-binding", "stop")
+	_, err := service.close(ctx, "charlie", "charlie-work", "late-binding", "stop")
 	close(resume)
 	<-done
 	if err != nil || ready {

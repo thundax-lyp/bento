@@ -88,7 +88,7 @@
 | BEN-04-03  | 操作竞争或迟到     | A04      | 待实现   | 受阻     |
 | BEN-04-04  | 释放计算资源       | A02      | 部分实现 | 受阻     |
 
-2026-12-09，基于 `239082b` 的 Provider 候选改动在隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上通过[停止测试](../../apps/bento-server/internal/environment/stop_integration_test.go)。暂停后，按原 Pod UID 检查 CRI 容器状态，并核对原 CSI 卷与该 Pod 挂载路径的成功卸载观测，确认原 PVC/PV 保留。缺少观测或观测超时仍待确认，错绑或不同操作不会推进原停止。该验证覆盖 Provider。目标 CSI 和运行时观测、与 HTTP 受理的联动及浏览器文件读回仍缺证据。
+2026-12-09，基于 `239082b` 的 Provider 候选改动在隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上通过[停止测试](../../apps/bento-server/internal/environment/stop_integration_test.go)。暂停后，按原 Pod UID 检查 CRI 容器状态，并核对原 CSI 卷与该 Pod 挂载路径的成功卸载观测，确认原 PVC/PV 保留。缺少观测或观测超时仍待确认，错绑或不同操作不会推进原停止。该验证覆盖 Provider。目标 CSI 和运行时观测及浏览器文件读回仍缺证据。
 
 2026-12-09，基于 `c175400` 的候选改动在同版本隔离 K3s/CSI 中通过[证据接入测试](../../apps/bento-server/internal/environment/stop_integration_test.go)。节点采集器核对原 Pod、Sandbox、节点与 CSI 卷，记录 CRI 状态、卸载时间和证据来源。独立服务账号写入专用命名空间，Provider 以只读身份取证后才确认停止，缺失、过期、错绑或信号不全保持待确认。目标运行时与 CSI 仍需匹配的可信采集器，Server 配置装配和目标双集群验收尚未完成。
 
@@ -191,7 +191,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | BEN-A01 登录和分配          | 受邀账号准入、未获准账号拒绝、双账号分别绑定 Workspace/PVC/实例、登出旧会话失效且重登找回原 Workspace。            | 部分实现 | **受阻**。隔离 Keycloak 与 PostgreSQL 已验证准入、会话和默认 Workspace 调用。浏览器复验通过重登复用，仍缺目标双集群的 PVC 与实例绑定及重登证据。 |
 | BEN-A01 原生 DSH Web 和隔离 | 从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。                           | 部分实现 | **受阻**。隔离浏览器已通过原生 DSH 对话、跨账号拒绝与登出断连。仍缺目标双集群的浏览器和长连接验收。                                              |
-| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。HTTP 受理与隔离双集群 Provider 释放、原卷重挂已分别验证。仍缺 HTTP 联动、目标写入权及浏览器 PDF 读回证据。                             |
+| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。已验证隔离 Server 的 HTTP 释放确认及隔离双集群原卷重挂。仍缺 HTTP 重开、目标写入权及浏览器 PDF 读回证据。                              |
 | BEN-A02 小规模导入边界      | 核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。                                      | 待实现   | **受阻**。缺 DSH 导入能力与配置定案、限额执行及拒绝后原文件和用量证据。                                                                          |
 | BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 待实现   | **受阻**。缺运营入口、取回流程及会话、原卷、文件校验和审计证据。                                                                                 |
 | BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 待实现   | **受阻**。缺销毁接口、锁定与原绑定复核，以及 PVC、底层卷和 DSH 数据的处置证据。                                                                  |
@@ -219,6 +219,12 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 2026-12-09，BEN-04-01、BEN-04-04 已验证受理子路径。隔离 PostgreSQL 17 上以 `BENTO_WORKSPACE_TEST_DATABASE_URL` 运行 `go -C apps/bento-server test -race -count=3 ./...`，覆盖存量记录升级、同键重投、跨成员拒绝、迟到就绪和原卷绑定保留。[受理测试](../../apps/bento-server/internal/workspace/closing_test.go)
 
 实际 Bento 进程连接隔离 Keycloak 和 PostgreSQL，以 Kubernetes 命令和 DSH HTTP 替身验证 `closing` 后旧会话及未兑换票据失效，同进程的活动流被关闭。操作保持 `accepted`，仍需目标环境提供实际计算回收、旧写入权回收及重开读回证据。
+
+### BEN-A02 停止与释放确认
+
+2026-12-09，在隔离 Bento Server、Keycloak 26.8.2、PostgreSQL 17、K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，从 HTTP 分别受理 stop 和 release。没有回执时，两笔操作均停在 `pending_confirmation`。节点观察器使用独立写入身份，按原 Pod UID 核对 CRI 状态，并按原 CSI 卷 ID 与 Pod 路径核对成功卸载后发布 ConfigMap。Server 通过 `BENTO_FENCE_EVIDENCE_NAMESPACE` 使用只读身份读取，数据库才同时显示 `succeeded` 和 `released`。重投复用原操作，原 PVC/PV 保留，环境入口未重新开放。
+
+隔离 PostgreSQL 上的竞态测试覆盖旧记录迁移、未知结果、超时后迟到的成功、错绑和并发重试。目标环境仍需配置并验证适用的运行时和 CSI 观察器、HTTP 重开与浏览器 PDF 读回。 [操作推进测试](../../apps/bento-server/internal/workspace/close_worker_test.go) · [观察器配置](../../.env.example)
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **0/3 通过**。上表六行用于定位缺口。
 
