@@ -5,7 +5,12 @@ description: Explicitly invoked workflow for processing unresolved Codex review 
 
 # Bento Codex Comment Fix
 
-只有用户显式调用 `$bento-codex-comment-fix` 时，才处理指定 PR 的未关闭 Codex review threads 与尚未处置的 Codex review-summary findings；参数可为 `#5`、`5`，或省略以解析当前分支 PR。单独说“Codex 有评论”不应自动触发该 skill。显式调用即授权读取、分析、修复、验证，并在验证通过后将本次修复提交到当前任务分支。推送须另获用户明确授权。对外回复、reaction、resolve 和删除评论只在相应操作已获授权时执行。同一次请求可以明确授权多项操作。本流程使用已有 PR。
+## 调用与授权
+
+只有用户显式调用 `$bento-codex-comment-fix` 时，才处理指定 PR 的未关闭 Codex review threads 与尚未处置的 Codex review-summary findings；参数可为 `#5`、`5`，或省略以解析当前分支 PR。单独说“Codex 有评论”不应自动触发该 skill。显式调用即授权读取、分析、修复和验证，在当前任务分支提交本次已验证的修复，并按下列条件快进推送。调用也授权对指定 PR 的相关评论添加 reaction、回复及关闭已处置的线程。
+
+- 自动推送仅限当前分支在本仓库已有以 `main` 为 base 的开放 PR，且已核实该 PR 的远端 head 分支仍存在。只推送本次修复提交。远端分支有冲突或待推送范围包含无关提交时，保留本地提交并报告原因。没有符合条件的 PR 时，本轮交付止于本地提交。
+- 创建本地或远端分支、创建 PR、删除评论、改写历史、发起新的审查请求和合并均须另获明确授权。用户对本次调用给出的更窄范围优先。
 
 ## 参数与目标
 
@@ -94,13 +99,13 @@ You have reached your Codex usage limits for code reviews.
 1. 读取当前分支、工作区、PR head/base、未解决 threads、PR review summaries、review comments 和 issue comments；从 threads 与符合“Review Summary Finding”的 summary body 建立去重后的 finding 集合，并用已有 summary 回复标记排除已处置项。确认 PR 属于当前仓库、状态为 open 或 merged、base 是 `main`。已关闭且未合并的 PR 必须停止。在确认 PR 存在且满足状态条件前不得添加 reaction、修改代码、commit 或 push。指定其他 PR 时，`comment PR` 的 head 可以不是当前分支，但不得把当前分支的 commit 冒充为该 PR 的修复。
 2. 读取[整体设计](../../../docs/30-designs/BENTO-DESIGN.md)、[PR 规则](../../../docs/00-governance/PR-RULES.md)、[Commit 规则](../../../docs/00-governance/COMMIT-RULES.md)，并按评论涉及范围读取需求、接口和设计文档。
 3. 先按“冗余额度提示”规则排除纯额度通知；若有删除授权，删除后重新读取对应来源、threads 和 summaries；再对每条剩余 Codex finding 建立触发条件、影响、代码证据和正式依据，按“Finding 与建议方案分离”分类：
-    - `accept-as-proposed` 或 `accept-with-smaller-fix`：thread finding 获授权后对原评论添加 👍；summary finding 记录 reaction `Not Applicable`。随后实现最小安全修复和回归测试。
-    - `reject`：thread finding 获授权后添加 👎；summary finding 记录 reaction `Not Applicable`。不修改代码，并在对应回复中说明 finding 不成立或明确超出当前范围的具体依据。
-    - `defer-or-decision`：thread finding 获授权后添加 👎；summary finding 记录 reaction `Not Applicable`。不修改代码，回复 blocker、缺失决策或 follow-up 条件；thread 保持 unresolved，summary 标记为 `deferred`。
+    - `accept-as-proposed` 或 `accept-with-smaller-fix`：thread finding 对原评论添加 👍；summary finding 记录 reaction `Not Applicable`。随后实现最小安全修复和回归测试。
+    - `reject`：thread finding 添加 👎；summary finding 记录 reaction `Not Applicable`。不修改代码，并在对应回复中说明 finding 不成立或明确超出当前范围的具体依据。
+    - `defer-or-decision`：thread finding 添加 👎；summary finding 记录 reaction `Not Applicable`。不修改代码，回复 blocker、缺失决策或 follow-up 条件；thread 保持 unresolved，summary 标记为 `deferred`。
 4. 对修复运行与改动匹配的最窄验证；跨边界、状态机、协议或生命周期变更运行根目录 `npm run check`，并按工程规则补做能覆盖实际运行契约的验证。
 5. 验证通过后，在当前任务分支自动提交本次修复，且只暂存本次修复涉及的改动。保留无关改动及其暂存状态。提交前核对分支和 diff，按提交规则写 commit message，并记录评论来源。禁止为本流程另开分支或在 `main` 提交。禁止 amend、rebase、squash 或 reset。
-6. 独立解析 `comment PR` 和当前分支对应的 `fix PR`。当前分支有 base 为 `main` 的 open PR 时，验证通过且获推送授权后快进推送到已核实的现有远端分支，并核对 commit 已进入该 PR。永远不 push `main`。没有推送或远端未包含修复时，报告已验证的本地改动及可用的 commit，保持接受项 unresolved。已获回复授权时可说明 follow-up 状态。
-7. 获回复授权后回复并回读。thread 只有在 reply 成功且获 resolve 授权后才 resolve。summary finding 按“Review Summary Finding”写入并回读带标记的汇总 issue comment，不能 resolve。接受的 actionable finding 回复必须包含处理结论、`comment PR`、`fix PR`、`fix commit` 和实际验证结果；不采纳 finding 的回复必须包含 `comment PR` 和具体依据；暂缓 finding 只能说明 follow-up 状态。`accept-with-smaller-fix` 的回复还必须分别说明原 finding 的触发条件、未采用建议方案的原因，以及更小修复如何消除同一触发条件并保持必要边界。
+6. 独立解析 `comment PR` 和当前分支对应的 `fix PR`。按“调用与授权”核对当前分支的开放 PR、远端 head 和待推送提交。验证通过且满足条件时自动快进推送，并回读确认 commit 已进入该 PR。永远不 push `main`。没有推送或远端未包含修复时，报告已验证的本地改动及可用的 commit，保持接受项 unresolved。可以在原评论说明 follow-up 状态。
+7. 回复并回读。thread 只有在 reply 成功且符合关闭条件时才 resolve。summary finding 按“Review Summary Finding”写入并回读带标记的汇总 issue comment，不能 resolve。接受的 actionable finding 回复必须包含处理结论、`comment PR`、`fix PR`、`fix commit` 和实际验证结果；不采纳 finding 的回复必须包含 `comment PR` 和具体依据；暂缓 finding 只能说明 follow-up 状态。`accept-with-smaller-fix` 的回复还必须分别说明原 finding 的触发条件、未采用建议方案的原因，以及更小修复如何消除同一触发条件并保持必要边界。
 8. 推送后重新读取 PR threads、review summaries、summary 回复标记和 checks，处理本轮由修复引起的新 Codex findings；达到停止条件后结束。
 
 ## 安全与停止条件
@@ -143,7 +148,7 @@ summary finding 使用：
 Refs: PR #87, Codex review #5244237476, finding #1
 ```
 
-先通过当前分支查找实际的 `fix PR`，不要把 `comment PR` 默认当成 `fix PR`。如果确认修复已经进入对应的 `fix PR`，在原评论中同时引用 `comment PR`、`fix PR` 和完整或短 commit SHA。若当前分支没有 PR，不要自动创建 PR；在已获回复授权时先发布 follow-up 回复并保持未 resolve，待用户创建 PR 后再完成回链。
+先通过当前分支查找实际的 `fix PR`，不要把 `comment PR` 默认当成 `fix PR`。如果确认修复已经进入对应的 `fix PR`，在原评论中同时引用 `comment PR`、`fix PR` 和完整或短 commit SHA。若当前分支没有 PR，不要自动创建 PR；可先发布 follow-up 回复并保持未 resolve，待用户创建 PR 后再完成回链。
 
 ## 输出
 
