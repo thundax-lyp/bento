@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const destructionAnnotation = "bento.so/destruction"
+const (
+	destructionAnnotation        = "bento.so/destruction"
+	destructionStartedAnnotation = "bento.so/destruction-started-at"
+)
 
 // ErrDestructionSubmissionUnconfirmed leaves the durable operation pending.
 // Retry the same target and reconcile current objects before submitting again.
@@ -28,6 +31,10 @@ type DestructionTarget struct {
 
 type DestructionResult struct {
 	OnlineDeletion, StorageReclamation, CapacityRecovery, BackupStatus DestructionState
+	// StorageReceipt and StorageReclamationKey identify the confirmed CSI
+	// reclamation independently of platform capacity accounting.
+	StorageReceipt        CSIReclamationReceipt
+	StorageReclamationKey string
 	// CapacityRecoveryKey identifies a single capacity credit for the original
 	// volume. Persist it once when applying confirmed accounting evidence.
 	CapacityRecoveryKey string
@@ -41,15 +48,35 @@ const (
 	DestructionUnobserved DestructionState = "unobserved"
 )
 
+type DestructionObservation struct {
+	Target    DestructionTarget
+	StartedAt time.Time
+}
+
+type CSIReclamationReceipt struct {
+	OperationID, PVUID, Driver, VolumeHandle string
+	Source, EventID                          string
+	CompletedAt                              time.Time
+}
+
+func (r CSIReclamationReceipt) confirms(request DestructionObservation, observedAt time.Time) bool {
+	_, pvUID, _ := strings.Cut(request.Target.Released.Volume, "/")
+	return r.OperationID == request.Target.OperationID && r.PVUID == pvUID &&
+		r.Driver == request.Target.Driver && r.VolumeHandle == request.Target.VolumeHandle &&
+		r.Source != "" && r.EventID != "" && !r.CompletedAt.Before(request.StartedAt) &&
+		!r.CompletedAt.After(observedAt)
+}
+
 type DestructionEvidence struct {
-	Target                                             DestructionTarget
-	ObservedAt                                         time.Time
-	OnlineDeleted, StorageReclaimed, CapacityRecovered bool
+	Target                           DestructionTarget
+	ObservedAt                       time.Time
+	OnlineDeleted, CapacityRecovered bool
+	StorageReceipt                   CSIReclamationReceipt
 }
 
 // DestructionProbe observes the exact backend volume and its storage accounting.
 // API object absence alone does not establish either result.
-type DestructionProbe func(context.Context, DestructionTarget) (DestructionEvidence, error)
+type DestructionProbe func(context.Context, DestructionObservation) (DestructionEvidence, error)
 
 type KubernetesDestroyer struct {
 	Provider, Deleter Kubernetes
@@ -100,6 +127,14 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		return result, errors.New("original Sandbox is pinned to a different destruction target")
 	}
 
+	var startedAt time.Time
+	if raw := sandbox.Metadata.Annotations[destructionStartedAnnotation]; raw != "" {
+		startedAt, err = time.Parse(time.RFC3339Nano, raw)
+		if err != nil || !marked || startedAt.After(time.Now()) || startedAt.Before(checkpoint.RequestedAt) {
+			return result, errors.New("destruction checkpoint time is invalid")
+		}
+	}
+
 	pvc, err := k.destructionObject(ctx, "pvc", claim)
 	if err != nil {
 		return result, err
@@ -133,11 +168,12 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		if pvc.Metadata.ResourceVersion == "" {
 			return result, errors.New("original PVC resource version is unavailable")
 		}
-		if !marked {
-			// Pin the operation before any potentially ambiguous PVC DELETE.
-			err := k.patchSandbox(ctx, name, sandbox, object{
-				"op": "add", "path": "/metadata/annotations/bento.so~1destruction", "value": marker,
-			})
+		if startedAt.IsZero() {
+			// Record the evidence window before any potentially ambiguous PVC DELETE.
+			err := k.patchSandbox(ctx, name, sandbox,
+				object{"op": "add", "path": "/metadata/annotations/bento.so~1destruction", "value": marker},
+				object{"op": "add", "path": "/metadata/annotations/bento.so~1destruction-started-at", "value": time.Now().UTC().Format(time.RFC3339Nano)},
+			)
 			if err != nil {
 				return result, err
 			}
@@ -148,14 +184,15 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		}
 		return result, nil
 	}
-	if !marked {
-		return result, errors.New("no recorded destruction submission for the original binding")
+	if startedAt.IsZero() {
+		return result, errors.New("no timed destruction checkpoint for the original binding")
 	}
 	if pvc != nil || pv != nil {
 		return result, nil
 	}
 	observingSince := time.Now()
-	evidence, err := d.Probe(ctx, target)
+	request := DestructionObservation{Target: target, StartedAt: startedAt}
+	evidence, err := d.Probe(ctx, request)
 	if err != nil {
 		return result, err
 	}
@@ -165,11 +202,16 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 	if evidence.OnlineDeleted {
 		result.OnlineDeletion = DestructionConfirmed
 	}
-	if evidence.StorageReclaimed {
+	if receipt := evidence.StorageReceipt; receipt != (CSIReclamationReceipt{}) {
+		if !receipt.confirms(request, evidence.ObservedAt) {
+			return result, errors.New("CSI reclamation receipt does not match the original operation")
+		}
+		result.StorageReceipt = receipt
 		result.StorageReclamation = DestructionConfirmed
+		result.StorageReclamationKey = bindingDigest([]byte(stopped.Volume))
 		if evidence.CapacityRecovered {
 			result.CapacityRecovery = DestructionConfirmed
-			result.CapacityRecoveryKey = bindingDigest([]byte(stopped.Volume))
+			result.CapacityRecoveryKey = result.StorageReclamationKey
 		}
 	}
 	return result, nil
