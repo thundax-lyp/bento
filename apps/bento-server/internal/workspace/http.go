@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 )
 
 type summary struct {
@@ -29,6 +31,17 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		ctx := req.Context()
 		op := req.PathValue("operationId")
 		if op != "" {
+			if s.Operators[id] {
+				exited, err := s.getExit(ctx, op)
+				if !missing(err) {
+					if err != nil {
+						w.WriteHeader(http.StatusServiceUnavailable)
+					} else {
+						writeExit(w, http.StatusOK, exited)
+					}
+					return
+				}
+			}
 			closed, err := s.lifecycleOperation(ctx, id, op)
 			if err == nil {
 				w.Header().Set("Content-Type", "application/json")
@@ -49,6 +62,8 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			}
 			accepted, err := s.acceptOpen(ctx, id, key)
 			switch {
+			case errors.Is(err, auth.ErrMemberRevoked):
+				w.WriteHeader(http.StatusUnauthorized)
 			case errors.Is(err, errReopenConflict):
 				w.WriteHeader(http.StatusConflict)
 			case err != nil:
@@ -99,6 +114,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)
 	}
+	mux.Handle("POST /api/v1/ops/members/{memberId}/exit", csrf.Handler(http.HandlerFunc(s.exitHandler)))
 	mux.HandleFunc("GET "+base, handle)
 	mux.Handle("POST "+base+"/open", csrf.Handler(http.HandlerFunc(handle)))
 	mux.HandleFunc("GET "+operations+"{operationId}", handle)

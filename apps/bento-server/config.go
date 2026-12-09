@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
@@ -19,6 +20,8 @@ type config struct {
 	listen, databaseURL, origin, portalHost string
 	issuer, clientID, clientSecret          string
 	members                                 map[auth.Identity]string
+	operators                               map[string]bool
+	retention                               time.Duration
 	kubernetes                              environment.Kubernetes
 }
 
@@ -80,6 +83,28 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	retention := 30 * 24 * time.Hour
+	if raw := getenv("BENTO_WORKSPACE_RETENTION"); raw != "" {
+		retention, err = time.ParseDuration(raw)
+		if err != nil || retention < time.Second || retention%time.Second != 0 {
+			return config{}, errors.New("BENTO_WORKSPACE_RETENTION must be a positive whole-second duration")
+		}
+	}
+	operators := make(map[string]bool)
+	for _, id := range strings.FieldsFunc(getenv("BENTO_OPERATOR_MEMBER_IDS"), func(r rune) bool { return r == ',' }) {
+		id = strings.TrimSpace(id)
+		known := false
+		for _, member := range members {
+			if member == id {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return config{}, errors.New("BENTO_OPERATOR_MEMBER_IDS must identify preapproved members")
+		}
+		operators[id] = true
+	}
 	fenceNamespace := getenv("BENTO_FENCE_EVIDENCE_NAMESPACE")
 	if fenceNamespace != "" && !dnsLabel.MatchString(fenceNamespace) {
 		return config{}, errors.New("BENTO_FENCE_EVIDENCE_NAMESPACE must be a Kubernetes namespace")
@@ -87,6 +112,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
 		listen: listen, databaseURL: getenv("BENTO_DATABASE_URL"), origin: origin, portalHost: u.Host,
 		issuer: issuer, clientID: getenv("BENTO_OIDC_CLIENT_ID"), clientSecret: getenv("BENTO_OIDC_CLIENT_SECRET"), members: members,
+		operators: operators, retention: retention,
 		kubernetes: environment.Kubernetes{
 			Kubeconfig: getenv("BENTO_KUBECONFIG"), Context: getenv("BENTO_KUBE_CONTEXT"), Namespace: getenv("BENTO_KUBE_NAMESPACE"),
 			Template: getenv("BENTO_SANDBOX_TEMPLATE"), Image: getenv("BENTO_DSH_IMAGE"), RuntimeClass: getenv("BENTO_RUNTIME_CLASS"),

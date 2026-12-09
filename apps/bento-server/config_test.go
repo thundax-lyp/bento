@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 )
@@ -39,6 +40,7 @@ func TestLoadConfig(t *testing.T) {
 		"BENTO_OIDC_ISSUER": "http://idp.example.test", "BENTO_ENV_DOMAIN": "*.example.test",
 		"BENTO_DSH_PORT": "65536", "BENTO_WORKSPACE_ACCESS_MODE": "ReadWriteMany",
 		"BENTO_FENCE_EVIDENCE_NAMESPACE": "Invalid/Namespace",
+		"BENTO_OPERATOR_MEMBER_IDS":      "not-approved", "BENTO_WORKSPACE_RETENTION": "0s",
 	} {
 		t.Run(name, func(t *testing.T) {
 			previous := env[name]
@@ -48,6 +50,11 @@ func TestLoadConfig(t *testing.T) {
 				t.Fatal("invalid configuration accepted")
 			}
 		})
+	}
+	env["BENTO_OPERATOR_MEMBER_IDS"] = "a"
+	env["BENTO_WORKSPACE_RETENTION"] = "45s"
+	if configured, err := loadConfig(getenv); err != nil || !configured.operators["a"] || configured.retention != 45*time.Second {
+		t.Fatalf("exit policy not configured: %v", err)
 	}
 	env["BENTO_FENCE_EVIDENCE_NAMESPACE"] = "bento-fence"
 	if configured, err := loadConfig(getenv); err != nil || configured.kubernetes.ProbeFence == nil {

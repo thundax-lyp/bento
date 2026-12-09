@@ -62,6 +62,11 @@ func (g *Gateway) CloseWorkspace(id string) {
 	g.closeConnections(func(conn *connection) bool { return conn.workspace == id })
 }
 
+// CloseMember cancels the member's requests across all login sessions.
+func (g *Gateway) CloseMember(id string) {
+	g.closeConnections(func(conn *connection) bool { return conn.user.MemberID == id })
+}
+
 func (g *Gateway) closeConnections(matches func(*connection) bool) {
 	g.connections.Range(func(key, _ any) bool {
 		conn := key.(*connection)

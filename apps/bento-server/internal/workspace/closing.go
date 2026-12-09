@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 )
 
 var errClosingConflict = errors.New("workspace has a conflicting close operation")
@@ -23,6 +25,9 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (opera
 		return op, err
 	}
 	defer tx.Rollback()
+	if err := auth.RequireActiveMember(ctx, tx, member); err != nil {
+		return op, err
+	}
 	var closing bool
 	err = tx.QueryRowContext(ctx, `SELECT closing OR released FROM default_workspace
  WHERE member_id = $1 AND workspace_id = $2 FOR UPDATE`, member, id).Scan(&closing)
@@ -98,6 +103,8 @@ func (s Service) closeHandler(kind, operations string, member func(*http.Request
 		}
 		op, err := s.close(r.Context(), owner, r.PathValue("workspaceId"), key, kind)
 		switch {
+		case errors.Is(err, auth.ErrMemberRevoked):
+			w.WriteHeader(http.StatusUnauthorized)
 		case missing(err):
 			http.NotFound(w, r)
 		case errors.Is(err, errClosingConflict):

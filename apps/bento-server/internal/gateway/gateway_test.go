@@ -211,6 +211,20 @@ func TestGateway(t *testing.T) {
 	check(upgrade(host, "https://"+host), 401)
 	check(send("GET", pending, "", "").Code, 404)
 	check(send("POST", access, portal, "alice").Code, 401)
+
+	g.CloseMember("bob")
+	go func() {
+		_, err := bob.Body.Read(make([]byte, 1))
+		closed <- err
+	}()
+	select {
+	case err := <-closed:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("expected closed Bob connection, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("member exit left Bob WebSocket open")
+	}
 }
 
 func TestNativeDSH(t *testing.T) {
@@ -282,5 +296,22 @@ func TestCloseWorkspaceCancelsMatchingConnections(t *testing.T) {
 
 	if owner.Err() != context.Canceled || anotherSession.Err() != context.Canceled || otherWorkspace.Err() != nil {
 		t.Fatal("close must cancel both sessions accessing the target Workspace and keep the other Workspace connected")
+	}
+}
+
+func TestCloseMemberCancelsEveryLoginSession(t *testing.T) {
+	var g Gateway
+	first, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	second, cancelSecond := context.WithCancel(context.Background())
+	defer cancelSecond()
+	other, cancelOther := context.WithCancel(context.Background())
+	defer cancelOther()
+	g.connections.Store(&connection{user: Identity{"exiting", "first"}, workspace: "old", cancel: cancelFirst}, struct{}{})
+	g.connections.Store(&connection{user: Identity{"exiting", "second"}, workspace: "other", cancel: cancelSecond}, struct{}{})
+	g.connections.Store(&connection{user: Identity{"remaining", "third"}, workspace: "new", cancel: cancelOther}, struct{}{})
+	g.CloseMember("exiting")
+	if first.Err() != context.Canceled || second.Err() != context.Canceled || other.Err() != nil {
+		t.Fatal("exit must close every session of the exiting member and leave the other member connected")
 	}
 }

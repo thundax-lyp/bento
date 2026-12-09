@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"log"
@@ -18,9 +17,6 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/web"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
-
-//go:embed internal/auth/schema.sql
-var sessionSchema string
 
 func main() {
 	if err := run(); err != nil {
@@ -77,7 +73,7 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(385087427)"); err != nil {
 		return err
 	}
-	for _, schema := range []string{sessionSchema, workspace.Schema} {
+	for _, schema := range []string{auth.Schema, workspace.Schema} {
 		if _, err := tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
@@ -124,6 +120,8 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	identity.Register(portal)
 	web.RegisterPortal(portal, identity)
 	spaces.CloseWorkspace = proxy.CloseWorkspace
+	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
+	spaces.KnownMember, spaces.Operators, spaces.Retention = identity.KnowsMember, cfg.operators, cfg.retention
 	spaces.Register(portal, func(r *http.Request) (string, bool) {
 		s, ok := identity.FromRequest(r)
 		return s.MemberID, ok

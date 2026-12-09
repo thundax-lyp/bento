@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -17,6 +18,9 @@ func (s Service) acceptOpen(ctx context.Context, member, key string) (operation,
 		return op, err
 	}
 	defer tx.Rollback()
+	if err := auth.RequireActiveMember(ctx, tx, member); err != nil {
+		return op, err
+	}
 
 	a := environment.Allocation{MemberID: member, Template: s.Template}
 	result, err := tx.ExecContext(ctx, `INSERT INTO default_workspace
@@ -114,6 +118,7 @@ func (s Service) advanceReopen(ctx context.Context, provider environment.ReopenP
  JOIN default_workspace w ON w.workspace_id = r.workspace_id
  WHERE r.status = 'pending_confirmation' AND r.next_attempt_at <= now() AND c.status = 'succeeded'
  AND w.released AND NOT w.closing
+ AND NOT EXISTS (SELECT 1 FROM bento_member_revocations WHERE member_id = w.member_id)
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
  ORDER BY r.next_attempt_at, r.operation_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED`).

@@ -121,6 +121,10 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionToken := rand.Text()
 	if err := a.replaceSession(r.Context(), cookieSessionID(r), Session{member, sessionID(sessionToken)}); err != nil {
+		if errors.Is(err, ErrMemberRevoked) {
+			http.Error(w, "Member access required", http.StatusForbidden)
+			return
+		}
 		http.Error(w, "Session unavailable", http.StatusServiceUnavailable)
 		return
 	}
