@@ -256,6 +256,8 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 ### BEN-A03 运营退出与原卷保留
 
+隔离 PostgreSQL 回归覆盖首次分配尚未绑定时退出、恢复旧退出记录、拒绝迟到的分配重试，以及晚到绑定确认后先持久化再停止。错卷、尚未就绪或缺少释放凭证时仍待确认，取回渠道保持关闭。这条竞态未在实际 K3s 重放。
+
 2026-12-09，在实际 Bento Server、Keycloak 26.8.2、PostgreSQL 17、隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，普通成员和跨来源退出请求被拒且无状态变化。运营人员受理后，被退出成员的两个会话、旧入口票据和重新登录均被拒，另一账号仍可使用 Workspace。相同请求复用同一退出操作，缺少停止回执时保持待确认。
 
 节点观察器确认原写入端停止及原卷卸载后，运营查询显示保留，原 PVC/PV 和测试文件仍在。45 秒测试保留期到期后隐藏取回渠道，身份继续保持撤销。PostgreSQL 竞态测试和 Gateway WebSocket 测试还覆盖在途重开保持关闭、同进程连接取消及隔离。目标环境的跨副本断连、授权取回交付与销毁仍待验收。 [退出测试](../../apps/bento-server/internal/workspace/exit_test.go) · [Gateway 测试](../../apps/bento-server/internal/gateway/gateway_test.go)

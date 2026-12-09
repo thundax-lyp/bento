@@ -89,7 +89,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			binding, ready := s.observe(ctx, r)
 			if op != "" && !ready && !r.instance.Valid && !r.closing && !r.released {
 				// Retry the original allocation after delayed binding or a lost Ensure.
-				_ = s.Provider.Ensure(ctx, r.Allocation)
+				s.ensureInitial(ctx, r.Allocation)
 			}
 			state := summary{r.WorkspaceID, "initializing", "provisioning", ""}
 			if ready || r.instance.Valid {

@@ -183,3 +183,80 @@ func TestExitDoesNotTreatPendingReopenAsRetained(t *testing.T) {
 		t.Fatal("exit reopened access")
 	}
 }
+
+func TestExitReconcilesLateInitialBindingBeforeStop(t *testing.T) {
+	db := workspaceTestDB(t)
+	if _, err := db.Exec(Schema + `
+ INSERT INTO bento_login_sessions VALUES ('operator-session','operator',now() + interval '1 hour');
+ INSERT INTO default_workspace (member_id, workspace_id, operation_id, allocation_key, template)
+ VALUES ('member','workspace','open','alloc','dsh');`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	a := environment.Allocation{MemberID: "member", WorkspaceID: "workspace", Key: "alloc", Template: "dsh"}
+	p := &exitInitialProvider{}
+	s := Service{DB: db, Provider: p, Retention: time.Hour, KnownMember: func(id string) bool { return id == "member" }}
+	id, err := s.exit(ctx, auth.Session{MemberID: "operator", SessionID: "operator-session"}, "member", "exit", "departed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ensureInitial(ctx, a)
+	if p.ensures != 0 {
+		t.Fatal("stale initial-open request provisioned after revocation")
+	}
+	// Simulate an exit persisted before the fix, then restart with the current schema.
+	if _, err := db.Exec(`UPDATE workspace_member_exit SET close_operation_id = NULL;
+ DELETE FROM workspace_close_operation;` + Schema); err != nil {
+		t.Fatal(err)
+	}
+	stops := 0
+	advance := func() {
+		t.Helper()
+		if _, err := db.Exec("UPDATE workspace_close_operation SET next_attempt_at = now()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.advanceClose(ctx, stopFunc(func(_ context.Context, target environment.StopTarget) (environment.StopState, error) {
+			stops++
+			var stored string
+			if err := db.QueryRow("SELECT instance FROM workspace_close_operation WHERE operation_id = $1", target.OperationID).Scan(&stored); err != nil ||
+				stored != "pod" || target.Allocation != a || target.Volume != "pvc/pv" || target.Instance != stored {
+				t.Fatalf("stop used an uncommitted or incorrect binding: %+v %v", target, err)
+			}
+			return environment.StopReleased, nil
+		}), time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	advance()
+	p.observation = environment.Observation{Allocation: a, Volume: "wrong", MountedVolume: "pvc/pv", DSHReady: true,
+		Binding: environment.Binding{Instance: "pod", Version: "sandbox", Target: "http://pod", AppURL: "https://dsh.example"}}
+	advance()
+	p.observation.Volume = "pvc/pv"
+	advance()
+	pending, err := s.getExit(ctx, id)
+	if err != nil || stops != 0 || pending.Status != "pending_confirmation" || pending.RetrievalChannel != "" {
+		t.Fatalf("exit completed before release proof: %+v %d %v", pending, stops, err)
+	}
+	if _, ready := s.Ready(ctx, a.MemberID, a.WorkspaceID); ready {
+		t.Fatal("late binding became accessible")
+	}
+	advance()
+	retained, err := s.getExit(ctx, id)
+	if err != nil || stops != 1 || retained.WorkspaceState != "retained" || !retained.WriteReleased {
+		t.Fatalf("late original binding was not retained: %+v %d %v", retained, stops, err)
+	}
+}
+
+type exitInitialProvider struct {
+	ensures     int
+	observation environment.Observation
+}
+
+func (p *exitInitialProvider) Ensure(context.Context, environment.Allocation) error {
+	p.ensures++
+	return nil
+}
+
+func (p *exitInitialProvider) Inspect(context.Context, environment.Allocation) (environment.Observation, error) {
+	return p.observation, nil
+}
