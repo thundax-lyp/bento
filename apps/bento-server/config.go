@@ -80,20 +80,22 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	probe, err := loadFenceProbe(getenv("BENTO_FENCE_PROBE"))
-	if err != nil {
-		return config{}, err
+	fenceNamespace := getenv("BENTO_FENCE_EVIDENCE_NAMESPACE")
+	if fenceNamespace != "" && !dnsLabel.MatchString(fenceNamespace) {
+		return config{}, errors.New("BENTO_FENCE_EVIDENCE_NAMESPACE must be a Kubernetes namespace")
 	}
-	return config{
+	cfg := config{
 		listen: listen, databaseURL: getenv("BENTO_DATABASE_URL"), origin: origin, portalHost: u.Host,
 		issuer: issuer, clientID: getenv("BENTO_OIDC_CLIENT_ID"), clientSecret: getenv("BENTO_OIDC_CLIENT_SECRET"), members: members,
 		kubernetes: environment.Kubernetes{
 			Kubeconfig: getenv("BENTO_KUBECONFIG"), Context: getenv("BENTO_KUBE_CONTEXT"), Namespace: getenv("BENTO_KUBE_NAMESPACE"),
 			Template: getenv("BENTO_SANDBOX_TEMPLATE"), Image: getenv("BENTO_DSH_IMAGE"), RuntimeClass: getenv("BENTO_RUNTIME_CLASS"),
 			StorageClass: getenv("BENTO_STORAGE_CLASS"), Capacity: getenv("BENTO_WORKSPACE_CAPACITY"), AppDomain: domain,
-			AccessMode: mode, Port: port, ProbeFence: probe,
+			AccessMode: mode, Port: port,
 		},
-	}, nil
+	}
+	cfg.kubernetes.ProbeFence = cfg.kubernetes.ConfigMapFenceProbe(fenceNamespace)
+	return cfg, nil
 }
 
 func loopback(host string) bool {

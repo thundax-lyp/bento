@@ -31,14 +31,14 @@ func TestLoadConfig(t *testing.T) {
 	}
 	key := auth.Identity{Issuer: issuer, Subject: "alice"}
 	if cfg.members[key] != "a" || cfg.listen != "127.0.0.1:8080" || cfg.kubernetes.Port != 3000 ||
-		cfg.kubernetes.Context != "sandbox" || cfg.portalHost != "portal.example.test" {
+		cfg.kubernetes.Context != "sandbox" || cfg.portalHost != "portal.example.test" || cfg.kubernetes.ProbeFence != nil {
 		t.Fatal("configured members, defaults, and sandbox context were not preserved")
 	}
 	for name, value := range map[string]string{
 		"BENTO_DATABASE_URL": "", "BENTO_PORTAL_ORIGIN": "https://b.workspace.example.test",
 		"BENTO_OIDC_ISSUER": "http://idp.example.test", "BENTO_ENV_DOMAIN": "*.example.test",
 		"BENTO_DSH_PORT": "65536", "BENTO_WORKSPACE_ACCESS_MODE": "ReadWriteMany",
-		"BENTO_FENCE_PROBE": "relative-probe",
+		"BENTO_FENCE_EVIDENCE_NAMESPACE": "Invalid/Namespace",
 	} {
 		t.Run(name, func(t *testing.T) {
 			previous := env[name]
@@ -48,6 +48,10 @@ func TestLoadConfig(t *testing.T) {
 				t.Fatal("invalid configuration accepted")
 			}
 		})
+	}
+	env["BENTO_FENCE_EVIDENCE_NAMESPACE"] = "bento-fence"
+	if configured, err := loadConfig(getenv); err != nil || configured.kubernetes.ProbeFence == nil {
+		t.Fatalf("configured fence namespace did not enable receipt lookup: %v", err)
 	}
 	if err := os.WriteFile(file, []byte(`[{"issuer":"`+issuer+`","subject":"alice","memberId":"a"},{"issuer":"`+issuer+`","subject":"bob","memberId":"a"}]`), 0600); err != nil {
 		t.Fatal(err)

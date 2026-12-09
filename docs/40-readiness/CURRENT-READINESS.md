@@ -218,9 +218,9 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 ### BEN-A02 停止与释放确认
 
-2026-12-09，在隔离 Bento Server、Keycloak 26.8.2、PostgreSQL 17、K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，从 HTTP 分别受理 stop 和 release。关闭观察证据时，两笔操作均停在 `pending_confirmation`。启用隔离观察器后，按原 Pod UID 核对 CRI 状态，并按原 CSI 卷 ID 与 Pod 路径核对成功卸载，数据库才同时显示 `succeeded` 和 `released`。重投复用原操作，原 PVC/PV 保留，环境入口未重新开放。
+2026-12-09，在隔离 Bento Server、Keycloak 26.8.2、PostgreSQL 17、K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，从 HTTP 分别受理 stop 和 release。没有回执时，两笔操作均停在 `pending_confirmation`。节点观察器使用独立写入身份，按原 Pod UID 核对 CRI 状态，并按原 CSI 卷 ID 与 Pod 路径核对成功卸载后发布 ConfigMap。Server 通过 `BENTO_FENCE_EVIDENCE_NAMESPACE` 使用只读身份读取，数据库才同时显示 `succeeded` 和 `released`。重投复用原操作，原 PVC/PV 保留，环境入口未重新开放。
 
-隔离 PostgreSQL 上的竞态测试覆盖旧记录迁移、未知结果、超时后迟到的成功、错绑和并发重试。目标环境仍需配置并验证受信观察器、HTTP 重开与浏览器 PDF 读回。 [操作推进测试](../../apps/bento-server/internal/workspace/close_worker_test.go) · [观察器配置](../../.env.example)
+隔离 PostgreSQL 上的竞态测试覆盖旧记录迁移、未知结果、超时后迟到的成功、错绑和并发重试。目标环境仍需配置并验证适用的运行时和 CSI 观察器、HTTP 重开与浏览器 PDF 读回。 [操作推进测试](../../apps/bento-server/internal/workspace/close_worker_test.go) · [观察器配置](../../.env.example)
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **0/3 通过**。上表六行用于定位缺口。
 
