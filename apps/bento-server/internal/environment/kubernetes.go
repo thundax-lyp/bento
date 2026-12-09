@@ -24,6 +24,7 @@ type Kubernetes struct {
 	StorageClass, Capacity, AppDomain string
 	AccessMode                        string
 	Port                              int
+	ProbeFence                        FenceProbe
 }
 
 type object = map[string]any
@@ -31,6 +32,8 @@ type object = map[string]any
 type fields struct {
 	Metadata struct {
 		UID               string
+		ResourceVersion   string
+		Annotations       map[string]string
 		Generation        int64
 		DeletionTimestamp *string
 		Labels            map[string]string
@@ -40,9 +43,10 @@ type fields struct {
 		}
 	}
 	Spec struct {
-		VolumeName string
-		ClaimRef   struct{ Name, Namespace, UID string }
-		Volumes    []struct {
+		VolumeName, NodeName, OperatingMode string
+		CSI                                 struct{ Driver, VolumeHandle string }
+		ClaimRef                            struct{ Name, Namespace, UID string }
+		Volumes                             []struct {
 			Name                  string
 			PersistentVolumeClaim struct {
 				ClaimName string
@@ -60,8 +64,8 @@ type fields struct {
 	Status struct {
 		Phase, PodIP string
 		Conditions   []struct {
-			Type, Status       string
-			ObservedGeneration int64
+			Type, Status, Reason string
+			ObservedGeneration   int64
 		}
 	}
 }
@@ -103,25 +107,30 @@ func names(a Allocation) (claim, sandbox, owner string) {
 	return fmt.Sprintf("workspace-%x", workspace[:16]), fmt.Sprintf("dsh-%x", key[:16]), fmt.Sprintf("%x", identity[:28])
 }
 
-func (k Kubernetes) volume(ctx context.Context, claimName, owner string) (claimUID, volumeUID string, err error) {
+func (k Kubernetes) volume(ctx context.Context, claimName, owner string) (string, string, error) {
+	claimUID, pv, err := k.boundVolume(ctx, claimName, owner)
+	return claimUID, pv.Metadata.UID, err
+}
+
+func (k Kubernetes) boundVolume(ctx context.Context, claimName, owner string) (string, fields, error) {
 	claim, err := k.get(ctx, "pvc", claimName)
 	if err != nil {
-		return "", "", err
+		return "", fields{}, err
 	}
 	if claim.Metadata.Labels["bento-owner"] != owner || claim.Metadata.UID == "" ||
 		claim.Metadata.DeletionTimestamp != nil || claim.Status.Phase != "Bound" || claim.Spec.VolumeName == "" {
-		return "", "", errors.New("workspace PVC binding not confirmed")
+		return "", fields{}, errors.New("workspace PVC binding not confirmed")
 	}
 	pv, err := k.get(ctx, "pv", claim.Spec.VolumeName)
 	if err != nil {
-		return "", "", err
+		return "", fields{}, err
 	}
 	ref := pv.Spec.ClaimRef
 	if pv.Metadata.UID == "" || pv.Metadata.DeletionTimestamp != nil || pv.Status.Phase != "Bound" ||
 		ref.UID != claim.Metadata.UID || ref.Name != claimName || ref.Namespace != k.Namespace {
-		return "", "", errors.New("PV does not reference the original PVC")
+		return "", fields{}, errors.New("PV does not reference the original PVC")
 	}
-	return claim.Metadata.UID, pv.Metadata.UID, nil
+	return claim.Metadata.UID, pv, nil
 }
 
 func (k Kubernetes) Ensure(ctx context.Context, a Allocation) error {
@@ -230,7 +239,8 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 		return empty, err
 	}
 	sandbox, err := k.get(ctx, sandboxResource, name)
-	if err != nil || !matches(sandbox, owner, claimUID, volumeUID) || !sandbox.ready(sandbox.Metadata.Generation) {
+	if err != nil || !matches(sandbox, owner, claimUID, volumeUID) ||
+		sandbox.Spec.OperatingMode == "Suspended" || !sandbox.ready(sandbox.Metadata.Generation) {
 		return empty, errors.New("sandbox binding or readiness not confirmed")
 	}
 	pod, err := k.get(ctx, "pod", name)

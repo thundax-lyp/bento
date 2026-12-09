@@ -30,7 +30,7 @@ rules:
       verbs: [create, get]
     - apiGroups: [agents.x-k8s.io]
       resources: [sandboxes]
-      verbs: [create, get]
+      verbs: [create, get, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -54,6 +54,9 @@ rules:
     # Dynamically allocated PV names are unknown when granting access.
     - apiGroups: [""]
       resources: [persistentvolumes]
+      verbs: [get]
+    - apiGroups: [""]
+      resources: [nodes]
       verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

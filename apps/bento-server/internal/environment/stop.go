@@ -1,0 +1,193 @@
+package environment
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+const stopAnnotation = "bento.so/stop"
+
+type StopTarget struct {
+	Allocation
+	OperationID, Instance, BindingVersion, Volume string
+}
+
+type StopState string
+
+const (
+	StopPending  StopState = "pending_confirmation"
+	StopReleased StopState = "released"
+)
+
+// StopProvider advances an already accepted stop or release for the persisted binding.
+// The caller closes access before calling Stop and retries with the same target.
+type StopProvider interface {
+	Stop(context.Context, StopTarget) (StopState, error)
+}
+
+// FenceTarget pins the node and CSI device to the control plane's original binding.
+type FenceTarget struct {
+	StopTarget
+	Node, NodeUID, Driver, VolumeHandle string
+	RequestedAt                         time.Time
+}
+
+type FenceEvidence struct {
+	Target         FenceTarget
+	ObservedAt     time.Time
+	RuntimeStopped bool
+	StorageFenced  bool
+}
+
+// FenceProbe is a trusted node/runtime and CSI-specific observer. It must verify
+// the original execution is gone and the original volume can no longer be
+// written by it. API object deletion or access mode alone is insufficient.
+type FenceProbe func(context.Context, FenceTarget) (FenceEvidence, error)
+
+type stopCheckpoint struct {
+	Operation, Instance, Node, NodeUID, Driver, VolumeHandle string
+	RequestedAt                                              time.Time
+}
+
+func (c stopCheckpoint) fence(target StopTarget) FenceTarget {
+	return FenceTarget{target, c.Node, c.NodeUID, c.Driver, c.VolumeHandle, c.RequestedAt}
+}
+
+func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, error) {
+	if target.OperationID == "" || target.Instance == "" || target.BindingVersion == "" ||
+		target.Volume == "" || target.Template == "" || target.Template != k.Template {
+		return StopPending, errors.New("incomplete original environment binding")
+	}
+	claim, name, owner := names(target.Allocation)
+	claimUID, pv, err := k.boundVolume(ctx, claim, owner)
+	if err != nil {
+		return StopPending, err
+	}
+	volumeUID := pv.Metadata.UID
+	if claimUID+"/"+volumeUID != target.Volume {
+		return StopPending, errors.New("original Workspace volume changed")
+	}
+	sandbox, err := k.get(ctx, sandboxResource, name)
+	if err != nil {
+		return StopPending, err
+	}
+	if sandbox.Metadata.UID != target.BindingVersion || !matches(sandbox, owner, claimUID, volumeUID) {
+		return StopPending, errors.New("original Sandbox binding changed")
+	}
+	raw := sandbox.Metadata.Annotations[stopAnnotation]
+	if raw == "" {
+		if sandbox.Spec.OperatingMode != "Running" {
+			return StopPending, errors.New("original Sandbox has no trusted stop checkpoint")
+		}
+		if err := k.suspend(ctx, target, claim, name, sandbox, pv); err != nil {
+			return StopPending, err
+		}
+		return StopPending, nil
+	}
+	var checkpoint stopCheckpoint
+	if err := json.Unmarshal([]byte(raw), &checkpoint); err != nil {
+		return StopPending, err
+	}
+	if checkpoint.Operation != target.OperationID || checkpoint.Instance != target.Instance ||
+		checkpoint.Driver != pv.Spec.CSI.Driver || checkpoint.VolumeHandle != pv.Spec.CSI.VolumeHandle ||
+		checkpoint.Node == "" || checkpoint.NodeUID == "" || checkpoint.RequestedAt.IsZero() {
+		return StopPending, errors.New("stop checkpoint does not match the original execution and volume")
+	}
+	if !sandbox.suspended() || k.ProbeFence == nil || checkpoint.Driver == "" || checkpoint.VolumeHandle == "" {
+		return StopPending, nil
+	}
+	fence := checkpoint.fence(target)
+	evidence, err := k.ProbeFence(ctx, fence)
+	if err != nil {
+		return StopPending, err
+	}
+	if !evidence.confirms(fence, time.Now()) {
+		return StopPending, nil
+	}
+	// The observer may finish after the caller or another controller changes state.
+	current, err := k.get(ctx, sandboxResource, name)
+	if err != nil {
+		return StopPending, err
+	}
+	if current.Metadata.UID != sandbox.Metadata.UID || current.Metadata.Generation != sandbox.Metadata.Generation ||
+		current.Metadata.Annotations[stopAnnotation] != raw || !current.suspended() ||
+		!matches(current, owner, claimUID, volumeUID) {
+		return StopPending, errors.New("Sandbox changed during fence verification")
+	}
+	currentClaimUID, currentPV, err := k.boundVolume(ctx, claim, owner)
+	if err != nil {
+		return StopPending, err
+	}
+	if currentClaimUID != claimUID || currentPV.Metadata.UID != volumeUID || currentPV.Spec.CSI != pv.Spec.CSI {
+		return StopPending, errors.New("volume changed during fence verification")
+	}
+	return StopReleased, nil
+}
+
+func (e FenceEvidence) confirms(target FenceTarget, now time.Time) bool {
+	return e.Target == target && e.RuntimeStopped && e.StorageFenced &&
+		!e.ObservedAt.Before(target.RequestedAt) && !e.ObservedAt.After(now) && now.Sub(e.ObservedAt) <= 30*time.Second
+}
+
+func (f fields) suspended() bool {
+	if f.Spec.OperatingMode != "Suspended" || f.Metadata.Generation == 0 {
+		return false
+	}
+	for _, c := range f.Status.Conditions {
+		if c.Type == "Suspended" && c.Status == "True" && c.Reason == "PodTerminated" &&
+			c.ObservedGeneration == f.Metadata.Generation {
+			return true
+		}
+	}
+	return false
+}
+
+func (k Kubernetes) suspend(ctx context.Context, target StopTarget, claim, name string, sandbox, pv fields) error {
+	pod, err := k.get(ctx, "pod", name)
+	if err != nil {
+		return err
+	}
+	owned := false
+	for _, ref := range pod.Metadata.OwnerReferences {
+		owned = owned || ref.Controller && ref.UID == sandbox.Metadata.UID
+	}
+	if !owned || pod.Metadata.UID != target.Instance || pod.Metadata.DeletionTimestamp != nil ||
+		pod.Spec.NodeName == "" || !pod.mounted(claim, k.Image) {
+		return errors.New("live Pod does not match the original write binding")
+	}
+	node, err := k.get(ctx, "node", pod.Spec.NodeName)
+	if err != nil {
+		return err
+	}
+	if node.Metadata.UID == "" || node.Metadata.DeletionTimestamp != nil {
+		return errors.New("original writer node identity is unavailable")
+	}
+	checkpoint, err := json.Marshal(stopCheckpoint{
+		target.OperationID, target.Instance, pod.Spec.NodeName, node.Metadata.UID,
+		pv.Spec.CSI.Driver, pv.Spec.CSI.VolumeHandle, time.Now().UTC(),
+	})
+	if err != nil {
+		return err
+	}
+	stamp := object{"op": "add", "path": "/metadata/annotations/bento.so~1stop", "value": string(checkpoint)}
+	if sandbox.Metadata.Annotations == nil {
+		stamp = object{"op": "add", "path": "/metadata/annotations", "value": map[string]string{stopAnnotation: string(checkpoint)}}
+	}
+	patch, err := json.Marshal([]object{
+		{"op": "test", "path": "/metadata/uid", "value": sandbox.Metadata.UID},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": sandbox.Metadata.ResourceVersion},
+		{"op": "test", "path": "/spec/operatingMode", "value": "Running"},
+		stamp,
+		{"op": "replace", "path": "/spec/operatingMode", "value": "Suspended"},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err = k.run(ctx, nil, "patch", sandboxResource, name, "--type=json", "-p", string(patch)); err != nil {
+		return fmt.Errorf("Sandbox suspension outcome unconfirmed: %w", err)
+	}
+	return nil
+}
