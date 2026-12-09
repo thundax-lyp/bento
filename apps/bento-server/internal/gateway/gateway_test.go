@@ -22,7 +22,7 @@ func TestGateway(t *testing.T) {
 	const host = "a.apps.bento.example"
 	const bobHost = "b.apps.bento.example"
 	var version atomic.Int64
-	var revoked atomic.Bool
+	var revoked, closing atomic.Bool
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host && r.Host != bobHost {
 			t.Errorf("backend received incorrect Host")
@@ -63,7 +63,9 @@ func TestGateway(t *testing.T) {
 			if member == "bob" && workspace == "bob-workspace" {
 				return Binding{bobHost, "bob-instance", "1", backend.URL, "bootstrap"}, true
 			}
-			return Binding{host, "instance", fmt.Sprint(version.Load()), backend.URL, "bootstrap"}, member == "alice" && workspace == "workspace"
+			generation := fmt.Sprint(version.Load())
+			return Binding{host, "instance-" + generation, generation, backend.URL, "bootstrap"},
+				member == "alice" && workspace == "workspace" && !closing.Load()
 		},
 	}
 	mux := http.NewServeMux()
@@ -100,7 +102,10 @@ func TestGateway(t *testing.T) {
 	check(send("POST", access, portal, "bob").Code, 404)
 	check(send("POST", access, "https://evil.example", "alice").Code, 403)
 	old := issue(access, "alice")
+	closing.Store(true)
+	check(send("POST", access, portal, "alice").Code, 404)
 	version.Add(1)
+	closing.Store(false)
 	check(send("GET", old, "", "").Code, 404)
 	entry := issue(access, "alice")
 	check(send("GET", strings.Replace(entry, host, "b.apps.bento.example", 1), "", "").Code, 404)

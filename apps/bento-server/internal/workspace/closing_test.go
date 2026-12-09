@@ -124,7 +124,7 @@ func TestCloseWorkspaceOperations(t *testing.T) {
 		t.Fatalf("cross-owner operation lookup returned %d", got)
 	}
 	lookup := request("GET", location, "alice", "", "")
-	var op closeOperation
+	var op operation
 	if lookup.Code != 200 || json.Unmarshal(lookup.Body.Bytes(), &op) != nil || op.Kind != "stop" || op.Status != "accepted" {
 		t.Fatalf("unexpected persisted operation: %s", lookup.Body)
 	}

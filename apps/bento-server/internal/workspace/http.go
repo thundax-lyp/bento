@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -28,7 +29,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		ctx := req.Context()
 		op := req.PathValue("operationId")
 		if op != "" {
-			closed, err := s.closeOperation(ctx, id, op)
+			closed, err := s.lifecycleOperation(ctx, id, op)
 			if err == nil {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(closed)
@@ -39,25 +40,32 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				return
 			}
 		}
-		var r record
-		var err error
 		if req.Method == http.MethodPost {
+			key := req.Header.Get("Idempotency-Key")
 			if len(req.Header.Values("Idempotency-Key")) != 1 ||
-				strings.TrimSpace(req.Header.Get("Idempotency-Key")) == "" || req.ContentLength != 0 {
+				strings.TrimSpace(key) == "" || len(key) > 255 || req.ContentLength != 0 {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			r, err = s.open(ctx, id)
-		} else {
-			r, err = s.load(ctx, id)
+			accepted, err := s.acceptOpen(ctx, id, key)
+			switch {
+			case errors.Is(err, errReopenConflict):
+				w.WriteHeader(http.StatusConflict)
+			case err != nil:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Location", operations+accepted.ID)
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(accepted)
+			}
+			return
 		}
-		status, body := http.StatusOK, any(summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"})
+		r, err := s.load(ctx, id)
+		body := any(summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"})
 		switch {
 		case err != nil && !missing(err):
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		case req.Method == http.MethodPost && (r.closing || r.released):
-			w.WriteHeader(http.StatusConflict)
 			return
 		case op != "" && r.operationID != op:
 			http.NotFound(w, req)
@@ -80,20 +88,15 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
 			}
 			body = state
-			if op != "" || req.Method == http.MethodPost {
+			if op != "" {
 				progress := "pending_confirmation"
 				if r.instance.Valid || ready {
 					progress = "succeeded"
 				}
 				body = map[string]string{"operationId": r.operationID, "kind": "open", "status": progress}
-				if op == "" {
-					status = http.StatusAccepted
-					w.Header().Set("Location", operations+r.operationID)
-				}
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	mux.HandleFunc("GET "+base, handle)

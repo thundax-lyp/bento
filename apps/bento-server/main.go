@@ -58,6 +58,7 @@ func run() error {
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
 	go spaces.RunCloseOperations(workerCtx)
+	go spaces.RunReopenOperations(workerCtx)
 
 	server := http.Server{
 		Addr: cfg.listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
