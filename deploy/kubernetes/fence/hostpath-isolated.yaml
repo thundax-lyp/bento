@@ -1,0 +1,65 @@
+# Apply only where the trusted single-node HostPath test driver is installed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-fence-topology
+    namespace: bento-sandbox
+rules:
+    - apiGroups: [""]
+      resources: [persistentvolumeclaims]
+      verbs: [get]
+    - apiGroups: [agents.x-k8s.io]
+      resources: [sandboxes]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-fence-topology
+    namespace: bento-sandbox
+subjects:
+    - kind: ServiceAccount
+      name: bento-fence-observer
+      namespace: bento-fence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-fence-topology
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+    name: bento-fence-node-volume
+subjects:
+    - kind: ServiceAccount
+      name: bento-fence-observer
+      namespace: bento-fence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: bento-provider-pv-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-fence-hostpath
+    namespace: default
+rules:
+    - apiGroups: [""]
+      resources: [pods, pods/log]
+      resourceNames: [csi-hostpathplugin-0]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-fence-hostpath
+    namespace: default
+subjects:
+    - kind: ServiceAccount
+      name: bento-fence-observer
+      namespace: bento-fence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-fence-hostpath
