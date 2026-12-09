@@ -40,8 +40,6 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				return
 			}
 		}
-		var r record
-		var err error
 		if req.Method == http.MethodPost {
 			key := req.Header.Get("Idempotency-Key")
 			if len(req.Header.Values("Idempotency-Key")) != 1 ||
@@ -49,32 +47,25 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			reserved, reserveErr := s.reserveReopen(ctx, id, key)
+			accepted, err := s.acceptOpen(ctx, id, key)
 			switch {
-			case reserveErr == nil:
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Location", operations+reserved.ID)
-				w.WriteHeader(http.StatusAccepted)
-				_ = json.NewEncoder(w).Encode(reserved)
-				return
-			case errors.Is(reserveErr, errReopenConflict):
+			case errors.Is(err, errReopenConflict):
 				w.WriteHeader(http.StatusConflict)
-				return
-			case !missing(reserveErr):
+			case err != nil:
 				w.WriteHeader(http.StatusServiceUnavailable)
-				return
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Location", operations+accepted.ID)
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(accepted)
 			}
-			r, err = s.open(ctx, id)
-		} else {
-			r, err = s.load(ctx, id)
+			return
 		}
-		status, body := http.StatusOK, any(summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"})
+		r, err := s.load(ctx, id)
+		body := any(summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"})
 		switch {
 		case err != nil && !missing(err):
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		case req.Method == http.MethodPost && (r.closing || r.released):
-			w.WriteHeader(http.StatusConflict)
 			return
 		case op != "" && r.operationID != op:
 			http.NotFound(w, req)
@@ -97,20 +88,15 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
 			}
 			body = state
-			if op != "" || req.Method == http.MethodPost {
+			if op != "" {
 				progress := "pending_confirmation"
 				if r.instance.Valid || ready {
 					progress = "succeeded"
 				}
 				body = map[string]string{"operationId": r.operationID, "kind": "open", "status": progress}
-				if op == "" {
-					status = http.StatusAccepted
-					w.Header().Set("Location", operations+r.operationID)
-				}
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	mux.HandleFunc("GET "+base, handle)

@@ -35,6 +35,10 @@ UPDATE workspace_close_operation o
  AND o.status IN ('accepted', 'pending_confirmation');
 CREATE INDEX IF NOT EXISTS workspace_close_due ON workspace_close_operation(next_attempt_at)
  WHERE status IN ('accepted', 'pending_confirmation');
+CREATE TABLE IF NOT EXISTS workspace_initial_open_key (
+ workspace_id text NOT NULL REFERENCES default_workspace(workspace_id),
+ idempotency_key text NOT NULL, PRIMARY KEY (workspace_id, idempotency_key)
+);
 CREATE TABLE IF NOT EXISTS workspace_reopen_operation (
  operation_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
  workspace_id text NOT NULL REFERENCES default_workspace(workspace_id),
@@ -66,23 +70,6 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
  template, volume, instance, version, target, closing, released FROM default_workspace WHERE member_id = $1`, member).
 		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released)
 	return
-}
-
-func (s Service) open(ctx context.Context, member string) (record, error) {
-	r := record{Allocation: environment.Allocation{MemberID: member, Template: s.Template}}
-	err := s.DB.QueryRowContext(ctx, `INSERT INTO default_workspace
- (member_id, workspace_id, operation_id, allocation_key, template)
- VALUES ($1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),$2)
- ON CONFLICT (member_id) DO NOTHING RETURNING workspace_id, operation_id, allocation_key`,
-		member, s.Template).Scan(&r.WorkspaceID, &r.operationID, &r.Key)
-	if missing(err) {
-		return s.load(ctx, member)
-	}
-	if err == nil {
-		// A lost response leaves the operation pending. Inspect can confirm it.
-		_ = s.Provider.Ensure(ctx, r.Allocation)
-	}
-	return r, err
 }
 
 func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {

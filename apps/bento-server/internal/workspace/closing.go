@@ -41,6 +41,17 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (opera
 	case closing:
 		return op, errClosingConflict
 	default:
+		var keyUsedForOpen bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM workspace_initial_open_key WHERE workspace_id = $1 AND idempotency_key = $2
+ UNION ALL SELECT 1 FROM workspace_reopen_operation WHERE workspace_id = $1 AND idempotency_key = $2
+ )`, id, key).Scan(&keyUsedForOpen)
+		if err != nil {
+			return op, err
+		}
+		if keyUsedForOpen {
+			return op, errClosingConflict
+		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO workspace_close_operation
  (workspace_id, idempotency_key, kind, member_id, allocation_key, template, instance, binding_version, volume)
  SELECT workspace_id, $2, $3, member_id, allocation_key, template, instance, version, volume

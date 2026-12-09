@@ -35,6 +35,13 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 			s := Service{DB: db}
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
+			acceptedInitial, err := s.acceptOpen(ctx, "member", "initial-key")
+			if err != nil || acceptedInitial.ID != "initial-open" {
+				t.Fatalf("initial open key was not recorded: %+v, %v", acceptedInitial, err)
+			}
+			if _, err := s.close(ctx, "member", "work", "initial-key", kind); !errors.Is(err, errClosingConflict) {
+				t.Fatalf("same key was reused for a different operation: %v", err)
+			}
 			closed, err := s.close(ctx, "member", "work", "close-key", kind)
 			if err != nil {
 				t.Fatal(err)
@@ -57,6 +64,16 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 				return environment.StopReleased, nil
 			}), time.Second); err != nil {
 				t.Fatal(err)
+			}
+			initialReplay := request("POST", openPath, "member", "initial-key")
+			if initialReplay.Code != 202 || initialReplay.Header().Get("Location") != "/api/v1/operations/initial-open" {
+				t.Fatal("a late first-open retry created a reopen")
+			}
+			if request("POST", openPath, "member", "close-key").Code != 409 {
+				t.Fatal("open accepted a key already used for stop/release")
+			}
+			if _, ready := s.Ready(ctx, "member", "work"); ready {
+				t.Fatal("old first-open retry reopened access")
 			}
 			results := make(chan *httptest.ResponseRecorder, 2)
 			for range 2 {

@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -11,46 +10,84 @@ import (
 
 var errReopenConflict = errors.New("workspace has no matching release or already has a write reservation")
 
-func (s Service) reserveReopen(ctx context.Context, member, key string) (operation, error) {
-	var op operation
+func (s Service) acceptOpen(ctx context.Context, member, key string) (operation, error) {
+	op := operation{Kind: "open", Status: "pending_confirmation"}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return op, err
 	}
 	defer tx.Rollback()
 
-	var id string
-	var released, closing bool
-	if err := tx.QueryRowContext(ctx, `SELECT workspace_id, released, closing FROM default_workspace
- WHERE member_id = $1 FOR UPDATE`, member).Scan(&id, &released, &closing); err != nil {
+	a := environment.Allocation{MemberID: member, Template: s.Template}
+	result, err := tx.ExecContext(ctx, `INSERT INTO default_workspace
+ (member_id, workspace_id, operation_id, allocation_key, template)
+ VALUES ($1, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $2)
+ ON CONFLICT (member_id) DO NOTHING`, member, s.Template)
+	if err != nil {
 		return op, err
 	}
-	op.Kind = "open"
+	created, err := result.RowsAffected()
+	if err != nil {
+		return op, err
+	}
+	var initialID string
+	var released, closing, initialReady bool
+	if err := tx.QueryRowContext(ctx, `SELECT workspace_id, allocation_key, template, operation_id,
+ released, closing, instance IS NOT NULL FROM default_workspace WHERE member_id = $1 FOR UPDATE`, member).
+		Scan(&a.WorkspaceID, &a.Key, &a.Template, &initialID, &released, &closing, &initialReady); err != nil {
+		return op, err
+	}
 	err = tx.QueryRowContext(ctx, `SELECT operation_id, status FROM workspace_reopen_operation
- WHERE workspace_id = $1 AND idempotency_key = $2`, id, key).Scan(&op.ID, &op.Status)
+ WHERE workspace_id = $1 AND idempotency_key = $2`, a.WorkspaceID, key).Scan(&op.ID, &op.Status)
 	if !missing(err) {
 		return op, err
 	}
-	if !released || closing {
-		return op, sql.ErrNoRows
+	var initialReplay, keyUsedForClose bool
+	err = tx.QueryRowContext(ctx, `SELECT
+ EXISTS (SELECT 1 FROM workspace_initial_open_key WHERE workspace_id = $1 AND idempotency_key = $2),
+ EXISTS (SELECT 1 FROM workspace_close_operation WHERE workspace_id = $1 AND idempotency_key = $2)`, a.WorkspaceID, key).
+		Scan(&initialReplay, &keyUsedForClose)
+	if err != nil {
+		return op, err
 	}
-
-	// Exactly one reservation can consume a successfully released binding.
-	err = tx.QueryRowContext(ctx, `INSERT INTO workspace_reopen_operation (workspace_id, close_operation_id, idempotency_key)
+	initial := operation{ID: initialID, Kind: "open", Status: "pending_confirmation"}
+	if initialReady {
+		initial.Status = "succeeded"
+	}
+	switch {
+	case initialReplay:
+		return initial, nil
+	case closing || keyUsedForClose:
+		return op, errReopenConflict
+	case released:
+		// Exactly one reservation can consume a successfully released binding.
+		err = tx.QueryRowContext(ctx, `INSERT INTO workspace_reopen_operation (workspace_id, close_operation_id, idempotency_key)
  SELECT w.workspace_id, c.operation_id, $2 FROM default_workspace w
  JOIN workspace_close_operation c USING (workspace_id)
  WHERE w.workspace_id = $1 AND c.status = 'succeeded'
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
  ORDER BY c.created_at DESC LIMIT 1
- ON CONFLICT (close_operation_id) DO NOTHING RETURNING operation_id, status`, id, key).Scan(&op.ID, &op.Status)
-	if missing(err) {
-		return op, errReopenConflict
+ ON CONFLICT (close_operation_id) DO NOTHING RETURNING operation_id, status`, a.WorkspaceID, key).Scan(&op.ID, &op.Status)
+		if missing(err) {
+			return op, errReopenConflict
+		}
+	default:
+		op = initial
+		_, err = tx.ExecContext(ctx, `INSERT INTO workspace_initial_open_key (workspace_id, idempotency_key)
+ VALUES ($1, $2)`, a.WorkspaceID, key)
 	}
 	if err != nil {
 		return op, err
 	}
-	return op, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return op, err
+	}
+	if created == 1 {
+		// Operation polling can confirm or retry the same allocation after loss of the reply.
+		_ = s.Provider.Ensure(ctx, a)
+	}
+	return op, nil
 }
 
 func (s Service) RunReopenOperations(ctx context.Context) {
