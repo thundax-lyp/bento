@@ -153,11 +153,13 @@
 
 | 子场景编号 | 验收场景           | 对应批次                      | 开发状态 | 验收状态 |
 | ---------- | ------------------ | ----------------------------- | -------- | -------- |
-| BEN-10-01  | 正常销毁           | A03（正常销毁） / P03         | 待实现   | 受阻     |
-| BEN-10-02  | 越权或目标变更     | A03（角色拒绝） / P03（全量） | 待实现   | 受阻     |
-| BEN-10-03  | 活动写入或停止未知 | P03                           | 待实现   | 受阻     |
+| BEN-10-01  | 正常销毁           | A03（正常销毁） / P03         | 部分实现 | 受阻     |
+| BEN-10-02  | 越权或目标变更     | A03（角色拒绝） / P03（全量） | 部分实现 | 受阻     |
+| BEN-10-03  | 活动写入或停止未知 | P03                           | 部分实现 | 受阻     |
 | BEN-10-04  | 删除超时或局部完成 | P03                           | 待实现   | 受阻     |
 | BEN-10-05  | 备份仍在保留期     | P03                           | 待实现   | 受阻     |
+
+2026-12-09，基于 `89d0d25` 的 [Provider 销毁测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在独立 K3s v1.34.1 命名空间使用 CSI HostPath v1.17.1 验证。删除前核对原卷上的 Workspace 文件和 DSH 历史、附件与配置测试文件，删除后确认原 PVC/PV 和 CSI 后端目录消失，另一账号仍能读回对照文件。未确认写入权回收、取回未清理、有 Pod 引用、绑定或路径不符、同名换卷及 Retain 策略均被拒绝。PVC 已提交删除但仍存在时，重试保持待确认。运营确认与锁定、真实 DSH 数据、目标双集群、容量计量和备份仍待验。
 
 ### BEN-11 生产运行与恢复
 
@@ -193,10 +195,10 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | BEN-A01 登录和分配          | 受邀账号准入、未获准账号拒绝、双账号分别绑定 Workspace/PVC/实例、登出旧会话失效且重登找回原 Workspace。            | 部分实现 | **受阻**。隔离 Keycloak 与 PostgreSQL 已验证准入、会话和默认 Workspace 调用。浏览器复验通过重登复用，仍缺目标双集群的 PVC 与实例绑定及重登证据。 |
 | BEN-A01 原生 DSH Web 和隔离 | 从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。                           | 部分实现 | **受阻**。隔离浏览器已通过原生 DSH 对话、跨账号拒绝与登出断连。仍缺目标双集群的浏览器和长连接验收。                                              |
-| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。HTTP 重开候选已在本地容器替身上跑通浏览器两条读回路径。仍待真实 PVC/PV、目标网络和 CSI 写入权联调。                                    |
+| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。隔离 K3s 已验证经 HTTP 重挂原卷，本地容器替身已验证两条浏览器读回路径。仍缺目标网络、真实卷与 CSI 写入权的浏览器联调证据。             |
 | BEN-A02 小规模导入边界      | 核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。                                      | 部分实现 | **受阻**。已在固定版沙盒验证 256 KiB、1 MiB、一次在途及重名保护，待目标 CSI 与完整部署复验。                                                     |
 | BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 部分实现 | **受阻**。隔离环境已验证原卷只读取回与清理。缺退出运营入口、目标环境、授权交付及审计证据。                                                       |
-| BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 待实现   | **受阻**。缺销毁接口、锁定与原绑定复核，以及 PVC、底层卷和 DSH 数据的处置证据。                                                                  |
+| BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 部分实现 | **受阻**。隔离 K3s 已验证原卷及 DSH 测试数据处置，另一账号仍可读。运营申请、确认与锁、真实 DSH 数据、目标容量与备份待验。                        |
 
 ### BEN-A01 隔离浏览器取证
 
@@ -220,7 +222,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 2026-12-09，使用 Chromium、固定 DSH `0.2.2-rc.5`、实际 Bento Server HTTP 和 WebSocket 路径、PostgreSQL 17、签名测试 OIDC 和本地容器 Provider 替身。主干 `89d0d25` 分别验证 stop 和 release 受理、未兑换票据返回 404、旧会话返回 401、活动 WebSocket 关闭，关停操作进入 `succeeded`。该基线的重开 POST 返回 409。
 
-在 HTTP 重开候选 `fb6db1c` 上，同一次浏览器验收跑通 stop→open 和 release→open。上传控件显示 `/workspace/bento-a02-<uuid>.pdf`，594 字节，初次及两次新 DSH 会话的二进制读回 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`。两次均通过新入口建立 WebSocket，旧会话和票据仍被拒绝。独立观察确认同一 Workspace、同一本地挂载和三个不同容器。Kubernetes PVC/PV、CSI 写入权回收、DSH 持久数据挂载与目标双集群网络仍待完整联调。
+在已包含 HTTP 重开的主干 `8338168` 上，11 项 Chromium 检查通过，同一次验收跑通 stop→open 和 release→open。上传控件显示 `/workspace/bento-a02-<uuid>.pdf`，594 字节，初次及两次新 DSH 会话的二进制读回 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`。两次均通过新入口建立 WebSocket，旧会话和票据仍被拒绝。独立观察确认同一 Workspace、同一本地挂载和三个不同容器。Kubernetes PVC/PV、CSI 写入权回收、DSH 持久数据挂载与目标双集群网络仍待完整联调。
 
 复测用 `node scripts/acceptance/ben-a01.mjs --lifecycle <config.json> <new-evidence.json>`。目标环境需提供专用已准入账号和只读绑定观察命令，从活跃实例及实际挂载对象取得 Workspace ID、PVC UID、PV UID 和实例 ID。 [验收脚本](../../scripts/acceptance/ben-a02-lifecycle.mjs) · [配置示例](../../scripts/acceptance/ben-a01.example.json)
 
@@ -241,6 +243,12 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 2026-12-09，在隔离 Bento Server、Keycloak 26.8.2、PostgreSQL 17、K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，从 HTTP 分别受理 stop 和 release。没有回执时，两笔操作均停在 `pending_confirmation`。节点观察器使用独立写入身份，按原 Pod UID 核对 CRI 状态，并按原 CSI 卷 ID 与 Pod 路径核对成功卸载后发布 ConfigMap。Server 通过 `BENTO_FENCE_EVIDENCE_NAMESPACE` 使用只读身份读取，数据库才同时显示 `succeeded` 和 `released`。重投复用原操作，原 PVC/PV 保留，环境入口未重新开放。
 
 隔离 PostgreSQL 上的竞态测试覆盖旧记录迁移、未知结果、超时后迟到的成功、错绑和并发重试。目标环境仍需配置并验证适用的运行时和 CSI 观察器、HTTP 重开与浏览器 PDF 读回。 [操作推进测试](../../apps/bento-server/internal/workspace/close_worker_test.go) · [观察器配置](../../.env.example)
+
+### BEN-A02 HTTP 重开与原卷复用
+
+2026-12-09，在实际 Bento Server、Keycloak 26.8.2、PostgreSQL 17、隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，两个成员分别通过 HTTP 停止和释放，凭可信 ConfigMap 回执确认释放后重投默认 Workspace 打开。两条路径均复用原操作 ID、Workspace ID、PVC/PV UID 与测试文件内容，并观测到新的 Pod UID 和绑定版本。迟到的首次打开重投返回原操作，未触发重开。原票据在签发后约 34 秒和 22 秒被拒绝，仍处于一分钟有效期内。
+
+隔离 PostgreSQL 上的竞态测试覆盖并发重投、迟到的首次打开重投、跨操作幂等键冲突、未知或超时响应、错卷和绑定变化后的迟到结果。隔离联调的测试文件经 Pod 命令写入与读回。目标网络上的原生 DSH 浏览器 PDF 导入及停止、释放后原路径读回仍待验收。 [重开测试](../../apps/bento-server/internal/workspace/reopen_test.go) · [入口绑定测试](../../apps/bento-server/internal/gateway/gateway_test.go)
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **0/3 通过**。上表六行用于定位缺口。
 

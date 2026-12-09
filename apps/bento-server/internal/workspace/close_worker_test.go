@@ -50,7 +50,7 @@ func TestAdvanceCloseUsesOriginalBinding(t *testing.T) {
 		if err := s.advanceClose(ctx, stop, 200*time.Millisecond); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		op, err := s.closeOperation(ctx, "alice", accepted.ID)
+		op, err := s.lifecycleOperation(ctx, "alice", accepted.ID)
 		if err != nil || op.ID != accepted.ID || op.Status != status {
 			t.Fatalf("%s: operation %+v, %v", name, op, err)
 		}
