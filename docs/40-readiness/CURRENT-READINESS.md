@@ -222,7 +222,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 固定版兼容性实测中，`dsh-workspace-upload` 0.1.0（`941b300`）写入 `/workspace/bento-a02.pdf`，重复上传返回跳过。 `dsh-doc-attach` 0.1.2（`6129aa7`）写入 `/workspace/.dsh-drops/bento-a02.pdf`，重复上传使用带编号的新文件名。两者均需补足实际文件系统目录边界和并发重名保护。扩展沿用 DSH 的认证 Fetch 路由和界面插槽。 [工作区上传插件](https://github.com/LI-Huaa/dsh-workspace-upload/tree/941b30062ca529571d1106ae9b8808afe0a6fd8b) · [文档附件插件](https://github.com/kkc97328-ship-it/dsh-doc-attach/tree/6129aa788558946fe9f497d23780bad3be09f86d)
 
-2026-12-09，含扩展的隔离沙盒在 Chromium 用「导入 PDF」将同一 594 字节文件保存至 `/workspace/bento-a02.pdf`。HTTP 201，界面显示完整保存路径，落盘 SHA-256 与上述源文件一致。不同内容的同名 PDF 返回 409，原件摘要不变。未认证请求返回 401。本地回归验证只写根目录、拒绝符号链接及并发同名覆盖，单文件上限 256 KiB。停止和释放后原路径读回仍待目标环境验证。 [浏览器验收脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [沙盒上传扩展](../../runtimes/dsh/pdf-import/host.mjs)
+2026-12-09，含扩展的隔离沙盒在 Chromium 用「导入 PDF」将同一 594 字节文件保存至 `/workspace/bento-a02.pdf`。HTTP 201，界面显示完整保存路径，落盘 SHA-256 与上述源文件一致。不同内容的同名 PDF 返回 409，原件摘要不变。未认证请求返回 401。本地回归验证只写根目录、拒绝符号链接及并发同名覆盖，单文件上限 256 KiB。停止和释放后原路径读回仍待目标环境验证。 [浏览器验收脚本](../../scripts/acceptance/ben-a02-pdf.mjs) · [沙盒上传扩展](../../deploy/images/dsh/pdf-import/host.mjs)
 
 ### BEN-A02 从门户重开并在新 DSH 会话读回
 
@@ -242,7 +242,7 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 ### BEN-05-06 小规模导入边界取证
 
-2026-12-09，在隔离 DSH `0.2.2-rc.5` 沙盒中，Chromium 在上传前显示单文件 256 KiB、Workspace 1 MiB 和一次在途，认证接口复跑了五项边界。有效 PDF 恰好 262144 字节时保存成功，多 1 字节返回 413；暂停首个请求的请求体时第二个返回 409；同名不同内容返回 409，原件 SHA-256 不变；Workspace 剩余 1 字节时返回 507。最终共 5 个文件、1048575 字节，无新增暂存或在途。 [认证接口取证脚本](../../scripts/acceptance/ben-a02-limits.mjs) · [本地回归测试](../../runtimes/dsh/pdf-import/host.test.mjs)
+2026-12-09，在隔离 DSH `0.2.2-rc.5` 沙盒中，Chromium 在上传前显示单文件 256 KiB、Workspace 1 MiB 和一次在途，认证接口复跑了五项边界。有效 PDF 恰好 262144 字节时保存成功，多 1 字节返回 413；暂停首个请求的请求体时第二个返回 409；同名不同内容返回 409，原件 SHA-256 不变；Workspace 剩余 1 字节时返回 507。最终共 5 个文件、1048575 字节，无新增暂存或在途。 [认证接口取证脚本](../../scripts/acceptance/ben-a02-limits.mjs) · [本地回归测试](../../deploy/images/dsh/pdf-import/host.test.mjs)
 
 限额按 Workspace 用户文件逻辑字节计量，排除 DSH Home 和导入暂存。同一沙盒的上传从接收到发布只允许一个请求在途；目标 CSI、完整部署、生产配额及强制终止后的暂存清理仍待取证。
 
