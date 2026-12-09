@@ -40,6 +40,10 @@
 
 对上汇总时列出通过数、必测项总数和未通过项的类型。父项仅在所有适用必测子项都通过时计为通过；同一父项同时存在失败、受阻或待验证时，分别保留原因。实现进度和验收通过数各自计算，MVP 验收组、生产清单用例和其他后端准入分别报告。
 
+### 仓库检查证据
+
+- **PR 标题校验（2026-12-09）。** `node --test scripts/checks/pr-title.test.mjs` 的 14 项用例通过。PR #6 和 #7 的历史标题被拒，修正后的标题通过。已核对工作流仅对 PR 运行标题校验，`main` push 保留原检查。GitHub Actions 在 PR 新建和标题修改后均运行了标题检查步骤并通过。这项检查属于仓库治理，业务验收计数不变。 [标题校验回归测试](../../scripts/checks/pr-title.test.mjs) · [必需检查工作流](../../.github/workflows/checks.yml) · [新建 PR 运行](https://github.com/thundax-lyp/bento/actions/runs/48254129835) · [标题修改后运行](https://github.com/thundax-lyp/bento/actions/runs/48254171392)
+
 ## 需求编号主表
 
 主表按 BEN-01 至 BEN-13 组织，每个子场景对应 [整体需求](../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)中的同一编号。下方按批次查看 MVP、Kubernetes 生产执行用例及其他后端准入；这些视图与主表关联，不累加计数。
