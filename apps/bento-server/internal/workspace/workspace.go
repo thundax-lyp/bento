@@ -60,7 +60,16 @@ CREATE TABLE IF NOT EXISTS workspace_member_exit (
  workspace_id text REFERENCES default_workspace(workspace_id),
  close_operation_id text REFERENCES workspace_close_operation(operation_id),
  retain_until timestamptz, disconnect_requested_at timestamptz
-);`
+);
+WITH queued AS (
+ INSERT INTO workspace_close_operation (workspace_id, idempotency_key, kind, member_id, allocation_key, template)
+ SELECT w.workspace_id, 'exit:' || e.operation_id, 'stop', w.member_id, w.allocation_key, w.template
+ FROM workspace_member_exit e JOIN default_workspace w USING (workspace_id)
+ WHERE e.close_operation_id IS NULL AND w.closing AND NOT w.released AND w.instance IS NULL
+ ON CONFLICT (workspace_id, idempotency_key) DO NOTHING RETURNING workspace_id, operation_id
+)
+UPDATE workspace_member_exit e SET close_operation_id = q.operation_id
+ FROM queued q WHERE e.workspace_id = q.workspace_id AND e.close_operation_id IS NULL;`
 
 type Service struct {
 	DB             *sql.DB
@@ -87,6 +96,20 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
  template, volume, instance, version, target, closing, released FROM default_workspace WHERE member_id = $1`, member).
 		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released)
 	return
+}
+
+// Serialize initial provisioning with revocation, including retries from operation polling.
+func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	if auth.RequireActiveMember(ctx, tx, a.MemberID) == nil {
+		_ = s.Provider.Ensure(ctx, a)
+	}
 }
 
 func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {

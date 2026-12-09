@@ -89,7 +89,7 @@ func (s Service) acceptOpen(ctx context.Context, member, key string) (operation,
 	}
 	if created == 1 {
 		// Operation polling can confirm or retry the same allocation after loss of the reply.
-		_ = s.Provider.Ensure(ctx, a)
+		s.ensureInitial(ctx, a)
 	}
 	return op, nil
 }

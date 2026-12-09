@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"time"
 
@@ -46,23 +47,36 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 	defer tx.Rollback()
 
 	var target environment.StopTarget
-	var bound bool
+	var bound, unboundExit bool
 	err = tx.QueryRowContext(ctx, `SELECT o.operation_id, o.workspace_id,
  COALESCE(o.member_id, ''), COALESCE(o.allocation_key, ''), COALESCE(o.template, ''),
  COALESCE(o.instance, ''), COALESCE(o.binding_version, ''), COALESCE(o.volume, ''),
  COALESCE((w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
- = (o.member_id, o.allocation_key, o.template, o.instance, o.binding_version, o.volume), false)
+ = (o.member_id, o.allocation_key, o.template, o.instance, o.binding_version, o.volume), false),
+ (w.instance IS NULL AND o.instance IS NULL AND EXISTS (SELECT 1 FROM workspace_member_exit e
+ WHERE e.close_operation_id = o.operation_id AND e.workspace_id = w.workspace_id))
  FROM workspace_close_operation o JOIN default_workspace w USING (workspace_id)
  WHERE o.status IN ('accepted', 'pending_confirmation') AND o.next_attempt_at <= now()
    AND w.closing AND NOT w.released
  ORDER BY o.next_attempt_at, o.operation_id LIMIT 1 FOR NO KEY UPDATE OF o SKIP LOCKED`).
 		Scan(&target.OperationID, &target.WorkspaceID, &target.MemberID, &target.Key, &target.Template,
-			&target.Instance, &target.BindingVersion, &target.Volume, &bound)
+			&target.Instance, &target.BindingVersion, &target.Volume, &bound, &unboundExit)
 	if missing(err) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if unboundExit {
+		probe, cancel := context.WithTimeout(ctx, timeout/2)
+		observed, err := bindExitingAllocation(probe, tx, target, s.Provider)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if observed {
+			return tx.Commit()
+		}
 	}
 	status := "pending_confirmation"
 	if bound && target.Instance != "" && target.BindingVersion != "" && target.Volume != "" {
@@ -96,4 +110,26 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 		return err
 	}
 	return tx.Commit()
+}
+
+// Observe a late initial allocation without publishing it for access or creating another writer.
+func bindExitingAllocation(ctx context.Context, tx *sql.Tx, target environment.StopTarget, provider environment.Provider) (bool, error) {
+	o, err := provider.Inspect(ctx, target.Allocation)
+	if err != nil || !o.Confirms(target.Allocation) {
+		return false, nil
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET volume = $1, instance = $2, version = $3, target = $4
+ WHERE workspace_id = $5 AND (member_id, allocation_key, template) = ($6, $7, $8)
+ AND instance IS NULL AND closing AND NOT released`, o.Volume, o.Instance, o.Version, o.Target,
+		target.WorkspaceID, target.MemberID, target.Key, target.Template)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil || rows != 1 {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE workspace_close_operation SET volume = $2, instance = $3, binding_version = $4
+ WHERE operation_id = $1`, target.OperationID, o.Volume, o.Instance, o.Version)
+	return err == nil, err
 }

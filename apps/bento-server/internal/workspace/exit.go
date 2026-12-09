@@ -106,14 +106,14 @@ func (s Service) attachExitWorkspace(ctx context.Context, tx *sql.Tx, member, id
 	}
 
 	var closeID sql.NullString
-	if bound && !reopening {
+	if !reopening {
 		err = tx.QueryRowContext(ctx, `SELECT c.operation_id FROM workspace_close_operation c
  JOIN default_workspace w USING (workspace_id) WHERE w.workspace_id = $1
  AND ((w.released AND c.status = 'succeeded') OR (w.closing AND c.status IN ('accepted', 'pending_confirmation')))
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
  ORDER BY c.created_at DESC LIMIT 1`, workspace).Scan(&closeID)
-		if missing(err) && !closing && !released {
+		if missing(err) && !released && (!closing || !bound) {
 			err = tx.QueryRowContext(ctx, `INSERT INTO workspace_close_operation
  (workspace_id, idempotency_key, kind, member_id, allocation_key, template, instance, binding_version, volume)
  SELECT workspace_id, $2, 'stop', member_id, allocation_key, template, instance, version, volume
