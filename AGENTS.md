@@ -7,7 +7,9 @@
 
 ## 文档路由
 
-README 面向人类读者。Agent 按任务从这里进入对应目录：
+README 面向人类读者。仓库文档中的所有链接均不得以 README 为目标，应直接链接到维护该内容的规范、配置或索引。
+
+Agent 按任务从这里进入对应目录：
 
 - [需求索引](docs/10-requirements/INDEX.md) · 产品行为、交付范围与验收。
 - [接口索引](docs/20-interfaces/INDEX.md) · 请求、应答和跨模块调用契约。
