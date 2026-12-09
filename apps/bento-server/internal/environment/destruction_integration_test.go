@@ -3,6 +3,7 @@ package environment
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -141,14 +142,36 @@ done`)
 	}
 	kubeconfig := run("config", "view", "--minify", "--flatten", "--raw", "-o", "json")
 	d.Deleter.Kubeconfig = isolatedTokenConfig(t, kubeconfig, strings.TrimSpace(string(token)))
+	faults, submissions := deleteFaultProxy(t, d.Deleter.Kubeconfig, k.Namespace, claim, o.Volume)
+	d.Deleter.Kubeconfig = faults
 	run("patch", "pvc", claim, "--type=json", "-p",
 		`[{"op":"add","path":"/metadata/finalizers/-","value":"bento.so/test-delay"}]`)
-	first, err := d.Destroy(ctx, target)
-	if err != nil || first.OnlineDeletion != DestructionPending {
-		t.Fatalf("delete submission was not pending: %+v %v", first, err)
+	assertUnconfirmed := func() DestructionResult {
+		t.Helper()
+		result, err := d.Destroy(ctx, target)
+		if !errors.Is(err, ErrDestructionSubmissionUnconfirmed) || result.OnlineDeletion != DestructionPending ||
+			result.StorageReclamation != DestructionPending || result.CapacityRecoveryKey != "" {
+			t.Fatalf("lost delete submission was not pending: %+v %v", result, err)
+		}
+		return result
+	}
+	first := assertUnconfirmed()
+	original, err := k.get(ctx, "pvc", claim)
+	claimUID, _, _ := strings.Cut(o.Volume, "/")
+	if err != nil || original.Metadata.UID != claimUID || original.Metadata.DeletionTimestamp != nil {
+		t.Fatalf("request dropped before forwarding changed the PVC: %v", err)
+	}
+	wrong := target
+	wrong.OperationID = "another-destruction"
+	reject(d, wrong)
+	if _, err := k.Reopen(ctx, ReopenTarget{Released: stop, OperationID: "reopen-after-destroy", Generation: "next"}); err == nil {
+		t.Fatal("destroy pin allowed reopening the released binding")
+	}
+	if replay := assertUnconfirmed(); replay != first || submissions.Load() != 2 {
+		t.Fatalf("expected two submissions and one forwarded delete, got %d submissions", submissions.Load())
 	}
 	partial, err := d.Destroy(ctx, target)
-	if err != nil || partial != first {
+	if err != nil || partial != first || submissions.Load() != 2 {
 		t.Fatalf("terminating PVC did not remain pending on retry: %+v %v", partial, err)
 	}
 	current, err := k.get(ctx, "pvc", claim)
@@ -163,10 +186,69 @@ done`)
 		}
 	}
 	wait(func() bool {
-		result, _ := d.Destroy(ctx, target)
-		return result == (DestructionResult{DestructionConfirmed, DestructionPending, DestructionUnobserved})
+		pvc, pvcErr := k.destructionObject(ctx, "pvc", claim)
+		pv, pvErr := k.destructionObject(ctx, "pv", target.PVName)
+		return pvcErr == nil && pvErr == nil && pvc == nil && pv == nil
 	})
-	t.Log("terminating PVC stayed pending on retry, then the original PVC/PV and HostPath data were removed")
+	unknown := d
+	unknown.Probe = func(context.Context, DestructionTarget) (DestructionEvidence, error) {
+		return DestructionEvidence{}, context.DeadlineExceeded
+	}
+	if result, err := unknown.Destroy(ctx, target); !errors.Is(err, context.DeadlineExceeded) || result != first {
+		t.Fatalf("API object absence replaced missing backend evidence: %+v %v", result, err)
+	}
+	online, err := d.Destroy(ctx, target)
+	if err != nil || online.OnlineDeletion != DestructionConfirmed ||
+		online.StorageReclamation != DestructionPending || online.CapacityRecovery != DestructionPending ||
+		online.BackupStatus != DestructionUnobserved || online.CapacityRecoveryKey != "" {
+		t.Fatalf("online deletion should not settle storage or capacity: %+v %v", online, err)
+	}
+	driver := d
+	driver.Probe = func(ctx context.Context, request DestructionTarget) (DestructionEvidence, error) {
+		evidence, err := probe(ctx, request)
+		if err != nil {
+			return evidence, err
+		}
+		logs, err := k.run(ctx, nil, "logs", "-n", "default", "csi-hostpathplugin-0", "-c", "hostpath")
+		for _, line := range strings.Split(string(logs), "\n") {
+			_, payload, ok := strings.Cut(line, "gRPCCall: ")
+			var event struct {
+				Method  string
+				Request struct {
+					VolumeID string `json:"volume_id"`
+				}
+				Error, Response json.RawMessage
+			}
+			if ok && json.Unmarshal([]byte(payload), &event) == nil && event.Method == "/csi.v1.Controller/DeleteVolume" &&
+				event.Request.VolumeID == handle && string(event.Error) == `""` && string(event.Response) == "{}" {
+				evidence.StorageReclaimed = true
+				break
+			}
+		}
+		evidence.ObservedAt = time.Now()
+		return evidence, err
+	}
+	reclaimed, err := driver.Destroy(ctx, target)
+	if err != nil || reclaimed.OnlineDeletion != DestructionConfirmed || reclaimed.StorageReclamation != DestructionConfirmed ||
+		reclaimed.CapacityRecovery != DestructionPending || reclaimed.CapacityRecoveryKey != "" {
+		t.Fatalf("CSI DeleteVolume should establish resource reclamation alone: %+v %v", reclaimed, err)
+	}
+	// The HostPath fixture has no quota measurement. Inject a trusted accounting
+	// observation to check the stable credit key, independent of the CSI checks.
+	accounted := d
+	accounted.Probe = func(ctx context.Context, target DestructionTarget) (DestructionEvidence, error) {
+		evidence, err := driver.Probe(ctx, target)
+		evidence.CapacityRecovered = true
+		return evidence, err
+	}
+	credited, err := accounted.Destroy(ctx, target)
+	if err != nil || credited.CapacityRecovery != DestructionConfirmed || credited.CapacityRecoveryKey == "" {
+		t.Fatalf("accounting evidence did not confirm capacity: %+v %v", credited, err)
+	}
+	if replay, err := accounted.Destroy(ctx, target); err != nil || replay != credited || submissions.Load() != 2 {
+		t.Fatalf("same-operation replay changed the capacity credit or deleted again: %+v %v", replay, err)
+	}
+	t.Log("both transport losses reconciled the original delete; API absence, online deletion, and CSI resource reclamation resolved separately")
 	stale := d
 	stale.Probe = func(context.Context, DestructionTarget) (DestructionEvidence, error) {
 		return DestructionEvidence{Target: target, ObservedAt: time.Now().Add(-time.Minute), OnlineDeleted: true}, nil

@@ -76,6 +76,9 @@ func (k Kubernetes) Reopen(ctx context.Context, target ReopenTarget) (Observatio
 	if !matches(sandbox, owner, claimUID, pv.Metadata.UID) {
 		return Observation{}, errors.New("original Sandbox volume binding changed")
 	}
+	if _, destroying := sandbox.Metadata.Annotations[destructionAnnotation]; destroying {
+		return Observation{}, errors.New("original Sandbox is pinned for destruction")
+	}
 	if sandbox.Metadata.Annotations[reopenAnnotation] == marker {
 		return k.inspectReopened(ctx, target, sandbox.Metadata.UID+"/"+marker)
 	}
