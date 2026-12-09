@@ -1,0 +1,6 @@
+{
+    "kubeconfig": "/absolute/path/to/read-only-kubeconfig",
+    "context": "sandbox-test-cluster",
+    "namespace": "bento-sandbox",
+    "fenceNamespace": "bento-fence"
+}

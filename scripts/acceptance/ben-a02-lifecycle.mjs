@@ -62,11 +62,15 @@ export async function readPdf(page, origin, source, timeout, check) {
 export async function runLifecycle({
     config, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
 }) {
-    const { pdf, bindingCommand, kinds = ['stop', 'release'] } = config.lifecycle ?? {};
+    const { pdf, bindingCommand, fenceCommand, kinds = ['stop', 'release'] } = config.lifecycle ?? {};
     check(Array.isArray(kinds) && kinds.length > 0 && new Set(kinds).size === kinds.length &&
         kinds.every(kind => kind === 'stop' || kind === 'release'), 'Configure distinct lifecycle.kinds of stop or release');
     check(typeof pdf === 'string' && pdf && Array.isArray(bindingCommand) && bindingCommand.length &&
         bindingCommand.every(arg => typeof arg === 'string' && arg), 'Configure lifecycle.pdf and lifecycle.bindingCommand');
+    if (fenceCommand !== undefined) {
+        check(Array.isArray(fenceCommand) && fenceCommand.length &&
+            fenceCommand.every(arg => typeof arg === 'string' && arg), 'Invalid lifecycle.fenceCommand');
+    }
     const input = await readFile(pdf);
     check(input.length <= 64 * 1024 && input.subarray(0, 5).toString() === '%PDF-', 'Use a small PDF of at most 64 KiB');
     const name = 'bento-a02-' + randomUUID() + '.pdf';
@@ -87,6 +91,25 @@ export async function runLifecycle({
         }
         check(value.workspaceId === workspaceId, 'Observer returned a different Workspace');
         return Object.fromEntries(keys.map(key => [key, value[key]]));
+    }
+
+    async function confirmFence(operationId, oldBinding) {
+        const [command, ...args] = fenceCommand;
+        const { workspaceId, instanceId, pvcUid, pvUid } = oldBinding;
+        const { stdout } = await execute(command, [...args, workspaceId, operationId, instanceId, pvcUid, pvUid],
+            { timeout, maxBuffer: 8192 });
+        const receipt = JSON.parse(stdout);
+        check(receipt.runtimeStopped === true && receipt.storageFenced === true &&
+            receipt.workspaceId === workspaceId && receipt.operationId === operationId &&
+            receipt.instanceId === instanceId && receipt.pvcUid === pvcUid && receipt.pvUid === pvUid,
+            'Fence observer did not confirm the closed binding');
+        const keys = ['driver', 'volumeHandle', 'source', 'nodeUid', 'requestedAt', 'storageObservedAt', 'observedAt'];
+        check(keys.every(key => typeof receipt[key] === 'string' && /^[A-Za-z0-9_.:/+-]{1,128}$/.test(receipt[key])),
+            'Invalid fence observation');
+        return {
+            ...oldBinding, operationId, runtimeStopped: true, storageFenced: true,
+            ...Object.fromEntries(keys.map(key => [key, receipt[key]])),
+        };
     }
 
     let current, binding, readback;
@@ -126,6 +149,7 @@ export async function runLifecycle({
 
     for (const kind of kinds) {
         const previous = current;
+        const oldBinding = binding;
         const request = previous.context.request;
         const workspacePath = '/api/v1/workspaces/' + encodeURIComponent(previous.workspaceId);
         let operationPath, pending, pendingStarted;
@@ -176,6 +200,10 @@ export async function runLifecycle({
             }
             check(false, 'Close operation did not succeed before timeout');
         });
+        if (fenceCommand) {
+            await step(kind + ' verifies original CRI writer and CSI release', () =>
+                confirmFence(operationPath.split('/').at(-1), oldBinding));
+        }
         await step(kind + ' opens fresh browser entry and preserves PVC and PV', async () => {
             current = await open(true);
             check(current.workspaceId === previous.workspaceId, 'Workspace changed after reopen');
@@ -183,6 +211,7 @@ export async function runLifecycle({
             check(reopened.pvcUid === binding.pvcUid && reopened.pvUid === binding.pvUid &&
                 !instances.has(reopened.instanceId), 'Reopen changed the volume or reused an old instance');
             instances.add(reopened.instanceId);
+            binding = reopened;
             const oldSession = await request.get(previous.entry.origin + '/', requestOptions);
             status(oldSession.status(), [401, 403, 404]);
             status((await request.get(previous.entry.href, requestOptions)).status(), [404]);
