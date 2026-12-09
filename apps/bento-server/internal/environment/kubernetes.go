@@ -31,7 +31,7 @@ type object = map[string]any
 
 type fields struct {
 	Metadata struct {
-		UID               string
+		Name, UID         string
 		ResourceVersion   string
 		Annotations       map[string]string
 		Generation        int64
@@ -71,12 +71,19 @@ type fields struct {
 	}
 }
 
-func (k Kubernetes) run(ctx context.Context, input []byte, args ...string) ([]byte, error) {
+func (k Kubernetes) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	if k.Kubeconfig == "" || k.Context == "" || k.Namespace == "" {
 		return nil, errors.New("sandbox kubeconfig, context and namespace must be explicit")
 	}
 	flags := []string{"--kubeconfig", k.Kubeconfig, "--context", k.Context, "--namespace", k.Namespace, "--request-timeout=5s"}
-	cmd := exec.CommandContext(ctx, "kubectl", append(flags, args...)...)
+	return exec.CommandContext(ctx, "kubectl", append(flags, args...)...), nil
+}
+
+func (k Kubernetes) run(ctx context.Context, input []byte, args ...string) ([]byte, error) {
+	cmd, err := k.command(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stdin = bytes.NewReader(input)
 	return cmd.Output()
 }
