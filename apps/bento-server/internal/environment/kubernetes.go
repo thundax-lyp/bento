@@ -31,6 +31,7 @@ type object = map[string]any
 type fields struct {
 	Metadata struct {
 		UID               string
+		Generation        int64
 		DeletionTimestamp *string
 		Labels            map[string]string
 		OwnerReferences   []struct {
@@ -58,7 +59,10 @@ type fields struct {
 	}
 	Status struct {
 		Phase, PodIP string
-		Conditions   []struct{ Type, Status string }
+		Conditions   []struct {
+			Type, Status       string
+			ObservedGeneration int64
+		}
 	}
 }
 
@@ -187,9 +191,9 @@ func matches(f fields, owner, claimUID, volumeUID string) bool {
 		labels["bento-owner"] == owner && labels["bento-pvc"] == claimUID && labels["bento-pv"] == volumeUID
 }
 
-func (f fields) ready() bool {
+func (f fields) ready(generation int64) bool {
 	for _, c := range f.Status.Conditions {
-		if c.Type == "Ready" && c.Status == "True" {
+		if c.Type == "Ready" && c.Status == "True" && (generation == 0 || c.ObservedGeneration == generation) {
 			return true
 		}
 	}
@@ -226,12 +230,12 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 		return empty, err
 	}
 	sandbox, err := k.get(ctx, sandboxResource, name)
-	if err != nil || !matches(sandbox, owner, claimUID, volumeUID) || !sandbox.ready() {
+	if err != nil || !matches(sandbox, owner, claimUID, volumeUID) || !sandbox.ready(sandbox.Metadata.Generation) {
 		return empty, errors.New("sandbox binding or readiness not confirmed")
 	}
 	pod, err := k.get(ctx, "pod", name)
 	if err != nil || pod.Metadata.UID == "" || pod.Metadata.DeletionTimestamp != nil ||
-		pod.Status.Phase != "Running" || !pod.ready() || net.ParseIP(pod.Status.PodIP) == nil ||
+		pod.Status.Phase != "Running" || !pod.ready(0) || net.ParseIP(pod.Status.PodIP) == nil ||
 		!pod.mounted(claim, k.Image) {
 		return empty, errors.New("sandbox Pod mount or readiness not confirmed")
 	}
@@ -241,7 +245,7 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 			launchToken := strings.TrimSpace(string(token))
 			current, readErr := k.get(ctx, "pod", name)
 			if err != nil || launchToken == "" || readErr != nil || current.Metadata.UID != pod.Metadata.UID ||
-				current.Metadata.DeletionTimestamp != nil || !current.ready() {
+				current.Metadata.DeletionTimestamp != nil || current.Status.PodIP != pod.Status.PodIP || !current.ready(0) {
 				return empty, errors.New("DSH launch token is unavailable")
 			}
 			return Observation{
