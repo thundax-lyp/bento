@@ -1,0 +1,76 @@
+package auth
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"time"
+)
+
+func sessionID(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(digest[:])
+}
+
+func cookieSessionID(r *http.Request) string {
+	if cookie, err := r.Cookie(sessionCookie); err == nil && cookie.Value != "" {
+		return sessionID(cookie.Value)
+	}
+	return ""
+}
+
+func (a *Auth) FromRequest(r *http.Request) (Session, bool) {
+	return a.LookupSession(r.Context(), cookieSessionID(r))
+}
+
+func (a *Auth) LookupSession(ctx context.Context, id string) (Session, bool) {
+	if id == "" {
+		return Session{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var member string
+	err := a.db.QueryRowContext(ctx, `SELECT member_id FROM bento_login_sessions
+		WHERE session_id = $1 AND expires_at > now()`, id).Scan(&member)
+	if err != nil {
+		return Session{}, false
+	}
+	return Session{member, id}, true
+}
+
+// replaceSession revokes the browser's previous session and optionally issues
+// a new one in the same transaction. An empty next session is logout.
+func (a *Auth) replaceSession(ctx context.Context, previous string, next Session) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var member string
+	if previous != "" {
+		err = tx.QueryRowContext(ctx, `DELETE FROM bento_login_sessions
+			WHERE session_id = $1 RETURNING member_id`, previous).Scan(&member)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	if next.SessionID != "" {
+		_, err = tx.ExecContext(ctx, `INSERT INTO bento_login_sessions (session_id, member_id, expires_at)
+			VALUES ($1, $2, now() + $3 * interval '1 second')`, next.SessionID, next.MemberID, int64(sessionTTL.Seconds()))
+		if err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if member != "" && a.onRevoked != nil {
+		a.onRevoked(Session{member, previous})
+	}
+	return nil
+}

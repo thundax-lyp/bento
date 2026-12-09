@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bento</title>
+<main>
+  <h1>默认 Workspace</h1>
+  <p id="status" role="status">正在读取 Workspace</p>
+  <button id="open" disabled>打开 Workspace</button>
+  <form action="/logout" method="post"><button>登出</button></form>
+</main>
+<script type="module">
+const path = "/api/v1/workspaces/default";
+const status = document.querySelector("#status");
+const open = document.querySelector("#open");
+let key, ready;
+async function request(url, options) {
+  const response = await fetch(url, { ...options, redirect: "error", cache: "no-store" });
+  if (response.status === 401) location.assign("/login");
+  if (!response.ok) throw Error("请求失败，请重试");
+  return response;
+}
+function show(workspace) {
+  ready = workspace.environmentState === "ready" && workspace.workspaceId;
+  open.textContent = ready ? "进入 DSH" : "打开 Workspace";
+  status.textContent = [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
+    .filter(Boolean).join(" · ") || "尚未初始化";
+}
+async function refresh() {
+  show(await (await request(path)).json());
+}
+async function enter() {
+  const response = await request(`/api/v1/workspaces/${encodeURIComponent(ready)}/access`, { method: "POST" });
+  const entry = new URL((await response.json()).entryUrl);
+  if (entry.protocol !== "https:") throw Error("环境入口必须使用 HTTPS");
+  location.assign(entry.href);
+}
+open.onclick = async () => {
+  open.disabled = true;
+  try {
+    if (ready) return await enter();
+    key ??= crypto.randomUUID();
+    const response = await request(path + "/open", { method: "POST", headers: { "Idempotency-Key": key } });
+    if (response.status === 202) {
+      const operation = response.headers.get("Location");
+      if (!operation?.startsWith("/api/v1/operations/")) throw Error("打开请求缺少操作地址");
+      for (let i = 0; i < 60; i++) {
+        const result = await (await request(operation)).json();
+        if (result.status === "failed") {
+          key = undefined;
+          throw Error("打开 Workspace 失败");
+        }
+        if (result.status === "succeeded") {
+          key = undefined;
+          await refresh();
+          if (ready) await enter();
+          return;
+        }
+        status.textContent = "正在打开 Workspace";
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      throw Error("Workspace 仍在打开，点击继续查询");
+    }
+    key = undefined;
+    show(await response.json());
+    if (ready) await enter();
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    open.disabled = false;
+  }
+};
+refresh().catch(error => { status.textContent = error.message; })
+  .finally(() => { open.disabled = false; });
+</script>
+</html>
