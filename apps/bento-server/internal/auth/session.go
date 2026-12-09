@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"net/http"
 	"time"
 )
+
+//go:embed schema.sql
+var Schema string
 
 func sessionID(token string) string {
 	digest := sha256.Sum256([]byte(token))
@@ -34,7 +38,8 @@ func (a *Auth) LookupSession(ctx context.Context, id string) (Session, bool) {
 	defer cancel()
 	var member string
 	err := a.db.QueryRowContext(ctx, `SELECT member_id FROM bento_login_sessions
-		WHERE session_id = $1 AND expires_at > now()`, id).Scan(&member)
+		WHERE session_id = $1 AND expires_at > now() AND NOT EXISTS (
+ SELECT 1 FROM bento_member_revocations WHERE member_id = bento_login_sessions.member_id)`, id).Scan(&member)
 	if err != nil {
 		return Session{}, false
 	}
@@ -51,6 +56,11 @@ func (a *Auth) replaceSession(ctx context.Context, previous string, next Session
 		return err
 	}
 	defer tx.Rollback()
+	if next.SessionID != "" {
+		if err := RequireActiveMember(ctx, tx, next.MemberID); err != nil {
+			return err
+		}
+	}
 	var member string
 	if previous != "" {
 		err = tx.QueryRowContext(ctx, `DELETE FROM bento_login_sessions

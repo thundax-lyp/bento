@@ -3,3 +3,8 @@ CREATE TABLE IF NOT EXISTS bento_login_sessions (
     member_id text NOT NULL,
     expires_at timestamptz NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS bento_member_revocations (
+    member_id text PRIMARY KEY,
+    revoked_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);

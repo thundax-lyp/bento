@@ -4,6 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
+	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
@@ -48,13 +52,26 @@ CREATE TABLE IF NOT EXISTS workspace_reopen_operation (
  UNIQUE (workspace_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS workspace_reopen_due ON workspace_reopen_operation(next_attempt_at)
- WHERE status = 'pending_confirmation';`
+ WHERE status = 'pending_confirmation';
+CREATE TABLE IF NOT EXISTS workspace_member_exit (
+ operation_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+ member_id text UNIQUE NOT NULL REFERENCES bento_member_revocations(member_id),
+ actor_id text NOT NULL, reason text NOT NULL, idempotency_key text NOT NULL,
+ workspace_id text REFERENCES default_workspace(workspace_id),
+ close_operation_id text REFERENCES workspace_close_operation(operation_id),
+ retain_until timestamptz, disconnect_requested_at timestamptz
+);`
 
 type Service struct {
 	DB             *sql.DB
 	Provider       environment.Provider
 	Template       string
 	CloseWorkspace func(string)
+	CloseMember    func(string)
+	ExitSession    func(*http.Request) (auth.Session, bool)
+	KnownMember    func(string) bool
+	Operators      map[string]bool
+	Retention      time.Duration
 }
 
 type record struct {

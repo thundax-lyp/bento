@@ -55,7 +55,7 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
  FROM workspace_close_operation o JOIN default_workspace w USING (workspace_id)
  WHERE o.status IN ('accepted', 'pending_confirmation') AND o.next_attempt_at <= now()
    AND w.closing AND NOT w.released
- ORDER BY o.next_attempt_at, o.operation_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED`).
+ ORDER BY o.next_attempt_at, o.operation_id LIMIT 1 FOR NO KEY UPDATE OF o SKIP LOCKED`).
 		Scan(&target.OperationID, &target.WorkspaceID, &target.MemberID, &target.Key, &target.Template,
 			&target.Instance, &target.BindingVersion, &target.Volume, &bound)
 	if missing(err) {
