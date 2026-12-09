@@ -86,9 +86,9 @@ done`)
 	stop := StopTarget{a, "stop-for-destruction", o.Instance, o.Version, o.Volume}
 	target := DestructionTarget{Released: stop, OperationID: "destroy", PVName: pv.Metadata.Name,
 		Driver: pv.Spec.CSI.Driver, VolumeHandle: handle, DSHHome: dshWorkspaceHome, RetrievalsDrained: true}
-	probe := func(ctx context.Context, target DestructionTarget) (DestructionEvidence, error) {
+	probe := func(ctx context.Context, request DestructionObservation) (DestructionEvidence, error) {
 		_, err := k.run(ctx, nil, csi("test", "!", "-e", path)...)
-		return DestructionEvidence{Target: target, ObservedAt: time.Now(), OnlineDeleted: err == nil}, err
+		return DestructionEvidence{Target: request.Target, ObservedAt: time.Now(), OnlineDeleted: err == nil}, err
 	}
 	d := KubernetesDestroyer{Provider: k, Deleter: k, Probe: probe}
 	reject := func(d KubernetesDestroyer, target DestructionTarget) {
@@ -178,6 +178,8 @@ done`)
 	if err != nil || current.Metadata.DeletionTimestamp == nil {
 		t.Fatalf("original PVC is not terminating: %v", err)
 	}
+	csiLogArgs := []string{"logs", "-n", "default", "csi-hostpathplugin-0", "-c", "hostpath", "--timestamps"}
+	delayedLogs := string(run(csiLogArgs...))
 	for i, finalizer := range current.Metadata.Finalizers {
 		if finalizer == "bento.so/test-delay" {
 			path := fmt.Sprintf("/metadata/finalizers/%d", i)
@@ -191,7 +193,7 @@ done`)
 		return pvcErr == nil && pvErr == nil && pvc == nil && pv == nil
 	})
 	unknown := d
-	unknown.Probe = func(context.Context, DestructionTarget) (DestructionEvidence, error) {
+	unknown.Probe = func(context.Context, DestructionObservation) (DestructionEvidence, error) {
 		return DestructionEvidence{}, context.DeadlineExceeded
 	}
 	if result, err := unknown.Destroy(ctx, target); !errors.Is(err, context.DeadlineExceeded) || result != first {
@@ -203,54 +205,63 @@ done`)
 		online.BackupStatus != DestructionUnobserved || online.CapacityRecoveryKey != "" {
 		t.Fatalf("online deletion should not settle storage or capacity: %+v %v", online, err)
 	}
+	csiKube := k
+	csiKube.Namespace = "default"
 	driver := d
-	driver.Probe = func(ctx context.Context, request DestructionTarget) (DestructionEvidence, error) {
+	driver.Probe = func(ctx context.Context, request DestructionObservation) (DestructionEvidence, error) {
 		evidence, err := probe(ctx, request)
 		if err != nil {
 			return evidence, err
 		}
-		logs, err := k.run(ctx, nil, "logs", "-n", "default", "csi-hostpathplugin-0", "-c", "hostpath")
-		for _, line := range strings.Split(string(logs), "\n") {
-			_, payload, ok := strings.Cut(line, "gRPCCall: ")
-			var event struct {
-				Method  string
-				Request struct {
-					VolumeID string `json:"volume_id"`
-				}
-				Error, Response json.RawMessage
-			}
-			if ok && json.Unmarshal([]byte(payload), &event) == nil && event.Method == "/csi.v1.Controller/DeleteVolume" &&
-				event.Request.VolumeID == handle && string(event.Error) == `""` && string(event.Response) == "{}" {
-				evidence.StorageReclaimed = true
-				break
-			}
+		controller, err := csiKube.get(ctx, "pod", "csi-hostpathplugin-0")
+		if err != nil || controller.Metadata.UID == "" {
+			return evidence, errors.New("fixture CSI controller identity unavailable")
 		}
+		var fixtureImage bool
+		for _, container := range controller.Spec.Containers {
+			fixtureImage = fixtureImage || (container.Name == "hostpath" &&
+				container.Image == "registry.k8s.io/sig-storage/hostpathplugin:v1.17.1")
+		}
+		if !fixtureImage {
+			return evidence, errors.New("fixture CSI image changed")
+		}
+		logs, err := k.run(ctx, nil, append(csiLogArgs, "--since-time="+request.StartedAt.Format(time.RFC3339Nano))...)
+		if err != nil {
+			return evidence, err
+		}
+		current, err := csiKube.get(ctx, "pod", "csi-hostpathplugin-0")
+		if err != nil || current.Metadata.UID != controller.Metadata.UID {
+			return evidence, errors.New("fixture CSI controller changed while reading the receipt")
+		}
+		source := "default/csi-hostpathplugin-0/hostpath/" + controller.Metadata.UID
+		if late := hostPathReclamationReceipt(delayedLogs, source, request); late != (CSIReclamationReceipt{}) {
+			return evidence, errors.New("the pre-release logs contain an unexpected reclamation receipt")
+		}
+		evidence.StorageReceipt = hostPathReclamationReceipt(string(logs), source, request)
 		evidence.ObservedAt = time.Now()
-		return evidence, err
+		return evidence, nil
 	}
 	reclaimed, err := driver.Destroy(ctx, target)
 	if err != nil || reclaimed.OnlineDeletion != DestructionConfirmed || reclaimed.StorageReclamation != DestructionConfirmed ||
-		reclaimed.CapacityRecovery != DestructionPending || reclaimed.CapacityRecoveryKey != "" {
-		t.Fatalf("CSI DeleteVolume should establish resource reclamation alone: %+v %v", reclaimed, err)
+		reclaimed.StorageReclamationKey == "" || reclaimed.CapacityRecovery != DestructionPending || reclaimed.CapacityRecoveryKey != "" {
+		t.Fatalf("the original CSI resource should be reclaimed with capacity pending: %+v %v", reclaimed, err)
 	}
-	// The HostPath fixture has no quota measurement. Inject a trusted accounting
-	// observation to check the stable credit key, independent of the CSI checks.
-	accounted := d
-	accounted.Probe = func(ctx context.Context, target DestructionTarget) (DestructionEvidence, error) {
-		evidence, err := driver.Probe(ctx, target)
-		evidence.CapacityRecovered = true
+	mismatched := driver
+	mismatched.Probe = func(ctx context.Context, request DestructionObservation) (DestructionEvidence, error) {
+		evidence, err := driver.Probe(ctx, request)
+		evidence.StorageReceipt.PVUID = "another-pv"
 		return evidence, err
 	}
-	credited, err := accounted.Destroy(ctx, target)
-	if err != nil || credited.CapacityRecovery != DestructionConfirmed || credited.CapacityRecoveryKey == "" {
-		t.Fatalf("accounting evidence did not confirm capacity: %+v %v", credited, err)
+	if result, err := mismatched.Destroy(ctx, target); err == nil || result.StorageReclamation != DestructionPending ||
+		result.StorageReclamationKey != "" || result.CapacityRecoveryKey != "" {
+		t.Fatalf("mismatched PV receipt finalized reclamation: %+v %v", result, err)
 	}
-	if replay, err := accounted.Destroy(ctx, target); err != nil || replay != credited || submissions.Load() != 2 {
-		t.Fatalf("same-operation replay changed the capacity credit or deleted again: %+v %v", replay, err)
+	if replay, err := driver.Destroy(ctx, target); err != nil || replay != reclaimed || submissions.Load() != 2 {
+		t.Fatalf("same-operation replay changed the receipt or issued another delete: %+v %v", replay, err)
 	}
-	t.Log("both transport losses reconciled the original delete; API absence, online deletion, and CSI resource reclamation resolved separately")
+	t.Log("original CSI reclamation receipt matched and replayed with a stable key; platform capacity remained pending")
 	stale := d
-	stale.Probe = func(context.Context, DestructionTarget) (DestructionEvidence, error) {
+	stale.Probe = func(context.Context, DestructionObservation) (DestructionEvidence, error) {
 		return DestructionEvidence{Target: target, ObservedAt: time.Now().Add(-time.Minute), OnlineDeleted: true}, nil
 	}
 	reject(stale, target)
