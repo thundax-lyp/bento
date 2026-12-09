@@ -1,0 +1,97 @@
+import { createHash } from "node:crypto";
+import { link, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+const endpoint = "/api/bento/workspace-pdf";
+const maxBytes = 256 * 1024;
+export const inject = ["connection"];
+
+function reply(status, value) {
+    return Response.json(value, {
+        status,
+        headers: { "Cache-Control": "no-store" },
+    });
+}
+
+export function uploadTo(root) {
+    return async (request) => {
+        const params = new URL(request.url).searchParams;
+        const names = params.getAll("name");
+        const name = names[0] ?? "";
+        if (
+            names.length !== 1 ||
+            !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*\.pdf$/iu.test(name) ||
+            Buffer.byteLength(name) > 180 ||
+            name.trim() !== name
+        ) {
+            return reply(400, { error: "文件名必须是单个 PDF 文件名。" });
+        }
+        if (
+            request.headers.get("Content-Type") !== "application/pdf" ||
+            !request.body
+        ) {
+            return reply(415, { error: "请选择 PDF 文件。" });
+        }
+        let stage;
+        try {
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of request.body) {
+                size += chunk.byteLength;
+                if (size > maxBytes)
+                    return reply(413, { error: "PDF 大小上限为 256 KiB。" });
+                chunks.push(chunk);
+            }
+            const bytes = Buffer.concat(chunks, size);
+            if (bytes.subarray(0, 5).toString() !== "%PDF-") {
+                return reply(415, { error: "文件内容缺少 PDF 签名。" });
+            }
+            if (request.signal.aborted)
+                return reply(400, { error: "上传已取消。" });
+            if ((await realpath(root)) !== root) {
+                return reply(503, { error: "Workspace 挂载不可用。" });
+            }
+            stage = await mkdtemp(join(root, ".bento-pdf-"));
+            const temporary = join(stage, "upload");
+            await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+            if (request.signal.aborted)
+                return reply(400, { error: "上传已取消。" });
+            const path = join(root, name);
+            // A same-filesystem hard link publishes complete bytes and never replaces an existing leaf.
+            try {
+                await link(temporary, path);
+            } catch (error) {
+                if (error.code === "EEXIST")
+                    return reply(409, {
+                        error: "同名文件已存在。原文件已保留，请改名后重试。",
+                    });
+                throw error;
+            }
+            return reply(201, {
+                path,
+                bytes: size,
+                sha256: createHash("sha256").update(bytes).digest("hex"),
+            });
+        } catch {
+            return reply(503, { error: "保存失败，请检查 Workspace 后重试。" });
+        } finally {
+            if (stage)
+                await rm(stage, { recursive: true, force: true }).catch(
+                    () => {},
+                );
+        }
+    };
+}
+
+export function apply(ctx) {
+    ctx.effect(
+        () =>
+            ctx.connection.fetch.register({
+                path: endpoint,
+                methods: ["POST"],
+                requestBody: "streaming",
+                fetch: uploadTo("/workspace"),
+            }),
+        "Bento Workspace PDF import",
+    );
+}
