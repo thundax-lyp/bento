@@ -1,0 +1,32 @@
+{
+    "portalOrigin": "https://bento.example.test",
+    "idpOrigin": "https://login.example.test",
+    "environmentSuffix": ".apps.bento.example.test",
+    "playwrightModule": "/absolute/path/to/node_modules/playwright-core/index.mjs",
+    "timeoutMs": 150000,
+    "headless": true,
+    "locale": "en-US",
+    "loginSteps": [
+        { "selector": "input[name=username]", "field": "username" },
+        { "selector": "input[name=password]", "field": "password" },
+        { "selector": "button[type=submit]" }
+    ],
+    "accounts": {
+        "alice": {
+            "username": "BENTO_A01_ALICE_USER",
+            "password": "BENTO_A01_ALICE_PASSWORD"
+        },
+        "bob": {
+            "username": "BENTO_A01_BOB_USER",
+            "password": "BENTO_A01_BOB_PASSWORD"
+        },
+        "unadmitted": {
+            "username": "BENTO_A01_DENIED_USER",
+            "password": "BENTO_A01_DENIED_PASSWORD"
+        }
+    },
+    "dsh": {
+        "assistant": "[data-chat-flow-kind=assistant-step]",
+        "continueSelector": "button:has-text(\"Continue\")"
+    }
+}
