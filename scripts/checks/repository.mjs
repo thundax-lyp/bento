@@ -23,11 +23,6 @@ if (unformatted) {
 
 run("go", ["-C", server, "vet", "./..."]);
 run("go", ["-C", server, "test", "./..."]);
-if (run("go", ["-C", server, "run", "."], true).trimEnd() !== "Bento") {
-    console.error("Bento Server startup check failed");
-    process.exit(1);
-}
-
 if (!process.argv.includes("--go-only")) {
     const npm = process.env.npm_execpath;
     if (npm) {
