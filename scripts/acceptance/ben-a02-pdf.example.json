@@ -1,0 +1,7 @@
+{
+    "pdf": "/absolute/path/to/small-test.pdf",
+    "workspaceMount": "/absolute/path/to/workspace-observation-mount",
+    "dshHomeMount": "/absolute/path/to/dsh-home-observation-mount",
+    "playwrightModule": "/absolute/path/to/node_modules/playwright-core/index.mjs",
+    "timeoutMs": 60000
+}
