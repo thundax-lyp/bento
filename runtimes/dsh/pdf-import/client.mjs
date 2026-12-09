@@ -1,12 +1,29 @@
 window.__ModuleLoader__.load({
     id: "bento-workspace-pdf",
     factory(require) {
-        const { createElement, useRef, useState } = require("react");
+        const { createElement, useEffect, useRef, useState } = require("react");
 
         function ImportPdf() {
             const input = useRef(null);
             const [busy, setBusy] = useState(false);
             const [status, setStatus] = useState("");
+            const [limits, setLimits] = useState(null);
+            useEffect(() => {
+                const abort = new AbortController();
+                fetch("/api/bento/workspace-pdf/limits", {
+                    signal: abort.signal,
+                })
+                    .then((response) => {
+                        if (!response.ok) throw new Error();
+                        return response.json();
+                    })
+                    .then(setLimits)
+                    .catch(() => {
+                        if (!abort.signal.aborted)
+                            setStatus("无法读取导入限制，请刷新后重试。");
+                    });
+                return () => abort.abort();
+            }, []);
             async function upload(event) {
                 const file = event.target.files[0];
                 event.target.value = "";
@@ -40,8 +57,7 @@ window.__ModuleLoader__.load({
                     "button",
                     {
                         type: "button",
-                        title: "导入 PDF 到 /workspace，单文件上限 256 KiB",
-                        disabled: busy,
+                        disabled: busy || !limits,
                         onClick: () => input.current.click(),
                     },
                     "导入 PDF",
@@ -54,6 +70,12 @@ window.__ModuleLoader__.load({
                     onChange: upload,
                     "aria-label": "选择要导入 Workspace 的 PDF",
                 }),
+                limits &&
+                    createElement(
+                        "span",
+                        null,
+                        ` 单文件 ${limits.maxBytes / 1024} KiB · Workspace ${limits.workspaceQuotaBytes / 1024 ** 2} MiB · 同时 ${limits.maxInFlight} 个`,
+                    ),
                 createElement(
                     "span",
                     { role: "status", "data-bento-pdf-status": "" },
