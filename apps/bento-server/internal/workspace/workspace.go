@@ -12,25 +12,35 @@ const Schema = `CREATE TABLE IF NOT EXISTS default_workspace (
  member_id text PRIMARY KEY, workspace_id text UNIQUE NOT NULL,
  operation_id text UNIQUE NOT NULL, allocation_key text UNIQUE NOT NULL,
  template text NOT NULL, volume text, instance text, version text, target text
+);
+ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS closing boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS workspace_close_operation (
+ operation_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+ workspace_id text NOT NULL REFERENCES default_workspace(workspace_id),
+ idempotency_key text NOT NULL, kind text NOT NULL CHECK (kind IN ('stop', 'release')),
+ status text NOT NULL DEFAULT 'accepted', created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (workspace_id, idempotency_key)
 )`
 
 type Service struct {
-	DB       *sql.DB
-	Provider environment.Provider
-	Template string
+	DB             *sql.DB
+	Provider       environment.Provider
+	Template       string
+	CloseWorkspace func(string)
 }
 
 type record struct {
 	environment.Allocation
 	operationID                       string
+	closing                           bool
 	volume, instance, version, target sql.NullString
 }
 
 func (s Service) load(ctx context.Context, member string) (r record, err error) {
 	r.MemberID = member
 	err = s.DB.QueryRowContext(ctx, `SELECT workspace_id, operation_id, allocation_key,
- template, volume, instance, version, target FROM default_workspace WHERE member_id = $1`, member).
-		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target)
+ template, volume, instance, version, target, closing FROM default_workspace WHERE member_id = $1`, member).
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing)
 	return
 }
 
@@ -52,20 +62,24 @@ func (s Service) open(ctx context.Context, member string) (record, error) {
 }
 
 func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {
+	if r.closing {
+		return environment.Binding{}, false
+	}
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
 	if err != nil || !o.Confirms(r.Allocation) {
 		return environment.Binding{}, false
 	}
 	if !r.instance.Valid {
 		_, err = s.DB.ExecContext(ctx, `UPDATE default_workspace SET volume=$1, instance=$2, version=$3, target=$4
- WHERE member_id=$5 AND operation_id=$6 AND instance IS NULL`,
+ WHERE member_id=$5 AND operation_id=$6 AND instance IS NULL AND NOT closing`,
 			o.Volume, o.Instance, o.Version, o.Target, r.MemberID, r.operationID)
 		if err != nil {
 			return environment.Binding{}, false
 		}
-		r, err = s.load(ctx, r.MemberID)
 	}
-	if err != nil || r.volume.String != o.Volume || r.instance.String != o.Instance ||
+	// Inspect can overlap a close; use the current persisted state to authorize access.
+	r, err = s.load(ctx, r.MemberID)
+	if err != nil || r.closing || r.Allocation != o.Allocation || r.volume.String != o.Volume || r.instance.String != o.Instance ||
 		r.version.String != o.Version || r.target.String != o.Target {
 		return environment.Binding{}, false
 	}
