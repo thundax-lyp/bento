@@ -90,7 +90,14 @@ export async function runLifecycle({
             check(/^[A-Za-z0-9_-]{1,128}$/.test(value[key] ?? '') && typeof value[key] === 'string', 'Invalid binding ' + key);
         }
         check(value.workspaceId === workspaceId, 'Observer returned a different Workspace');
-        return Object.fromEntries(keys.map(key => [key, value[key]]));
+        const binding = Object.fromEntries(keys.map(key => [key, value[key]]));
+        if (value.dshStorage !== undefined) {
+            const { mountPath, homePath } = value.dshStorage ?? {};
+            check(mountPath === '/workspace' && homePath === '/workspace/.dsh',
+                'Invalid persistent DSH storage observation');
+            binding.dshStorage = { mountPath, homePath };
+        }
+        return binding;
     }
 
     async function confirmFence(operationId, oldBinding) {
@@ -210,6 +217,8 @@ export async function runLifecycle({
             const reopened = await observe(current.workspaceId);
             check(reopened.pvcUid === binding.pvcUid && reopened.pvUid === binding.pvUid &&
                 !instances.has(reopened.instanceId), 'Reopen changed the volume or reused an old instance');
+            check(!binding.dshStorage || reopened.dshStorage,
+                'Reopen lost the persistent DSH storage observation');
             instances.add(reopened.instanceId);
             binding = reopened;
             const oldSession = await request.get(previous.entry.origin + '/', requestOptions);
