@@ -14,6 +14,7 @@ import (
 )
 
 const sandboxResource = "sandboxes.agents.x-k8s.io"
+const dshWorkspaceHome = "/workspace/.dsh"
 
 // Kubernetes uses Agent Sandbox v1beta1 and a dedicated kubeconfig context.
 // The image entrypoint must serve DSH on Port, include sh and awk, and
@@ -34,6 +35,7 @@ type fields struct {
 		Name, UID         string
 		ResourceVersion   string
 		Annotations       map[string]string
+		Finalizers        []string
 		Generation        int64
 		DeletionTimestamp *string
 		Labels            map[string]string
@@ -44,6 +46,7 @@ type fields struct {
 	}
 	Spec struct {
 		VolumeName, NodeName, OperatingMode string
+		PersistentVolumeReclaimPolicy       string
 		CSI                                 struct{ Driver, VolumeHandle string }
 		ClaimRef                            struct{ Name, Namespace, UID string }
 		Volumes                             []struct {
@@ -179,7 +182,7 @@ func (k Kubernetes) Ensure(ctx context.Context, a Allocation) error {
 		"containers": []object{{
 			"name": "dsh", "image": k.Image, "volumeMounts": []object{mount},
 			"env": []object{
-				{"name": "DSH_HOME", "value": "/workspace/.dsh"},
+				{"name": "DSH_HOME", "value": dshWorkspaceHome},
 				{"name": "BENTO_DSH_HOST", "valueFrom": object{"fieldRef": object{"fieldPath": "status.podIP"}}},
 				{"name": "BENTO_DSH_PORT", "value": strconv.Itoa(k.Port)},
 				{"name": "BENTO_DSH_AUTHORITY", "value": a.WorkspaceID + "." + k.AppDomain},
