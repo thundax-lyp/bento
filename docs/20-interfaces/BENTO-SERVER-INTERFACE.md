@@ -44,12 +44,18 @@
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `POST /api/v1/ops/members`                                              | 成员管理权限。传入 issuer、subject 和准入原因。                                              | `200` 返回已生效的成员记录及状态。准入时不分配环境。                               |
 | `POST /api/v1/ops/members/{memberId}/exit`                              | 成员管理权限。传入退出原因，使用 `Idempotency-Key`。                                         | `202` 返回退出操作。响应前已提交撤权与清理记录，连接及写入权回收由操作状态反映。   |
+| `GET /api/v1/ops/workspaces/{workspaceId}/disposition`                  | 可信运营会话。路径指定 Workspace ID。                                                        | `200` 返回归属、持久绑定摘要、处置状态、后端结论与原操作索引。                     |
 | `POST /api/v1/ops/workspaces/{workspaceId}/retrievals`                  | 运营会话。传入组织工单、领取人核验引用、单个授权文件相对路径和原因，使用 `Idempotency-Key`。 | `202` 持久化受理，`Location` 指向取回操作。                                        |
 | `POST /api/v1/workspaces/{workspaceId}/destruction-requests`            | 当前成员仅可对自己的 Workspace 提交原因，使用 `Idempotency-Key`。退出成员经组织工单提交。    | `201` 返回可查询的销毁申请。登记申请时不锁定或清理资源。                           |
 | `POST /api/v1/ops/workspaces/{workspaceId}/destruction-confirmations`   | 销毁权限。核对申请或工单、归属、当前存储绑定、数据范围和备份规则。                           | `201` 返回短时确认 ID。服务端保存确认人、Workspace、实际绑定及有效期。             |
 | `POST /api/v1/ops/workspaces/{workspaceId}/destroy`                     | 销毁权限。传入确认 ID、处置原因及 `Idempotency-Key`。                                        | `202` 返回销毁操作。响应前在同一事务内复核并消费确认、登记操作和锁定原 Workspace。 |
 | `GET /api/v1/operations/{operationId}`                                  | 授权运营人员或有权查询自身结果的成员。                                                       | `200` 返回处置状态和允许公开的结果。退出成员通过工单查询，撤销的会话不能继续使用。 |
 | `GET /api/v1/workspaces/{workspaceId}/destruction-requests/{requestId}` | 申请人或具备对应权限的运营人员。                                                             | `200` 返回申请及其关联处置状态，按权限裁剪内部信息。                               |
+
+- 门户向运营会话显示 `/ops/disposition`，页面按指定 Workspace ID 读取处置摘要。接口对无有效会话返回 `401`，对普通成员返回 `403`，仅授权后查询目标，找不到时返回 `404`，状态存储不可用时返回 `503`。
+- 摘要返回 `workspaceId`、`memberId`、`workspaceState` 和 `binding`。绑定摘要包含模板、已记录的卷、实例和版本。有完整持久绑定时标为 `recorded`，字段不足时为 `pending_confirmation`。记录的绑定可用于追溯原资源，当前可达性需另行核实。
+- 如有对应操作，摘要内的 `exit`、`destruction` 复用原操作查询的状态及结果。 `operations` 按事件时间排列，包含已登记退出、取回受理和销毁的 `operationId`、`kind`、`actorId`，通过现有 operations 接口回读详情。
+- `lastObservedAt` 取在线删除的持久确认时间与 CSI 回执完成时间中较晚者，两者均缺失时为 `null`。接口只读持久状态，读请求不会触发 Provider 观察或处置。响应仅投影所需字段，用户文件、文件路径、核验材料、工单内容和原始回执均无出参。
 
 - 成员销毁申请的 JSON 入参为 `reason`，去掉首尾空白后须非空，原始原因最长 1024 字节。POST 的 `201` 响应带查询入口 `Location`，POST 和 GET 均返回 `requestId`、`workspaceId`、`reason`、`status`、`createdAt`。登记状态为 `submitted`。申请人从服务端会话取得并持久化。
 - 同一申请人对同一 Workspace 重投相同键和原因，复用原申请及 `Location`。同键更改原因返回 `409`。他人目标与不存在的目标均返回 `404`。GET 同时核对路径内的 Workspace 和申请 ID，并根据申请人或运营权限授权。

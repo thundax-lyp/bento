@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -59,9 +58,7 @@ func (s Service) getDestruction(ctx context.Context, id string) (destructionResu
 	return readDestruction(ctx, s.DB, id)
 }
 
-func readDestruction(ctx context.Context, db interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, id string) (destructionResult, error) {
+func readDestruction(ctx context.Context, db operationReader, id string) (destructionResult, error) {
 	result := lockedDestruction()
 	var deleted, reclaimed bool
 	err := db.QueryRowContext(ctx, `SELECT operation_id, online_deleted_at IS NOT NULL, storage_receipt IS NOT NULL

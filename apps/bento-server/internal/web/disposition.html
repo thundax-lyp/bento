@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace 处置查询 · Bento</title>
+<main>
+  <p><a href="/">返回门户</a></p>
+  <h1>Workspace 处置查询</h1>
+  <form id="query">
+    <label>Workspace ID <input name="workspace" required></label>
+    <button>查询</button>
+  </form>
+  <p id="status" role="status"></p>
+  <section id="result" hidden>
+    <h2>处置状态</h2>
+    <dl id="details"></dl>
+    <h2>原操作</h2>
+    <ul id="operations"></ul>
+  </section>
+</main>
+<script type="module">
+const query = document.querySelector("#query");
+const button = query.querySelector("button");
+const status = document.querySelector("#status");
+const result = document.querySelector("#result");
+const details = document.querySelector("#details");
+const operations = document.querySelector("#operations");
+const states = {
+  initializing: "初始化中", available: "可用", released: "写入权已释放", closing: "关闭中",
+  retained: "保留中", retention_expired: "保留期已结束", destruction_locked: "已锁定销毁",
+  destroyed: "已销毁", revoked: "已撤权", recorded: "已记录", accepted: "已受理",
+  succeeded: "已完成", pending_confirmation: "待确认", confirmed: "已确认"
+};
+const names = {exit: "成员退出", retrieval: "取回受理", destroy: "销毁"};
+function field(label, value) {
+  const term = document.createElement("dt");
+  const description = document.createElement("dd");
+  term.textContent = label;
+  description.textContent = value ?? "待确认";
+  details.append(term, description);
+}
+function show(data) {
+  details.replaceChildren();
+  operations.replaceChildren();
+  field("Workspace ID", data.workspaceId);
+  field("归属成员", data.memberId);
+  field("Workspace 状态", states[data.workspaceState]);
+  field("绑定记录", states[data.binding.status]);
+  field("模板", data.binding.template);
+  field("原卷", data.binding.volume);
+  field("实例", data.binding.instance);
+  field("绑定版本", data.binding.bindingVersion);
+  field("最近持久后端观测", data.lastObservedAt);
+  if (data.exit) {
+    field("成员状态", states[data.exit.memberState]);
+    field("撤权生效", data.exit.effectiveAt);
+    field("保留截止", data.exit.retainUntil);
+    field("写入权回收", data.exit.writeReleased ? "已确认" : "待确认");
+  } else {
+    field("成员退出", "无退出记录");
+  }
+  if (data.destruction) {
+    field("在线删除", states[data.destruction.onlineDeletion]);
+    field("CSI 回收", states[data.destruction.storageReclamation]);
+    field("容量恢复", states[data.destruction.capacityRecovery]);
+    field("备份", states[data.destruction.backupState]);
+  } else {
+    field("销毁", "无销毁操作");
+  }
+  for (const op of data.operations) {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = "/api/v1/operations/" + encodeURIComponent(op.operationId);
+    link.textContent = names[op.kind] + " · " + op.operationId;
+    item.append(link, " · 操作者 " + op.actorId);
+    operations.append(item);
+  }
+  if (!data.operations.length) {
+    const item = document.createElement("li");
+    item.textContent = "无处置操作";
+    operations.append(item);
+  }
+  result.hidden = false;
+}
+query.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const id = new FormData(query).get("workspace").trim();
+  if (!id) return;
+  result.hidden = true;
+  status.textContent = "查询中";
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/v1/ops/workspaces/" + encodeURIComponent(id) + "/disposition");
+    if (response.status === 401) { location.assign("/login"); return; }
+    if (response.status === 404) throw Error("找不到 Workspace");
+    if (response.status === 403) throw Error("当前会话无运营查询权限");
+    if (!response.ok) throw Error("查询失败，请重试");
+    show(await response.json());
+    status.textContent = "查询完成";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
