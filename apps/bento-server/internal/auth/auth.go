@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -27,19 +26,12 @@ const (
 type Identity struct{ Issuer, Subject string }
 type Session struct{ MemberID, SessionID string }
 
-type loginAttempt struct {
-	nonce, verifier string
-	expires         time.Time
-}
-
 type Auth struct {
 	oauth     oauth2.Config
 	verify    func(context.Context, string) (*oidc.IDToken, error)
 	origin    string
 	issuer    string
 	members   map[Identity]string
-	mu        sync.Mutex
-	attempts  map[string]loginAttempt
 	db        *sql.DB
 	onRevoked func(Session)
 }
@@ -68,7 +60,7 @@ func New(ctx context.Context, issuer, clientID, secret, origin string, members m
 		oauth:  oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: provider.Endpoint(), RedirectURL: origin + "/auth/callback", Scopes: []string{oidc.ScopeOpenID}},
 		verify: verify,
 		origin: origin, issuer: issuer, members: maps.Clone(members),
-		attempts: make(map[string]loginAttempt), db: db, onRevoked: onRevoked,
+		db: db, onRevoked: onRevoked,
 	}, nil
 }
 
@@ -83,15 +75,14 @@ func setCookie(w http.ResponseWriter, name, value string, age int) {
 }
 
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
-	now := time.Now()
-	state := rand.Text()
-	attempt := loginAttempt{rand.Text(), oauth2.GenerateVerifier(), now.Add(loginTTL)}
-	a.mu.Lock()
-	maps.DeleteFunc(a.attempts, func(_ string, v loginAttempt) bool { return !now.Before(v.expires) })
-	a.attempts[state] = attempt
-	a.mu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
+	state, nonce, verifier := rand.Text(), rand.Text(), oauth2.GenerateVerifier()
+	if err := a.saveLoginAttempt(r.Context(), state, nonce, verifier); err != nil {
+		http.Error(w, "Login unavailable. Start a new login and try again.", http.StatusServiceUnavailable)
+		return
+	}
 	setCookie(w, loginCookie, state, int(loginTTL.Seconds()))
-	http.Redirect(w, r, a.oauth.AuthCodeURL(state, oidc.Nonce(attempt.nonce), oauth2.S256ChallengeOption(attempt.verifier)), http.StatusSeeOther)
+	http.Redirect(w, r, a.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusSeeOther)
 }
 
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
@@ -103,13 +94,14 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid login callback", http.StatusBadRequest)
 		return
 	}
-	a.mu.Lock()
-	attempt := a.attempts[state]
-	delete(a.attempts, state)
-	a.mu.Unlock()
+	nonce, verifier, err := a.consumeLoginAttempt(r.Context(), state)
 	setCookie(w, loginCookie, "", -1)
-	if !time.Now().Before(attempt.expires) {
+	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "Invalid login state", http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Login unavailable. Start a new login and try again.", http.StatusServiceUnavailable)
 		return
 	}
 	if upstream := query.Get("error"); upstream != "" {
@@ -128,7 +120,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
 	defer cancel()
-	token, err := a.oauth.Exchange(ctx, code, oauth2.VerifierOption(attempt.verifier))
+	token, err := a.oauth.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
 		var rejected *oauth2.RetrieveError
 		if errors.As(err, &rejected) && rejected.ErrorCode == "invalid_grant" &&
@@ -145,7 +137,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, identityUnavailable, http.StatusServiceUnavailable)
 		return
 	}
-	if err != nil || id.Issuer != a.issuer || id.Subject == "" || id.Nonce != attempt.nonce {
+	if err != nil || id.Issuer != a.issuer || id.Subject == "" || id.Nonce != nonce {
 		http.Error(w, "Invalid identity token", http.StatusUnauthorized)
 		return
 	}
