@@ -90,6 +90,21 @@ func TestAdvanceCloseUsesOriginalBinding(t *testing.T) {
 	exec("UPDATE default_workspace SET instance = 'wrong' WHERE workspace_id = 'work'")
 	run("wrong binding", "pending_confirmation", noCall)
 	exec("UPDATE default_workspace SET instance = 'pod' WHERE workspace_id = 'work'")
+	exec("UPDATE default_workspace SET binding_mismatch_at = clock_timestamp() WHERE workspace_id = 'work'")
+	inspector := &exitInitialProvider{}
+	s.Provider = inspector
+	run("binding still pending", "pending_confirmation", noCall)
+	inspector.observation = environment.Observation{
+		Allocation: want.Allocation, Volume: want.Volume, MountedVolume: want.Volume, DSHReady: true,
+		Binding: environment.Binding{Instance: want.Instance, Version: want.BindingVersion, Target: "target", AppURL: "https://fixture"},
+	}
+	run("commit binding recovery before stopping", "pending_confirmation", noCall)
+	run("suspension response lost", "pending_confirmation", func(_ context.Context, got environment.StopTarget) (environment.StopState, error) {
+		checkTarget(got)
+		// A suspended writer is no longer observable via InspectStopBinding.
+		inspector.observation = environment.Observation{}
+		return environment.StopPending, errors.New("suspension response lost")
+	})
 	run("late result for prior binding", "pending_confirmation", func(_ context.Context, got environment.StopTarget) (environment.StopState, error) {
 		checkTarget(got)
 		exec("UPDATE default_workspace SET version = 'new-version' WHERE workspace_id = 'work'")

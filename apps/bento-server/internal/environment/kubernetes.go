@@ -150,7 +150,10 @@ func (k Kubernetes) boundVolume(ctx context.Context, claimName, owner string) (s
 		claim.Metadata.DeletionTimestamp == nil && claim.Status.Phase == "Pending" {
 		return "", fields{}, pendingClaim{uid: claim.Metadata.UID}
 	}
-	if claim.Metadata.Labels["bento-owner"] != owner || claim.Metadata.UID == "" ||
+	if claim.Metadata.Labels["bento-owner"] != owner {
+		return "", fields{}, ErrBindingMismatch
+	}
+	if claim.Metadata.UID == "" ||
 		claim.Metadata.DeletionTimestamp != nil || claim.Status.Phase != "Bound" || claim.Spec.VolumeName == "" {
 		return "", fields{}, errors.New("workspace PVC binding not confirmed")
 	}
@@ -159,9 +162,11 @@ func (k Kubernetes) boundVolume(ctx context.Context, claimName, owner string) (s
 		return "", fields{}, err
 	}
 	ref := pv.Spec.ClaimRef
-	if pv.Metadata.UID == "" || pv.Metadata.DeletionTimestamp != nil || pv.Status.Phase != "Bound" ||
-		ref.UID != claim.Metadata.UID || ref.Name != claimName || ref.Namespace != k.Namespace {
-		return "", fields{}, errors.New("PV does not reference the original PVC")
+	if pv.Metadata.UID == "" || pv.Metadata.DeletionTimestamp != nil || pv.Status.Phase != "Bound" {
+		return "", fields{}, errors.New("workspace PV binding not confirmed")
+	}
+	if ref.UID != claim.Metadata.UID || ref.Name != claimName || ref.Namespace != k.Namespace {
+		return "", fields{}, ErrBindingMismatch
 	}
 	return claim.Metadata.UID, pv, nil
 }
@@ -293,8 +298,13 @@ func (k Kubernetes) inspectWriter(ctx context.Context, a Allocation) (Observatio
 		return empty, fields{}, fields{}, err
 	}
 	sandbox, err := k.get(ctx, sandboxResource, name)
-	if err != nil || !matches(sandbox, owner, claimUID, volumeUID) ||
-		sandbox.Spec.OperatingMode == "Suspended" {
+	if err != nil {
+		return empty, fields{}, fields{}, err
+	}
+	if sandbox.Metadata.DeletionTimestamp == nil && !matches(sandbox, owner, claimUID, volumeUID) {
+		return empty, fields{}, fields{}, ErrBindingMismatch
+	}
+	if sandbox.Metadata.DeletionTimestamp != nil || sandbox.Spec.OperatingMode == "Suspended" {
 		return empty, fields{}, fields{}, errors.New("sandbox binding not confirmed")
 	}
 	pod, err := k.get(ctx, "pod", name)
@@ -311,7 +321,7 @@ func (k Kubernetes) inspectWriter(ctx context.Context, a Allocation) (Observatio
 			}, sandbox, pod, nil
 		}
 	}
-	return empty, fields{}, fields{}, errors.New("Pod is not controlled by the original Sandbox")
+	return empty, fields{}, fields{}, ErrBindingMismatch
 }
 
 func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, error) {
@@ -329,7 +339,7 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 		!pod.ready(0) || net.ParseIP(pod.Status.PodIP) == nil {
 		if !pod.ready(0) {
 			if stage := k.podPreparation(ctx, pod); stage != "" {
-				return Observation{}, stage
+				return observation, stage
 			}
 		}
 		// Report that the expected writer is visible while readiness is pending.
@@ -339,12 +349,15 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 	token, err := k.run(ctx, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
 	launchToken := strings.TrimSpace(string(token))
 	current, readErr := k.get(ctx, "pod", name)
-	if err != nil || readErr != nil || current.Metadata.UID != pod.Metadata.UID ||
+	if readErr == nil && current.Metadata.UID != pod.Metadata.UID {
+		return Observation{}, ErrBindingMismatch
+	}
+	if err != nil || readErr != nil ||
 		current.Metadata.DeletionTimestamp != nil || current.Status.PodIP != pod.Status.PodIP || !current.ready(0) {
-		return Observation{}, errors.New("DSH launch token is unavailable")
+		return observation, errors.New("DSH launch token is unavailable")
 	}
 	if launchToken == "" {
-		return Observation{}, DSHStartupFailed
+		return observation, DSHStartupFailed
 	}
 	observation.DSHReady = true
 	observation.Target = "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(k.Port))

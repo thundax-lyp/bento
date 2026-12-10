@@ -1,6 +1,11 @@
 package environment
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+var ErrBindingMismatch = errors.New("environment binding does not match the original allocation")
 
 // Allocation identifies the original storage and environment request across retries.
 type Allocation struct {
