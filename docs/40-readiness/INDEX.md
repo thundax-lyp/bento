@@ -4,3 +4,4 @@
 - [首批 Kubernetes 生产验收清单](KUBERNETES-PRODUCTION-CHECKLIST.md) · 生产配置、故障、旧写入权和恢复取证。
 - [BEN-09-03 运营退出联验](BEN-A03-EXIT-RUNBOOK.md) · 浏览器、原 Pod 释放和原卷文件证据的复跑入口。
 - [BEN-09-05 重投与重新加入](BEN-09-05-REJOIN-RUNBOOK.md) · 运营恢复、原卷重开、销毁锁与空 Workspace 验收。
+- [BEN-04-01 与 BEN-05-01 停止后重开及原路径复用](BEN-04-01-STOP-REOPEN-RUNBOOK.md) · 门户停止、旧写入端和原卷读回。

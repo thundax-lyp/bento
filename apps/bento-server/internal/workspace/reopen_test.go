@@ -56,7 +56,19 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 				mux.ServeHTTP(w, r)
 				return w
 			}
-			const openPath = "/api/v1/workspaces/default/open"
+			const summaryPath = "/api/v1/workspaces/default"
+			const openPath = summaryPath + "/open"
+			assertClosed := func(state string) {
+				t.Helper()
+				res := request("GET", summaryPath, "member", "")
+				var got summary
+				if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &got) != nil ||
+					got.WorkspaceID != "work" || got.EnvironmentState != state ||
+					got.CloseKind != kind || got.AppURL != "" {
+					t.Fatalf("unexpected Workspace summary for %s: %d %s", state, res.Code, res.Body)
+				}
+			}
+			assertClosed("closing")
 			if got := request("POST", openPath, "member", "new").Code; got != 409 {
 				t.Fatalf("open before release returned %d", got)
 			}
@@ -65,6 +77,7 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 			}), time.Second); err != nil {
 				t.Fatal(err)
 			}
+			assertClosed("released")
 			initialReplay := request("POST", openPath, "member", "initial-key")
 			if initialReplay.Code != 202 || initialReplay.Header().Get("Location") != "/api/v1/operations/initial-open" {
 				t.Fatal("a late first-open retry created a reopen")
@@ -151,7 +164,7 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 			})
 			got, err := s.load(ctx, "member")
 			finished, opErr := s.lifecycleOperation(ctx, "member", reserved.ID)
-			if err != nil || opErr != nil || got.released || got.closing || got.volume.String != "original" ||
+			if err != nil || opErr != nil || got.released || got.closing || got.closeKind != "" || got.volume.String != "original" ||
 				got.instance.String != "new-pod" || got.version.String != "new-version" || finished.Status != "succeeded" {
 				t.Fatalf("new binding was not atomically published: %+v / %+v, %v / %v", got, finished, err, opErr)
 			}

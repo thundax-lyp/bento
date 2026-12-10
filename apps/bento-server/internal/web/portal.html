@@ -7,6 +7,8 @@
   <h1>默认 Workspace</h1>
   <p id="status" role="status">正在读取 Workspace</p>
   <button id="open" disabled>打开 Workspace</button>
+  <button id="stop" hidden disabled>停止 Workspace</button>
+  <button id="refresh" hidden disabled>刷新状态</button>
   {{if .}}<p><a href="/ops/disposition">Workspace 处置查询</a></p>{{end}}
   <form action="/logout" method="post"><button>登出</button></form>
 </main>
@@ -14,19 +16,27 @@
 const path = "/api/v1/workspaces/default";
 const status = document.querySelector("#status");
 const open = document.querySelector("#open");
-let key, ready, operation, failure;
+const stop = document.querySelector("#stop");
+const refreshButton = document.querySelector("#refresh");
+let key, stopKey, ready, operation, workspace, busy, failure;
 const recovery = {
   backend_rejected: "后端拒绝请求。请联系管理员解除拒绝后重试。",
   insufficient_capacity: "环境容量不足。请等待管理员补足计算或存储容量后重试。",
   volume_mount_failed: "工作区卷挂载失败。请联系管理员恢复原卷的挂载后重试。",
   dsh_startup_failed: "DSH 启动失败。请联系管理员恢复 DSH 服务后重试。",
 };
-function updateButton() {
-  open.textContent = ready ? "进入 DSH" : failure ? "重试准备" : operation ? "继续查询" : "打开 Workspace";
-}
 function showFailure(stage) {
   failure = Object.hasOwn(recovery, stage) && recovery[stage];
   if (failure) status.textContent = failure;
+}
+function controls() {
+  const locked = !workspace || workspace.workspaceState === "destruction_locked";
+  open.disabled = !!busy || locked || workspace.environmentState === "closing";
+  stop.hidden = !ready || locked;
+  stop.disabled = !!busy || stop.hidden;
+  refreshButton.hidden = !locked && workspace.environmentState !== "closing";
+  refreshButton.disabled = !!busy;
+  open.textContent = ready ? "进入 DSH" : failure ? "重试准备" : operation ? "继续查询" : "打开 Workspace";
 }
 async function request(url, options) {
   const response = await fetch(url, { ...options, redirect: "error", cache: "no-store" });
@@ -34,13 +44,19 @@ async function request(url, options) {
   if (!response.ok) throw Object.assign(Error("请求失败，请重试"), { status: response.status });
   return response;
 }
-function show(workspace) {
+function show(value) {
+  workspace = value;
   ready = workspace.environmentState === "ready" && workspace.workspaceId;
   operation = workspace.openOperationId ? "/api/v1/operations/" + encodeURIComponent(workspace.openOperationId) : undefined;
-  status.textContent = operation ? "Workspace 创建结果待确认" : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
+  const action = workspace.closeKind === "stop" ? "停止" : workspace.closeKind === "release" ? "释放" : "关停";
+  const closing = workspace.environmentState === "closing";
+  const closed = workspace.environmentState === "released";
+  if (!ready) stopKey = undefined;
+  status.textContent = closing ? `正在确认 Workspace ${action}` :
+    closed ? `Workspace 已${action}，原文件保留` : operation ? "Workspace 创建结果待确认" : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
   showFailure(workspace.failureStage);
-  updateButton();
+  controls();
 }
 async function refresh() {
   show(await (await request(path)).json());
@@ -52,7 +68,8 @@ async function enter() {
   location.assign(entry.href);
 }
 open.onclick = async () => {
-  open.disabled = true;
+  busy = true;
+  controls();
   try {
     if (ready) return await enter();
     let address = operation;
@@ -97,11 +114,64 @@ open.onclick = async () => {
     }
     status.textContent = error.message;
   } finally {
-    updateButton();
-    open.disabled = false;
+    busy = false;
+    controls();
   }
 };
-refresh().catch(error => { status.textContent = error.message; })
-  .finally(() => { open.disabled = false; });
+stop.onclick = async () => {
+  if (!ready || busy || stop.hidden) return;
+  if (!window.confirm("停止 Workspace 可能中断正在运行的 DSH 任务。已保存的文件会保留。确定停止？")) return;
+  busy = true;
+  controls();
+  try {
+    stopKey ??= crypto.randomUUID();
+    const response = await request(`/api/v1/workspaces/${encodeURIComponent(ready)}/stop`, {
+      method: "POST", headers: { "Idempotency-Key": stopKey },
+    });
+    const receipt = await response.json();
+    const address = response.headers.get("Location");
+    if (response.status !== 202 || receipt.kind !== "stop" || !receipt.operationId ||
+        address !== "/api/v1/operations/" + encodeURIComponent(receipt.operationId)) {
+      throw Error("停止请求缺少有效的操作回执");
+    }
+    show({ ...workspace, environmentState: "closing", closeKind: "stop" });
+    for (let i = 0; i < 60; i++) {
+      const result = await (await request(address)).json();
+      if (result.operationId !== receipt.operationId || result.kind !== "stop") {
+        throw Error("停止操作回执不一致");
+      }
+      if (result.status === "succeeded") {
+        await refresh();
+        return;
+      }
+      if (!["accepted", "pending_confirmation"].includes(result.status)) {
+        throw Error("停止操作结果异常，请刷新状态");
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    throw Error("停止结果仍待确认，请刷新状态");
+  } catch (error) {
+    await refresh().catch(() => {});
+    status.textContent = error.message;
+  } finally {
+    busy = false;
+    controls();
+  }
+};
+refreshButton.onclick = async () => {
+  busy = true;
+  controls();
+  try {
+    await refresh();
+  } catch (error) {
+    workspace = ready = undefined;
+    status.textContent = error.message;
+  } finally {
+    busy = false;
+    controls();
+  }
+};
+void refreshButton.onclick();
+
 </script>
 </html>

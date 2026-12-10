@@ -16,6 +16,7 @@ type summary struct {
 	EnvironmentState string                         `json:"environmentState"`
 	AppURL           string                         `json:"appUrl,omitempty"`
 	FailureStage     environment.PreparationFailure `json:"failureStage,omitempty"`
+	CloseKind        string                         `json:"closeKind,omitempty"`
 	OpenOperationID  string                         `json:"openOperationId,omitempty"`
 }
 
@@ -122,7 +123,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				// Retry the original allocation after delayed binding or a lost Ensure.
 				stage = s.ensureInitial(ctx, r.Allocation)
 			}
-			state := summary{WorkspaceID: r.WorkspaceID, WorkspaceState: "initializing", EnvironmentState: "provisioning"}
+			state := summary{WorkspaceID: r.WorkspaceID, WorkspaceState: "initializing", EnvironmentState: "provisioning", CloseKind: r.closeKind}
 			if initializing {
 				state.OpenOperationID = r.operationID
 				if stage != "" {

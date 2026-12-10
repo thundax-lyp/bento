@@ -114,7 +114,7 @@ type Service struct {
 
 type record struct {
 	environment.Allocation
-	operationID                          string
+	operationID, closeKind               string
 	initialCreateRejected                bool
 	closing, released, destructionLocked bool
 	volume, instance, version, target    sql.NullString
@@ -124,9 +124,12 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
 	r.MemberID = member
 	err = s.DB.QueryRowContext(ctx, `SELECT workspace_id, operation_id, allocation_key,
  template, volume, instance, version, target, closing, released, initial_create_rejected,
- EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = w.workspace_id)
+ EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = w.workspace_id),
+ COALESCE((SELECT c.kind FROM workspace_close_operation c WHERE c.workspace_id = w.workspace_id
+ AND ((w.closing AND c.status IN ('accepted', 'pending_confirmation')) OR (w.released AND c.status = 'succeeded'))
+ ORDER BY c.created_at DESC LIMIT 1), '')
  FROM default_workspace w WHERE member_id = $1 AND NOT archived`, member).
-		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.initialCreateRejected, &r.destructionLocked)
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.initialCreateRejected, &r.destructionLocked, &r.closeKind)
 	return
 }
 
