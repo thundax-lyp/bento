@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: bento-server
+    namespace: bento-platform
+spec:
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: bento-server
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: bento-server
+        spec:
+            automountServiceAccountToken: false
+            securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                fsGroup: 10001
+                seccompProfile:
+                    type: RuntimeDefault
+            containers:
+                - name: server
+                  # Replace with the image built from the candidate commit.
+                  image: bento-server:replace-me
+                  envFrom:
+                      - configMapRef:
+                            name: bento-server-config
+                      - secretRef:
+                            name: bento-server-secrets
+                  env:
+                      - name: BENTO_LISTEN_ADDR
+                        value: 0.0.0.0:8080
+                      - name: BENTO_KUBECONFIG
+                        value: /var/run/bento/provider/kubeconfig
+                      - name: BENTO_MEMBERS_FILE
+                        value: /var/run/bento/admission/members.json
+                  ports:
+                      - name: http
+                        containerPort: 8080
+                  readinessProbe:
+                      tcpSocket:
+                          port: http
+                  securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                          drop: [ALL]
+                  volumeMounts:
+                      - name: provider
+                        mountPath: /var/run/bento/provider
+                        readOnly: true
+                      - name: admission
+                        mountPath: /var/run/bento/admission
+                        readOnly: true
+                      - name: tmp
+                        mountPath: /tmp
+            volumes:
+                - name: provider
+                  secret:
+                      secretName: bento-provider-kubeconfig
+                      defaultMode: 0440
+                - name: admission
+                  secret:
+                      secretName: bento-admission
+                      defaultMode: 0440
+                - name: tmp
+                  emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+    name: bento-server
+    namespace: bento-platform
+spec:
+    selector:
+        app.kubernetes.io/name: bento-server
+    ports:
+        - name: http
+          port: 8080
+          targetPort: http
