@@ -14,9 +14,30 @@
   <section id="result" hidden>
     <h2>处置状态</h2>
     <dl id="details"></dl>
+    <section aria-labelledby="exit-heading">
+      <h2 id="exit-heading">成员退出</h2>
+      <form id="exit" hidden>
+        <label>退出原因 <textarea name="reason" required maxlength="1024"></textarea></label>
+        <button>核对并退出</button>
+      </form>
+      <button id="retry-exit" hidden>重试退出提交</button>
+      <p id="exit-status" role="status"></p>
+      <dl id="exit-details"></dl>
+      <button id="read-exit" hidden>更新退出结果</button>
+    </section>
     <h2>原操作</h2>
     <ul id="operations"></ul>
   </section>
+  <dialog id="confirm-exit" aria-labelledby="confirm-heading">
+    <form method="dialog">
+      <h2 id="confirm-heading">确认成员退出</h2>
+      <p id="exit-target"></p>
+      <p>此操作将撤销成员访问权限、关闭活动连接并停止旧写入环境。旧写入权回收后按保留策略保存文件。</p>
+      <p id="exit-reason"></p>
+      <button value="cancel" autofocus>取消</button>
+      <button value="confirm">确认退出</button>
+    </form>
+  </dialog>
 </main>
 <script type="module">
 const query = document.querySelector("#query");
@@ -25,39 +46,53 @@ const status = document.querySelector("#status");
 const result = document.querySelector("#result");
 const details = document.querySelector("#details");
 const operations = document.querySelector("#operations");
+const exitForm = document.querySelector("#exit");
+const reason = exitForm.elements.reason;
+const retryExit = document.querySelector("#retry-exit");
+const exitStatus = document.querySelector("#exit-status");
+const exitDetails = document.querySelector("#exit-details");
+const readExit = document.querySelector("#read-exit");
+const dialog = document.querySelector("#confirm-exit");
+const attempts = new Map();
+let workspace;
+let workspaceState;
+let operationId;
+let busy = false;
+
 const states = {
   initializing: "初始化中", available: "可用", released: "写入权已释放", closing: "关闭中",
   retained: "保留中", retention_expired: "保留期已结束", destruction_locked: "已锁定销毁",
-  destroyed: "已销毁", revoked: "已撤权", recorded: "已记录", accepted: "已受理",
+  absent: "无 Workspace", destroyed: "已销毁", revoked: "已撤权", recorded: "已记录", accepted: "已受理",
   succeeded: "已完成", pending_confirmation: "待确认", confirmed: "已确认"
 };
 const names = {exit: "成员退出", retrieval: "取回受理", destroy: "销毁"};
-function field(label, value) {
+function field(label, value, list = details) {
   const term = document.createElement("dt");
   const description = document.createElement("dd");
   term.textContent = label;
   description.textContent = value ?? "待确认";
-  details.append(term, description);
+  list.append(term, description);
+  return description;
 }
 function show(data) {
   details.replaceChildren();
-  operations.replaceChildren();
   field("Workspace ID", data.workspaceId);
   field("归属成员", data.memberId);
-  field("Workspace 状态", states[data.workspaceState]);
+  workspaceState = field("Workspace 状态", states[data.workspaceState]);
   field("绑定记录", states[data.binding.status]);
   field("模板", data.binding.template);
   field("原卷", data.binding.volume);
   field("实例", data.binding.instance);
   field("绑定版本", data.binding.bindingVersion);
   field("最近持久后端观测", data.lastObservedAt);
+  workspace = data;
+  operationId = data.exit?.operationId;
+  exitForm.reset();
+  exitDetails.replaceChildren();
   if (data.exit) {
-    field("成员状态", states[data.exit.memberState]);
-    field("撤权生效", data.exit.effectiveAt);
-    field("保留截止", data.exit.retainUntil);
-    field("写入权回收", data.exit.writeReleased ? "已确认" : "待确认");
+    showExit(data.exit);
   } else {
-    field("成员退出", "无退出记录");
+    exitStatus.textContent = "无退出记录";
   }
   if (data.destruction) {
     field("在线删除", states[data.destruction.onlineDeletion]);
@@ -67,40 +102,168 @@ function show(data) {
   } else {
     field("销毁", "无销毁操作");
   }
-  for (const op of data.operations) {
+  showOperations();
+  result.hidden = false;
+}
+function showOperations() {
+  operations.replaceChildren();
+  for (const op of workspace.operations) {
     const item = document.createElement("li");
     const link = document.createElement("a");
     link.href = "/api/v1/operations/" + encodeURIComponent(op.operationId);
     link.textContent = names[op.kind] + " · " + op.operationId;
-    item.append(link, " · 操作者 " + op.actorId);
+    item.append(link);
+    if (op.actorId) item.append(" · 操作者 " + op.actorId);
     operations.append(item);
   }
-  if (!data.operations.length) {
+  if (!workspace.operations.length) {
     const item = document.createElement("li");
     item.textContent = "无处置操作";
     operations.append(item);
   }
-  result.hidden = false;
 }
 query.addEventListener("submit", async (event) => {
   event.preventDefault();
   const id = new FormData(query).get("workspace").trim();
-  if (!id) return;
-  result.hidden = true;
+  if (!id || busy) return;
   status.textContent = "查询中";
-  button.disabled = true;
+  setBusy(true);
   try {
-    const response = await fetch("/api/v1/ops/workspaces/" + encodeURIComponent(id) + "/disposition");
-    if (response.status === 401) { location.assign("/login"); return; }
-    if (response.status === 404) throw Error("找不到 Workspace");
-    if (response.status === 403) throw Error("当前会话无运营查询权限");
-    if (!response.ok) throw Error("查询失败，请重试");
+    const response = await operatorFetch("/api/v1/ops/workspaces/" + encodeURIComponent(id) + "/disposition");
+    if (response.status === 401) return;
+    if (!response.ok) {
+      status.textContent = {404: "找不到 Workspace", 403: "当前会话无运营查询权限"}[response.status] ?? "查询失败，请重试";
+      result.hidden = true;
+      return;
+    }
     show(await response.json());
     status.textContent = "查询完成";
-  } catch (error) {
-    status.textContent = error.message;
+  } catch {
+    status.textContent = "查询失败，请重试";
+    if (!workspace || workspace.workspaceId !== id || !attempts.has(id)) result.hidden = true;
   } finally {
-    button.disabled = false;
+    setBusy(false);
   }
+});
+
+function setBusy(value) {
+  busy = value;
+  button.disabled = value;
+  for (const control of [...exitForm.elements, retryExit, readExit]) {
+    control.disabled = value;
+  }
+  const retry = workspace && attempts.get(workspace.workspaceId);
+  exitForm.hidden = !workspace || !!operationId || !!retry;
+  retryExit.hidden = !retry;
+  readExit.hidden = !workspace || !operationId;
+}
+
+function showExit(exit) {
+  if (!workspace.destruction) workspaceState.textContent = states[exit.workspaceState] ?? "待确认";
+  exitStatus.textContent = "退出" + (states[exit.status] ?? "待确认");
+  exitDetails.replaceChildren();
+  field("原操作 ID", exit.operationId, exitDetails);
+  field("成员状态", states[exit.memberState], exitDetails);
+  field("撤权生效时间", exit.effectiveAt, exitDetails);
+  field("断连", exit.disconnectRequestedAt ? "已请求 · " + exit.disconnectRequestedAt : "待确认", exitDetails);
+  field("旧写入权回收", exit.writeReleased ? "已确认" : "待确认", exitDetails);
+  field("退出后的 Workspace 状态", states[exit.workspaceState], exitDetails);
+  field("保留截止", exit.retainUntil, exitDetails);
+  if (exit.retrievalChannel === "organization_ticket") {
+    field("受控取回渠道", "组织工单", exitDetails);
+  }
+}
+
+async function operatorFetch(path, options) {
+  const response = await fetch(path, options);
+  if (response.status === 401) location.assign("/login");
+  return response;
+}
+
+async function refreshExit() {
+  try {
+    const response = await operatorFetch("/api/v1/operations/" + encodeURIComponent(operationId));
+    if (!response.ok) throw Error();
+    const exit = await response.json();
+    if (exit.operationId !== operationId || exit.kind !== "exit" || exit.memberId !== workspace.memberId) throw Error();
+    showExit(exit);
+  } catch {
+    exitStatus.textContent = "退出已受理，原操作回读失败，请更新退出结果";
+  }
+}
+
+async function submitExit(attempt) {
+  setBusy(true);
+  exitStatus.textContent = "正在提交退出";
+  try {
+    const response = await operatorFetch("/api/v1/ops/members/" + encodeURIComponent(attempt.memberId) + "/exit", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "Idempotency-Key": attempt.key},
+      body: JSON.stringify({reason: attempt.reason}),
+    });
+    if (response.status === 409) {
+      attempts.delete(workspace.workspaceId);
+      workspace = null;
+      exitStatus.textContent = "已有另一项退出操作，请重新查询 Workspace";
+      return;
+    }
+    if (response.status === 403) {
+      attempts.delete(workspace.workspaceId);
+      workspace = null;
+      exitStatus.textContent = "当前会话无运营退出权限";
+      return;
+    }
+    if (response.status !== 202) throw Error();
+    const receipt = await response.json();
+    if (!receipt.operationId || receipt.kind !== "exit" || receipt.memberId !== attempt.memberId) throw Error();
+    operationId = receipt.operationId;
+    attempts.delete(workspace.workspaceId);
+    if (!workspace.operations.some((op) => op.operationId === operationId)) {
+      workspace.operations.push({operationId, kind: "exit"});
+      showOperations();
+    }
+    exitForm.reset();
+    exitStatus.textContent = "退出已受理，正在回读原操作";
+    exitDetails.replaceChildren();
+    field("原操作 ID", operationId, exitDetails);
+    await refreshExit();
+  } catch {
+    exitStatus.textContent = "退出提交结果待确认，可重试原请求";
+  } finally {
+    setBusy(false);
+  }
+}
+
+exitForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (busy || operationId || !workspace) return;
+  const input = reason.value.trim();
+  if (!input || new TextEncoder().encode(input).length > 1024) {
+    exitStatus.textContent = "请输入退出原因，最多 1024 字节";
+    return;
+  }
+  document.querySelector("#exit-target").textContent = "Workspace " + workspace.workspaceId + " · 成员 " + workspace.memberId;
+  document.querySelector("#exit-reason").textContent = "退出原因 " + input;
+  dialog.returnValue = "";
+  dialog.showModal();
+});
+
+dialog.querySelector("form").addEventListener("submit", (event) => {
+  if (event.submitter?.value !== "confirm") return;
+  const attempt = {memberId: workspace.memberId, reason: reason.value.trim(), key: crypto.randomUUID()};
+  attempts.set(workspace.workspaceId, attempt);
+  void submitExit(attempt);
+});
+
+retryExit.addEventListener("click", () => {
+  const attempt = workspace && attempts.get(workspace.workspaceId);
+  if (!busy && attempt) void submitExit(attempt);
+});
+
+readExit.addEventListener("click", async () => {
+  if (busy || !workspace || !operationId) return;
+  setBusy(true);
+  await refreshExit();
+  setBusy(false);
 });
 </script>
