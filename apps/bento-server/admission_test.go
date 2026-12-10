@@ -195,6 +195,12 @@ func TestAdmissionHTTP(t *testing.T) {
 
 func admissionIssuer(t *testing.T) *httptest.Server {
 	t.Helper()
+	server, _ := admissionIssuerWithFaults(t, nil)
+	return server
+}
+
+func admissionIssuerWithFaults(t *testing.T, intercept func(http.ResponseWriter, *http.Request) bool) (*httptest.Server, func(string) bool) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +211,10 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 	}
 	type attempt struct{ subject, nonce, challenge, issuerOverride string }
 	var pending sync.Map
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if intercept != nil && intercept(w, r) {
+			return
+		}
 		issuer := "http://" + r.Host
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -226,7 +235,8 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 		case "/token":
 			saved, ok := pending.LoadAndDelete(r.FormValue("code"))
 			if !ok || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != saved.(attempt).challenge {
-				http.Error(w, "invalid code or PKCE", http.StatusBadRequest)
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
 				return
 			}
 			a := saved.(attempt)
@@ -245,4 +255,8 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 			http.NotFound(w, r)
 		}
 	}))
+	return server, func(code string) bool {
+		_, issued := pending.LoadAndDelete(code)
+		return issued
+	}
 }
