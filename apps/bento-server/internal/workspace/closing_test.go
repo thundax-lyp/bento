@@ -21,6 +21,12 @@ import (
 
 func workspaceTestDB(t *testing.T) *sql.DB {
 	t.Helper()
+	db, _ := workspaceTestConnection(t)
+	return db
+}
+
+func workspaceTestConnection(t *testing.T) (*sql.DB, string) {
+	t.Helper()
 	dsn := os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set BENTO_WORKSPACE_TEST_DATABASE_URL to an isolated PostgreSQL connection URL")
@@ -50,7 +56,7 @@ func workspaceTestDB(t *testing.T) *sql.DB {
 	if _, err := db.Exec(auth.Schema); err != nil {
 		t.Fatal(err)
 	}
-	return db
+	return db, database.String()
 }
 
 func TestCloseWorkspaceOperations(t *testing.T) {

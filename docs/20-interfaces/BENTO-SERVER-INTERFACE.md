@@ -24,14 +24,14 @@
 | 请求                                            | 入参              | 成功应答                                                          |
 | ----------------------------------------------- | ----------------- | ----------------------------------------------------------------- |
 | `GET /api/v1/workspaces/default`                | 当前会话          | `200` 返回默认 Workspace 摘要及环境状态。尚未分配时标记未初始化。 |
-| `POST /api/v1/workspaces/default/open`          | `Idempotency-Key` | `200` 返回已可用的 Workspace 摘要，或 `202` 返回打开操作。        |
+| `POST /api/v1/workspaces/default/open`          | `Idempotency-Key` | `202` 返回打开操作。                                              |
 | `POST /api/v1/workspaces/{workspaceId}/stop`    | `Idempotency-Key` | `202` 返回停止操作。                                              |
 | `POST /api/v1/workspaces/{workspaceId}/release` | `Idempotency-Key` | `202` 返回释放计算资源的操作，保留原 Workspace。                  |
 | `GET /api/v1/operations/{operationId}`          | 操作 ID           | `200` 返回授权范围内的操作状态、结果或可公开的失败原因。          |
 
-- Workspace 摘要包含 `workspaceId`（尚未初始化时可为空）、`workspaceState`、`environmentState` 和就绪且已授权时的 `appUrl`。该地址标识环境，不携带访问凭据。用户实际打开时由门户发起 `access` 取得一次性入口。内部实例引用、存储地址和启动凭据只保存在服务端。
-- 操作返回包含 `operationId`、`kind`、`status` 和适用的结果。`202` 响应带 `Location` 指向状态查询入口，表示记录已持久化。状态可为 `accepted`、`in_progress`、`pending_confirmation`、`succeeded` 或 `failed`。打开操作返回 `succeeded` 后，门户重新读取默认 Workspace 摘要，并用返回的 `workspaceId` 发起 `access`。同步打开成功时直接使用返回的摘要。
-- 幂等键按调用者和操作目标归属。同一请求重投返回原操作。键复用但操作语义不同，或出现冲突操作时返回 `409`。后端响应超时后继续查询原操作。
+- Workspace 摘要包含 `workspaceId`（尚未初始化时可为空）、`workspaceState`、`environmentState` 和就绪且已授权时的 `appUrl`。首次分配等待确认时，摘要还返回 `openOperationId`，用于刷新页面后继续查询已持久化的打开操作。该地址标识环境，不携带访问凭据。用户实际打开时由门户发起 `access` 取得一次性入口。内部实例引用、存储地址和启动凭据只保存在服务端。
+- 操作返回包含 `operationId`、`kind`、`status` 和适用的结果。`202` 响应带 `Location` 指向状态查询入口，表示记录已持久化。状态可为 `accepted`、`in_progress`、`pending_confirmation`、`succeeded` 或 `failed`。打开操作返回 `succeeded` 后，门户重新读取默认 Workspace 摘要，并用返回的 `workspaceId` 发起 `access`。
+- 幂等键按调用者和操作目标归属。同一请求重投返回原操作。同一成员的多个首次打开请求（包括不同幂等键）复用当前 Workspace 和打开操作。浏览器未收到回执时，可使用原键重投，也可从 Workspace 摘要取得操作 ID 后查询。键复用但操作语义不同，或出现冲突操作时返回 `409`。后端响应超时后继续查询原操作。
 - 使用 `401` 表示没有有效会话，`403` 表示当前角色无权执行某类操作。按 ID 查询他人资源与查询不存在资源采用相同响应。输入无效时返回 `400`，暂时无法受理时返回可重试的 `503`。
 
 ## DSH Web 导入边界
