@@ -22,6 +22,7 @@ async function portal(responses, confirm = () => true) {
     const open = {};
     const status = {};
     const stop = {};
+    const release = {};
     const refresh = {};
     const requests = [];
     const navigation = [];
@@ -29,7 +30,7 @@ async function portal(responses, confirm = () => true) {
     runInNewContext(script, {
         crypto: { randomUUID: () => `generated-${++keys}` },
         document: {
-            querySelector: (selector) => ({ "#open": open, "#status": status, "#stop": stop, "#refresh": refresh })[selector],
+            querySelector: (selector) => ({ "#open": open, "#status": status, "#stop": stop, "#release": release, "#refresh": refresh })[selector],
         },
         window: { confirm },
         location: { assign: (address) => navigation.push(address) },
@@ -50,7 +51,7 @@ async function portal(responses, confirm = () => true) {
         },
     });
     await setImmediate();
-    return { open, status, stop, refresh, requests, navigation };
+    return { open, status, stop, release, refresh, requests, navigation };
 }
 
 const success = () => [
@@ -131,41 +132,66 @@ const stopPath = "/api/v1/workspaces/member-workspace/stop";
 const stopped = { workspaceId: ready.workspaceId, environmentState: "released", closeKind: "stop" };
 const receipt = { operationId: "original", kind: "stop" };
 
-test("canceling stop warns about DSH interruption and sends no mutation", async () => {
-    const page = await portal([{ path: workspace, body: ready }], message => {
-        assert.match(message, /可能中断正在运行的 DSH 任务/);
-        return false;
-    });
-    await page.stop.onclick();
-    assert.equal(page.requests.length, 1);
-    assert.equal(page.open.disabled, false);
-});
+for (const [kind, action] of [["stop", "停止"], ["release", "释放"]]) {
+    const closePath = `/api/v1/workspaces/member-workspace/${kind}`;
+    const receipt = { operationId: "original", kind };
 
-test("stop waits for its receipt and authoritative Workspace state before reopening", async () => {
+    test(`canceling ${kind} warns about DSH interruption and sends no mutation`, async () => {
+        const page = await portal([{ path: workspace, body: ready }], message => {
+            assert.match(message, /可能中断正在运行的 DSH 任务/);
+            if (kind === "release") assert.match(message, /Workspace 和已保存的文件会保留，可重新打开/);
+            return false;
+        });
+        await page[kind].onclick();
+        assert.equal(page.requests.length, 1);
+        assert.equal(page.open.disabled, false);
+    });
+
+    test(`${kind} waits for its receipt and authoritative Workspace state before reopening`, async () => {
+        const page = await portal([
+            { path: workspace, body: ready },
+            { path: closePath, status: 202, location: operation, body: receipt },
+            { path: operation, body: { ...receipt, status: "pending_confirmation" } },
+            { path: operation, body: { ...receipt, status: "succeeded" } },
+            { path: workspace, body: { ...stopped, closeKind: kind } },
+            { path: opening, status: 202, location: operation },
+            ...success(),
+        ]);
+        const stopping = page[kind].onclick();
+        assert.equal(page.open.disabled, true);
+        assert.equal(page.stop.disabled, true);
+        assert.equal(page.release.disabled, true);
+        await stopping;
+        assert.equal(page.stop.hidden, true);
+        assert.equal(page.release.hidden, true);
+        assert.equal(page.status.textContent, `Workspace 已${action}，原文件保留`);
+        assert.equal(page.open.textContent, "打开 Workspace");
+        await page.open.onclick();
+        assert.deepEqual(page.requests.slice(1, 6), [
+            ["POST", closePath, "generated-1"],
+            ["GET", operation, undefined],
+            ["GET", operation, undefined],
+            ["GET", workspace, undefined],
+            ["POST", opening, "generated-2"],
+        ]);
+        assert.equal(page.navigation.length, 1);
+    });
+}
+
+test("release rejects a stop receipt without polling its operation", async () => {
+    const releasePath = "/api/v1/workspaces/member-workspace/release";
     const page = await portal([
         { path: workspace, body: ready },
-        { path: stopPath, status: 202, location: operation, body: receipt },
-        { path: operation, body: { ...receipt, status: "pending_confirmation" } },
-        { path: operation, body: { ...receipt, status: "succeeded" } },
-        { path: workspace, body: stopped },
-        { path: opening, status: 202, location: operation },
-        ...success(),
+        { path: releasePath, status: 202, location: operation, body: receipt },
+        { path: workspace, body: ready },
     ]);
-    const stopping = page.stop.onclick();
-    assert.equal(page.open.disabled, true);
-    await stopping;
-    assert.equal(page.stop.hidden, true);
-    assert.equal(page.status.textContent, "Workspace 已停止，原文件保留");
-    assert.equal(page.open.textContent, "打开 Workspace");
-    await page.open.onclick();
-    assert.deepEqual(page.requests.slice(1, 6), [
-        ["POST", stopPath, "generated-1"],
-        ["GET", operation, undefined],
-        ["GET", operation, undefined],
-        ["GET", workspace, undefined],
-        ["POST", opening, "generated-2"],
+    await page.release.onclick();
+    assert.equal(page.status.textContent, "释放请求缺少有效的操作回执");
+    assert.deepEqual(page.requests.map(([method, path]) => [method, path]), [
+        ["GET", workspace],
+        ["POST", releasePath],
+        ["GET", workspace],
     ]);
-    assert.equal(page.navigation.length, 1);
 });
 
 test("refresh reads the release action separately and blocks open while closing", async () => {

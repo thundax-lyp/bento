@@ -104,7 +104,9 @@ BEN-03-02 已在本线隔离 HTTPS 入口、两个 Gateway、共享 PostgreSQL �
 | BEN-04-01  | 停止后重开         | A02      | 已实现   | 受阻     |
 | BEN-04-02  | 停止或释放回执丢失 | A04      | 待实现   | 受阻     |
 | BEN-04-03  | 操作竞争或迟到     | A04      | 待实现   | 受阻     |
-| BEN-04-04  | 释放计算资源       | A02      | 部分实现 | 受阻     |
+| BEN-04-04  | 释放计算资源       | A02      | 已实现   | 受阻     |
+
+BEN-04-04 已接入门户释放，复用 #44 隔离双集群的实际计算释放及文件读回证据，并在当前基线复测门户、操作回读及实际 CRI/CSI 关停与原卷重开。核准目标仍待联合验收。 [证据与复跑](BEN-04-04-RELEASE-REOPEN-RUNBOOK.md)
 
 2026-12-09，基于 `239082b` 的 Provider 候选改动在隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上通过[停止测试](../../apps/bento-server/internal/environment/stop_integration_test.go)。暂停后，按原 Pod UID 检查 CRI 容器状态，并核对原 CSI 卷与该 Pod 挂载路径的成功卸载观测，确认原 PVC/PV 保留。缺少观测或观测超时仍待确认，错绑或不同操作不会推进原停止。该次验证覆盖 Provider，后续隔离浏览器文件读回见 [BEN-A02 联合取证](#ben-a02-隔离-kubernetes-与浏览器联合取证)。目标 CSI 和运行时仍待验收。
 
