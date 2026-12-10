@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { once } from "node:events";
@@ -70,6 +71,21 @@ try {
     await member.getByRole("button", { name: "打开 Workspace" }).click();
     await member.getByRole("heading", { name: "Test Workspace" }).waitFor();
     const workspace = new URL(member.url()).hostname.split(".")[0];
+    const retrievalPath = `/api/v1/ops/workspaces/${workspace}/retrievals`;
+    const post = (page, path, data, key) => page.request.post(portal + path, {
+        headers: { Origin: portal, "Sec-Fetch-Site": "same-origin",
+            ...(key && { "Idempotency-Key": key }) },
+        data,
+    });
+    assert.equal((await post(member, retrievalPath, {}, "member-denied")).status(), 403);
+    assert.equal((await post(member, "/api/v1/ops/retrievals/unknown/claims", {},
+        "member-denied")).status(), 403);
+    assert.equal((await member.request.get(portal + "/api/v1/ops/retrievals/unknown/claims/unknown")).status(), 403);
+    const destructionRequest = await post(member,
+        `/api/v1/workspaces/${workspace}/destruction-requests`,
+        { reason: "lock verification fixture" }, "browser-destruction");
+    assert.equal(destructionRequest.status(), 201);
+    const { requestId } = await destructionRequest.json();
     await member.evaluate(async () => {
         const response = await fetch("/stream");
         const reader = response.body.getReader();
@@ -221,6 +237,121 @@ try {
         new URL(operationPath).pathname,
     );
     assert.equal(await propose.isVisible(), false);
+    const retrievalInput = {
+        ticketId: "ORG-123",
+        claimantVerificationRef: "verified-456",
+        relativePath: " reports/test.txt",
+        reason: "取回验收",
+    };
+    const retrievalPosts = [];
+    operator.on("request", (request) => {
+        if (request.url() === portal + retrievalPath && request.method() === "POST")
+            retrievalPosts.push(request);
+    });
+    const submitRetrieval = operator.getByRole("button", { name: "提交取回授权" });
+    await operator.getByLabel("组织工单", { exact: true }).fill(retrievalInput.ticketId);
+    await operator.getByLabel("已核验领取人引用").fill(retrievalInput.claimantVerificationRef);
+    await operator.getByLabel("单一相对路径").fill(retrievalInput.relativePath);
+    await operator.getByLabel("取回原因").fill(retrievalInput.reason);
+    await submitRetrieval.click();
+    await operator.getByText("取回提交结果待确认，可重试原请求").waitFor();
+    await operator.reload();
+    await operator.getByLabel("Workspace ID").fill(workspace);
+    await query.click();
+    const retrievalResponse = operator.waitForResponse(portal + retrievalPath);
+    await operator.getByRole("button", { name: "重试取回提交" }).click();
+    const retrievalReceipt = await retrievalResponse;
+    assert.equal(retrievalReceipt.status(), 202);
+    const { operationId: retrievalID } = await retrievalReceipt.json();
+    await operator.getByText("已受理，等待提取", { exact: true }).waitFor();
+    const claimButton = operator.getByRole("button", { name: "领取文件" });
+    assert.equal(await claimButton.isVisible(), false);
+    assert.equal(retrievalPosts.length, 2);
+    for (const request of retrievalPosts) {
+        const headers = await request.allHeaders();
+        assert.equal(headers.origin, portal);
+        assert.ok(headers["idempotency-key"]);
+        assert.equal(headers["idempotency-key"], retrievalPosts[0].headers()["idempotency-key"]);
+        assert.deepEqual(request.postDataJSON(), retrievalInput);
+    }
+
+    assert.equal((await fetch(upstream + "/extract", { method: "POST" })).status, 204);
+    await operator.waitForFunction(async (path) => {
+        const response = await fetch(path);
+        return response.ok && (await response.json()).cleanup === "confirmed";
+    }, "/api/v1/operations/" + retrievalID);
+    await operator.getByRole("button", { name: "更新取回结果" }).click();
+    await operator.getByText("可领取", { exact: true }).waitFor();
+    const claimPath = portal + "/api/v1/ops/retrievals/" + retrievalID + "/claims";
+    const claimKeys = [];
+    operator.on("request", (request) => {
+        if (request.url() === claimPath && request.method() === "POST")
+            claimKeys.push(request.headers()["idempotency-key"]);
+    });
+    await operator.route(claimPath, (route) => route.abort(), { times: 1 });
+    await claimButton.click();
+    await operator.getByText("领取结果待确认，可核对原领取请求").waitFor();
+    const downloaded = operator.waitForEvent("download");
+    await operator.getByRole("button", { name: "核对原领取请求" }).click();
+    const download = await downloaded;
+    assert.equal(claimKeys.length, 2);
+    assert.ok(claimKeys[0]);
+    assert.equal(claimKeys[0], claimKeys[1]);
+    assert.equal(download.suggestedFilename(), "test.txt");
+    assert.equal(await readFile(await download.path(), "utf8"), "isolated browser retrieval\n");
+    await operator.getByText("服务端传输完成", { exact: true }).waitFor();
+    await operator.locator("#claim-details").getByText("未确认", { exact: true }).waitFor();
+
+    // Drop a completed server response before releasing it to the browser.
+    let droppedAudit;
+    await operator.route(claimPath, async (route) => {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        droppedAudit = response.headers().location;
+        await route.abort();
+    }, { times: 1 });
+    await operator.getByLabel("领取工单").fill(retrievalInput.ticketId);
+    await operator.getByLabel("领取人核验引用", { exact: true }).fill(retrievalInput.claimantVerificationRef);
+    await claimButton.click();
+    await operator.getByText("领取结果待确认，可核对原领取请求").waitFor();
+
+    await operator.reload();
+    await operator.getByLabel("Workspace ID").fill(workspace);
+    await query.click();
+    const replayedClaim = operator.waitForResponse(claimPath);
+    await operator.getByRole("button", { name: "核对原领取请求" }).click();
+    const claimReplay = await replayedClaim;
+    assert.equal(claimReplay.status(), 409);
+    assert.equal(claimReplay.headers().location, droppedAudit);
+    assert.equal(claimKeys.length, 4);
+    assert.notEqual(claimKeys[0], claimKeys[2]);
+    assert.equal(claimKeys[2], claimKeys[3]);
+    await operator.getByText("服务端传输完成", { exact: true }).waitFor();
+    await operator.locator("#claim-details").getByText("未确认", { exact: true }).waitFor();
+
+    const refreshRetrieval = operator.getByRole("button", { name: "更新取回结果" });
+    assert.equal((await fetch(upstream + "/expire", { method: "POST" })).status, 204);
+    await refreshRetrieval.click();
+    await operator.locator("#retrieval-eligibility").getByText("保留期已结束", { exact: true }).waitFor();
+    assert.equal(await submitRetrieval.isVisible(), false);
+    assert.equal(await claimButton.isVisible(), false);
+    assert.equal((await post(operator, retrievalPath, retrievalInput, "expired")).status(), 409);
+
+    const confirmation = await post(operator, `/api/v1/ops/workspaces/${workspace}/destruction-confirmations`, {
+        requestId, memberId: "exit-browser-member", scope: "workspace_and_dsh",
+        backupPolicy: "retain_separately",
+    });
+    assert.equal(confirmation.status(), 201, await confirmation.text());
+    const { confirmationId } = await confirmation.json();
+    const locked = await post(operator, `/api/v1/ops/workspaces/${workspace}/destroy`, {
+        confirmationId, reason: "lock verification fixture",
+    }, "browser-lock");
+    assert.equal(locked.status(), 202, await locked.text());
+    await refreshRetrieval.click();
+    await operator.locator("#retrieval-eligibility").getByText("已锁定销毁", { exact: true }).waitFor();
+    assert.equal(await submitRetrieval.isVisible(), false);
+    assert.equal(await claimButton.isVisible(), false);
+    console.log("retrieval " + retrievalID);
     console.log("operation " + receipt.operationId);
     console.log(
         "Validated browser authorization, cancellation, same-key replay, same-operation read retry, and retained state.",

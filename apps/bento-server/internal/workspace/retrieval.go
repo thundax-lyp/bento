@@ -66,6 +66,7 @@ type retrievalResult struct {
 	AcceptedAt  time.Time  `json:"acceptedAt"`
 	Cleanup     string     `json:"cleanup,omitempty"`
 	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+	ClaimURL    string     `json:"claimUrl,omitempty"`
 	Staged      *bool      `json:"staged,omitempty"`
 }
 
@@ -204,6 +205,9 @@ func (s Service) getRetrieval(ctx context.Context, id string) (retrievalResult, 
  FROM workspace_retrieval_operation r WHERE operation_id = $1`, id).
 		Scan(&result.WorkspaceID, &result.AcceptedAt, &result.Status, &cleanup, &result.FinishedAt, &result.Staged)
 	result.Cleanup = cleanup.String
+	if result.Staged != nil && *result.Staged && result.Status == "extracted" && result.Cleanup == "confirmed" {
+		result.ClaimURL = "/api/v1/ops/retrievals/" + result.ID + "/claims"
+	}
 	return result, err
 }
 
