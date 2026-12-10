@@ -104,7 +104,7 @@ export async function runOperationsExit({
             pending.memberState === 'revoked' && pending.writeReleased === false && !pending.retrievalChannel &&
             Number.isFinite(effectiveAt) && Date.parse(pending.disconnectRequestedAt) >= effectiveAt,
             'Exit did not show revocation while waiting for writer release');
-        await page.getByText('退出待确认', { exact: true }).waitFor();
+        await page.getByText('退出清理待确认', { exact: true }).waitFor();
         await page.locator('#exit-details').getByText(operationId, { exact: true }).waitFor();
         return { operationId, status: pending.status, effectiveAt: pending.effectiveAt, disconnectRequestedAt: pending.disconnectRequestedAt };
     });
