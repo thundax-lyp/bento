@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { execFile, spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const [configPath, mode, ...args] = process.argv.slice(2);
+const id = /^[A-Za-z0-9_-]{1,128}$/;
+const proofName = /^bento-a03-[a-f0-9-]{36}\.pdf$/;
+
+async function run(command, args, options = {}) {
+    const { stdout } = await exec(command, args, { timeout: 15_000, maxBuffer: 2 ** 20, ...options });
+    return stdout;
+}
+
+async function confirmFence(config, exitOperationId, workspaceId, instanceId, pvcUid, pvUid) {
+    assert([exitOperationId, workspaceId, instanceId, pvcUid, pvUid].every(value => id.test(value ?? '')));
+    const dsn = process.env[config.databaseEnv];
+    assert(dsn, 'Missing isolated read-only database DSN');
+    // All interpolated parameters are validated identifiers. The join follows the
+    // persisted association between the exit and its separate close operation.
+    const sql = `SELECT json_build_object(
+        'OperationID', c.operation_id, 'WorkspaceID', c.workspace_id, 'MemberID', c.member_id,
+        'Key', c.allocation_key, 'Template', c.template, 'Instance', c.instance,
+        'BindingVersion', c.binding_version, 'Volume', c.volume)
+        FROM workspace_member_exit e JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id
+        WHERE e.operation_id = '${exitOperationId}' AND e.workspace_id = '${workspaceId}'
+          AND c.workspace_id = e.workspace_id AND c.instance = '${instanceId}'
+          AND c.volume = '${pvcUid}/${pvUid}' AND c.idempotency_key = 'exit:${exitOperationId}'`;
+    const row = (await run('psql', ['-XAtw', '-d', dsn, '-v', 'ON_ERROR_STOP=1', '-c', sql], {
+        env: { ...process.env, PGOPTIONS: '-c default_transaction_read_only=on' },
+    })).trim();
+    const target = row && JSON.parse(row);
+    const closeOperationId = target?.OperationID;
+    assert(typeof closeOperationId === 'string' && id.test(closeOperationId), 'No exact persisted close operation for this exit binding');
+    const script = new URL('./ben-a02-kubernetes.mjs', import.meta.url);
+    const publish = config.isolatedObserverCommand;
+    if (publish) {
+        assert(Array.isArray(publish) && publish.length > 0 && publish.every(value => typeof value === 'string' && value),
+            'Invalid isolated observer command');
+    }
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+        try {
+            const receipt = JSON.parse(await run(process.execPath, [
+                fileURLToPath(script), config.bindingConfig, 'fence', workspaceId, closeOperationId, instanceId, pvcUid, pvUid,
+            ]));
+            return { ...receipt, exitOperationId };
+        } catch (error) {
+            if (Date.now() >= deadline) throw error;
+            if (publish) spawnSync(publish[0], publish.slice(1), {
+                input: JSON.stringify(target), timeout: 25_000, stdio: ['pipe', 'ignore', 'ignore'],
+            });
+            await delay(750);
+        }
+    }
+    throw Error('Trusted runtime and CSI receipt never arrived');
+}
+
+async function readRetainedFile(config, workspaceId, instanceId, pvcUid, pvUid, name) {
+    assert([workspaceId, instanceId, pvcUid, pvUid].every(value => id.test(value ?? '')));
+    assert(proofName.test(name ?? ''), 'Expected a generated acceptance PDF name');
+    const { kubeconfig, context, namespace, readerImage } = config;
+    assert([kubeconfig, context, namespace, readerImage].every(value => typeof value === 'string' && value),
+        'Configure an explicit kubeconfig, context, namespace and fixture reader image');
+
+    const kube = (...args) => run('kubectl', [
+        '--kubeconfig', kubeconfig, '--context', context, '--namespace', namespace, '--request-timeout=12s', ...args,
+    ]);
+    const get = async (...args) => JSON.parse(await kube('get', ...args, '-o', 'json'));
+    const claimName = 'workspace-' + createHash('sha256').update(workspaceId).digest('hex').slice(0, 32);
+    const verifyBinding = async () => {
+        const claim = await get('pvc', claimName);
+        assert(claim.metadata.uid === pvcUid && !claim.metadata.deletionTimestamp && claim.status.phase === 'Bound' &&
+            claim.spec.accessModes.includes('ReadWriteOncePod'), 'Original bound Workspace PVC changed');
+        const pv = await get('pv', claim.spec.volumeName);
+        assert(pv.metadata.uid === pvUid && !pv.metadata.deletionTimestamp && pv.status.phase === 'Bound' &&
+            pv.spec.claimRef.uid === pvcUid && pv.spec.claimRef.name === claimName &&
+            pv.spec.claimRef.namespace === namespace && pv.spec.csi?.volumeHandle,
+            'Original bound Workspace CSI PV changed');
+        const pods = await get('pods');
+        assert(!pods.items.some(pod => pod.metadata.uid === instanceId ||
+            pod.spec.volumes?.some(volume => volume.persistentVolumeClaim?.claimName === claimName &&
+                !volume.persistentVolumeClaim.readOnly)), 'An old or write-capable Pod still references the retained volume');
+    };
+    await verifyBinding();
+
+    const podName = 'ben-a03-read-' + randomUUID();
+    const script = `
+        set -eu
+        awk '$5 == "/proof" && $6 ~ /(^|,)ro(,|$)/ { found=1 } END { exit !found }' /proc/self/mountinfo
+        file="/proof/$1"
+        test -f "$file" && test ! -L "$file"
+        bytes=$(wc -c < "$file")
+        test "$bytes" -le 65536
+        printf '%s\\n' "$bytes"
+        sha256sum "$file" | awk '{print $1}'
+    `;
+    const pod = {
+        apiVersion: 'v1', kind: 'Pod',
+        metadata: { name: podName, namespace, labels: { 'bento.so/acceptance': 'ben-a03' } },
+        spec: {
+            restartPolicy: 'Never', activeDeadlineSeconds: 80, automountServiceAccountToken: false,
+            securityContext: { runAsUser: 0, seccompProfile: { type: 'RuntimeDefault' } },
+            containers: [{
+                name: 'reader', image: readerImage, imagePullPolicy: 'IfNotPresent',
+                command: ['sh', '-c', script, 'proof', name],
+                securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } },
+                volumeMounts: [{ name: 'retained', mountPath: '/proof', readOnly: true }],
+            }],
+            volumes: [{ name: 'retained', persistentVolumeClaim: { claimName, readOnly: true } }],
+        },
+    };
+    // Pass the manifest on stdin without a shell pipeline or a local artifact.
+    let created = false;
+    try {
+        const create = spawnSync('kubectl', [
+            '--kubeconfig', kubeconfig, '--context', context, '--namespace', namespace, '--request-timeout=12s',
+            'create', '-f', '-',
+        ], { input: JSON.stringify(pod), encoding: 'utf8', timeout: 15_000 });
+        assert.equal(create.status, 0, 'Unable to create the isolated retained-file reader Pod');
+        created = true;
+        const deadline = Date.now() + 90_000;
+        let succeeded = false;
+        while (!succeeded && Date.now() < deadline) {
+            const { status } = await get('pod', podName);
+            assert(status.phase !== 'Failed', 'Read-only file probe failed in the isolated cluster');
+            succeeded = status.phase === 'Succeeded';
+            if (!succeeded) await delay(500);
+        }
+        assert(succeeded, 'Timed out waiting for the read-only file probe');
+        const [size, sha256] = (await kube('logs', podName)).trim().split(/\s+/);
+        assert(/^\d+$/.test(size) && /^[a-f0-9]{64}$/.test(sha256), 'Invalid read-only file proof');
+        await verifyBinding();
+        return { workspaceId, instanceId, pvcUid, pvUid, bytes: Number(size), sha256, readOnly: true };
+    } finally {
+        if (created) await kube('delete', 'pod', podName, '--wait=true', '--timeout=10s');
+    }
+}
+
+try {
+    assert(configPath && ['fence', 'retained-file'].includes(mode), 'Use <config.json> fence|retained-file <operation and binding arguments>');
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    const proof = mode === 'fence' ? await confirmFence(config, ...args) : await readRetainedFile(config, ...args);
+    process.stdout.write(JSON.stringify(proof) + '\n');
+} catch (error) {
+    process.stderr.write((error.code === 'ERR_ASSERTION' ? error.message : 'BEN-A03 Kubernetes observation failed') + '\n');
+    process.exitCode = 1;
+}

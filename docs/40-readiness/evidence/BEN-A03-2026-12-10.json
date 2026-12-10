@@ -1,0 +1,99 @@
+{
+    "scenario": "BEN-A03 / BEN-09-03",
+    "startedAt": "2026-12-10T03:51:04.498Z",
+    "result": "passed",
+    "checks": [
+        {
+            "name": "two members open distinct Workspaces with active native DSH WebSockets",
+            "result": "passed",
+            "elapsedMs": 63668,
+            "exiting": {
+                "workspaceId": "0d45bf4d-cd06-48fa-b2ed-85afabefa702",
+                "pvcUid": "c786023b-fd88-41d8-bc6f-dcca36551d32",
+                "pvUid": "ee2139bb-1f47-4e91-aa33-c6cce3995639",
+                "instanceId": "8223b25f-b704-4371-a449-c4563aff78c0"
+            },
+            "other": {
+                "workspaceId": "4c7c9ba1-2e15-4dca-bcdd-e64365624743",
+                "pvcUid": "52f5b64b-db16-4f3a-86df-7f29c1118735",
+                "pvUid": "25ffe83f-3ba1-4e19-acef-5db6aa37b990",
+                "instanceId": "6533b782-7a6c-4513-be89-c29d988567f8"
+            },
+            "webSocketStatuses": [101, 101]
+        },
+        {
+            "name": "both members write and read back the test file through DSH",
+            "result": "passed",
+            "elapsedMs": 11976,
+            "path": "/workspace/bento-a03-b9ee3201-7dc8-47da-8556-5a8fac06b13d.pdf",
+            "bytes": 414,
+            "sha256": "1084f12c2d71821345e66ce02cd9ccd2d3f9e521cd0c3552dfc1c43f73a64e70"
+        },
+        {
+            "name": "operator submits exit and the portal reads the same pending operation",
+            "result": "passed",
+            "elapsedMs": 1533,
+            "operationId": "cd6ea4ca-a715-4643-a5fa-1b53a843a59c",
+            "status": "pending_confirmation",
+            "effectiveAt": "2026-12-10T03:52:24.998182Z",
+            "disconnectRequestedAt": "2026-12-10T03:52:25.003313Z"
+        },
+        {
+            "name": "old session and entry fail, and the original WebSocket closes",
+            "result": "passed",
+            "elapsedMs": 294,
+            "oldSession": 401,
+            "oldEntry": 404,
+            "oldEnvironment": 401,
+            "reLogin": 403,
+            "disconnectMs": 68
+        },
+        {
+            "name": "trusted runtime and CSI receipt confirms release of the original writer",
+            "result": "passed",
+            "elapsedMs": 4879,
+            "operationId": "cd6ea4ca-a715-4643-a5fa-1b53a843a59c",
+            "closeOperationId": "57b8d423-0f5a-42fe-88fc-0d447580f954",
+            "driver": "hostpath.csi.k8s.io",
+            "volumeHandle": "eeb824f4-f44c-11f1-9bcd-62250ea644d3",
+            "nodeUid": "0de9dce7-b805-4bf0-b5d8-7b04523f97e3",
+            "source": "k3s-cri/hostpath-csi",
+            "requestedAt": "2026-12-10T03:52:25.720890023Z",
+            "storageObservedAt": "2026-12-10T03:52:26.673290031Z",
+            "observedAt": "2026-12-10T03:52:28.978938081Z"
+        },
+        {
+            "name": "operator refreshes the same operation and sees Workspace retention",
+            "result": "passed",
+            "elapsedMs": 2516,
+            "operationId": "cd6ea4ca-a715-4643-a5fa-1b53a843a59c",
+            "state": "retained",
+            "retainUntil": "2026-12-10T04:52:24.998182Z"
+        },
+        {
+            "name": "original retained volume contains the identical file with a read-only mount",
+            "result": "passed",
+            "elapsedMs": 9556,
+            "workspaceId": "0d45bf4d-cd06-48fa-b2ed-85afabefa702",
+            "pvcUid": "c786023b-fd88-41d8-bc6f-dcca36551d32",
+            "pvUid": "ee2139bb-1f47-4e91-aa33-c6cce3995639",
+            "bytes": 414,
+            "sha256": "1084f12c2d71821345e66ce02cd9ccd2d3f9e521cd0c3552dfc1c43f73a64e70",
+            "readOnly": true
+        },
+        {
+            "name": "the other member retains access to the same Workspace and file",
+            "result": "passed",
+            "elapsedMs": 3192,
+            "workspaceId": "4c7c9ba1-2e15-4dca-bcdd-e64365624743",
+            "pvcUid": "52f5b64b-db16-4f3a-86df-7f29c1118735",
+            "pvUid": "25ffe83f-3ba1-4e19-acef-5db6aa37b990",
+            "instanceId": "6533b782-7a6c-4513-be89-c29d988567f8",
+            "bytes": 414,
+            "sha256": "1084f12c2d71821345e66ce02cd9ccd2d3f9e521cd0c3552dfc1c43f73a64e70",
+            "webSocketStatus": 101
+        }
+    ],
+    "mode": "local-fixture",
+    "finishedAt": "2026-12-10T03:52:42.859Z"
+}

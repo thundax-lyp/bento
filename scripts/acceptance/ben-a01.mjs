@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
+import { fixtureBrowser } from './ben-a03-fixture.mjs';
+import { runOperationsExit } from './ben-a03-exit.mjs';
 import { runLifecycle } from './ben-a02-lifecycle.mjs';
 
 const execute = promisify(execFile);
@@ -30,6 +32,8 @@ By default both closures are exercised. Set lifecycle.kinds to ["stop"] or
 Use --normal-path for BEN-A02 HTTPS acceptance with both closures, independent
 Kubernetes binding and fence evidence, and a second admitted account.
 
+Use --operations-exit with ben-a03-exit.example.json to run BEN-09-03.
+
 Copy ben-a01.example.json outside the repository and set the target origins,
 Playwright module, IdP selectors and account environment-variable names.
 Use two admitted test accounts and one valid IdP account without Bento admission.
@@ -49,15 +53,16 @@ if (process.argv[2] === '--help') {
 }
 const normalPath = process.argv[2] === '--normal-path';
 const lifecycle = normalPath || process.argv[2] === '--lifecycle';
-const [configPath, evidencePath] = process.argv.slice(lifecycle ? 3 : 2);
+const operationsExit = process.argv[2] === '--operations-exit';
+const [configPath, evidencePath] = process.argv.slice(lifecycle || operationsExit ? 3 : 2);
 if (!configPath || !evidencePath) {
     process.stderr.write(usage);
     process.exit(2);
 }
 
-const evidence = { scenario: lifecycle ? 'BEN-A02' : 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
+const evidence = { scenario: operationsExit ? 'BEN-A03 / BEN-09-03' : lifecycle ? 'BEN-A02' : 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
 if (normalPath) evidence.profile = 'normal-path';
-let browser, reserved, stage = 'configuration';
+let browser, fixture, reserved, stage = 'configuration';
 
 function check(condition, message) {
     if (!condition) {
@@ -163,26 +168,31 @@ try {
         }
     }
     const portal = origin(config.portalOrigin);
-    const idp = origin(config.idpOrigin);
+    const fixtureSubjects = operationsExit && config.localFixture === true ? config.fixtureSubjects : undefined;
+    const idp = fixtureSubjects ? new URL(config.idpOrigin).origin : origin(config.idpOrigin);
     const timeout = config.timeoutMs ?? 120_000;
     check(Number.isSafeInteger(timeout) && timeout > 0, 'Invalid timeoutMs');
     check(lifecycle || (Array.isArray(config.bindingCommand) && config.bindingCommand.length > 0 &&
         config.bindingCommand.every(arg => typeof arg === 'string' && arg)), 'Configure a read-only bindingCommand');
-    check(lifecycle || typeof config.dsh?.assistant === 'string' && config.dsh.assistant.length > 0,
+    check(lifecycle || operationsExit || typeof config.dsh?.assistant === 'string' && config.dsh.assistant.length > 0,
         'Configure a selector scoped to DSH assistant messages');
     check(typeof config.environmentSuffix === 'string' && config.environmentSuffix.startsWith('.'),
         'Configure an environment DNS suffix beginning with a dot');
-    check(Array.isArray(config.loginSteps) && config.loginSteps.length > 0, 'Configure IdP login steps');
+    const loginSteps = fixtureSubjects ? [] : config.loginSteps;
+    check(fixtureSubjects || (Array.isArray(loginSteps) && loginSteps.length > 0), 'Configure IdP login steps');
     const operationPattern = /^\/api\/v1\/operations\/[A-Za-z0-9_-]+$/;
     const httpsOptions = { ignoreHTTPSErrors: config.localFixture === true };
-    if (config.localFixture === true) {
+    if (config.localFixture === true && !fixtureSubjects) {
         check([portal, idp].every(value => {
             const host = new URL(value).hostname;
             return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');
         }) && config.environmentSuffix.endsWith('.localhost'), 'Fixture TLS exception requires localhost origins');
     }
     const { chromium } = await import(pathToFileURL(resolve(config.playwrightModule)).href);
-    browser = await chromium.launch({ executablePath: config.chromiumPath, headless: config.headless ?? true });
+    if (fixtureSubjects) fixture = await fixtureBrowser(config, portal, idp, check);
+    browser = await chromium.launch({
+        executablePath: config.chromiumPath, headless: config.headless ?? true, proxy: fixture?.proxy,
+    });
     const route = {
         summary: '/api/v1/workspaces/default',
         open: '/api/v1/workspaces/default/open',
@@ -199,13 +209,18 @@ try {
 
     async function login(label, admitted) {
         const context = await browser.newContext({ ...httpsOptions, locale: config.locale ?? 'en-US' });
+        if (fixtureSubjects) {
+            const subject = fixtureSubjects[label];
+            check(typeof subject === 'string' && subject, 'Missing signed fixture subject');
+            await context.addCookies([{ name: 'test_subject', value: subject, url: idp }]);
+        }
         const page = await context.newPage();
         page.setDefaultTimeout(timeout);
         page.setDefaultNavigationTimeout(timeout);
         const callback = page.waitForResponse(response => matches(response, portal, '/auth/callback', 'GET'));
         callback.catch(() => {});
         await page.goto(portal + '/login');
-        for (const { selector, field } of config.loginSteps) {
+        for (const { selector, field } of loginSteps) {
             const control = page.locator(selector);
             await control.waitFor();
             check(new URL(page.url()).origin === idp, 'Login form is outside the configured identity provider');
@@ -426,7 +441,10 @@ try {
         });
     }
 
-    if (lifecycle) {
+    if (operationsExit) {
+        await runOperationsExit({ config, portal, route, operationPattern, environment, login, openWorkspace,
+            step, status, check, until, timeout, observeBinding });
+    } else if (lifecycle) {
         await runLifecycle({ config, normalPath, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout });
     } else {
         await runA01();
@@ -438,6 +456,7 @@ try {
     process.exitCode = 1;
 } finally {
     await browser?.close();
+    fixture?.close();
     evidence.finishedAt = new Date().toISOString();
     // A conflicting output path was never reserved and must remain untouched.
     if (reserved) {

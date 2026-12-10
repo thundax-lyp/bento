@@ -1,0 +1,8 @@
+{
+    "bindingConfig": "/absolute/path/to/kubernetes-observer.json",
+    "databaseEnv": "BENTO_A03_READONLY_DATABASE_URL",
+    "kubeconfig": "/absolute/path/to/disposable-reader-kubeconfig",
+    "context": "ben-a03-isolated",
+    "namespace": "bento-sandbox",
+    "readerImage": "docker.io/library/busybox:1.37"
+}

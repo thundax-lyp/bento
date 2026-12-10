@@ -1,0 +1,107 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
+)
+
+// TestWorkspaceExitKubernetesBrowser uses the production portal, Gateway and
+// Provider with a signed test issuer and an independently configured cluster.
+func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
+	path := os.Getenv("BENTO_A03_BROWSER_CONFIG")
+	if path == "" {
+		t.Skip("set BENTO_A03_BROWSER_CONFIG for the disposable BEN-A03 stack")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var browserConfig map[string]any
+	if err := json.Unmarshal(data, &browserConfig); err != nil {
+		t.Fatal(err)
+	}
+	evidence := os.Getenv("BENTO_A03_EVIDENCE")
+	dsn := os.Getenv("BENTO_AUTH_TEST_DATABASE_URL")
+	provider := environment.Kubernetes{
+		Kubeconfig: os.Getenv("BENTO_KUBECONFIG"), Context: os.Getenv("BENTO_KUBE_CONTEXT"),
+		Namespace: "bento-sandbox", Template: "ben-a03", StorageClass: os.Getenv("BENTO_STORAGE_CLASS"),
+		Image: os.Getenv("BENTO_DSH_IMAGE"), Port: 3000, Capacity: "1Gi", AppDomain: "apps.bento-a03.test",
+	}
+	if evidence == "" || dsn == "" || provider.Kubeconfig == "" || provider.Context == "" ||
+		provider.StorageClass == "" || provider.Image == "" {
+		t.Fatal("configure isolated database, Provider kubeconfig, StorageClass, DSH image and new evidence path")
+	}
+	provider.ProbeFence = provider.ConfigMapFenceProbe("bento-fence")
+
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	issuer := admissionIssuer(t)
+	defer issuer.Close()
+	server := httptest.NewUnstartedServer(nil)
+	defer server.Close()
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := net.JoinHostPort("portal.bento-a03.test", port)
+	members := map[auth.Identity]string{}
+	subjects := map[string]string{}
+	for _, account := range []string{"alice", "bob", "operator"} {
+		subjects[account] = account
+		members[auth.Identity{Issuer: issuer.URL, Subject: account}] = "ben-a03-" + account
+	}
+	cfg := config{
+		origin: "https://" + host, portalHost: host, issuer: issuer.URL, clientID: "bento", clientSecret: "test",
+		members: members, operators: map[string]bool{"ben-a03-operator": true}, retention: time.Hour, kubernetes: provider,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	defer cancel()
+	spaces := &workspace.Service{DB: db, Provider: provider, Template: provider.Template}
+	server.Config.Handler, err = serverHandler(ctx, cfg, spaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.StartTLS()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		spaces.RunCloseOperations(ctx)
+	}()
+	defer func() { cancel(); <-done }()
+
+	browserConfig["portalOrigin"] = cfg.origin
+	browserConfig["idpOrigin"] = issuer.URL
+	browserConfig["environmentSuffix"] = "." + provider.AppDomain
+	browserConfig["fixtureSubjects"] = subjects
+	browserConfig["localFixture"], browserConfig["isolated"] = true, true
+	data, err = json.Marshal(browserConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedConfig := filepath.Join(t.TempDir(), "browser.json")
+	if err := os.WriteFile(resolvedConfig, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "node", "scripts/acceptance/ben-a01.mjs", "--operations-exit", resolvedConfig, evidence)
+	cmd.Dir = "../.."
+	output, err := cmd.CombinedOutput()
+	t.Logf("%s", output)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
