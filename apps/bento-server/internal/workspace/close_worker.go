@@ -114,8 +114,13 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 
 // Observe a late initial allocation without publishing it for access or creating another writer.
 func bindExitingAllocation(ctx context.Context, tx *sql.Tx, target environment.StopTarget, provider environment.Provider) (bool, error) {
-	o, err := provider.Inspect(ctx, target.Allocation)
-	if err != nil || !o.Confirms(target.Allocation) {
+	inspect, confirms := provider.Inspect, environment.Observation.Confirms
+	if stopInspector, ok := provider.(environment.StopBindingInspector); ok {
+		inspect = stopInspector.InspectStopBinding
+		confirms = environment.Observation.ConfirmsWriteBinding
+	}
+	o, err := inspect(ctx, target.Allocation)
+	if err != nil || !confirms(o, target.Allocation) {
 		return false, nil
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET volume = $1, instance = $2, version = $3, target = $4

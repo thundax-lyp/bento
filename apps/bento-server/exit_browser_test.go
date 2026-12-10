@@ -19,23 +19,69 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
 
+const lateExitMember = "exit-browser-late"
+
 type browserExitProvider struct {
 	admissionProvider
-	upstream string
-	release  atomic.Bool
-	stopped  chan environment.StopTarget
+	upstream        string
+	release         atomic.Bool
+	stopped         chan environment.StopTarget
+	lateVisible     atomic.Bool
+	lateUnavailable chan struct{}
+	lateRelease     atomic.Bool
+	stopUnknown     chan environment.StopTarget
+	lateUnknown     chan environment.StopTarget
+	lateStopped     chan environment.StopTarget
 }
 
 func (p *browserExitProvider) Inspect(ctx context.Context, a environment.Allocation) (environment.Observation, error) {
+	if a.MemberID == lateExitMember {
+		return environment.Observation{}, fmt.Errorf("DSH never became ready")
+	}
 	observation, err := p.admissionProvider.Inspect(ctx, a)
 	observation.Target = p.upstream
 	observation.LaunchToken = "browser-test"
 	return observation, err
 }
 
+func (p *browserExitProvider) InspectStopBinding(ctx context.Context, a environment.Allocation) (environment.Observation, error) {
+	if a.MemberID != lateExitMember {
+		return p.Inspect(ctx, a)
+	}
+	if !p.lateVisible.Load() {
+		select {
+		case p.lateUnavailable <- struct{}{}:
+		default:
+		}
+		return environment.Observation{}, fmt.Errorf("backend unavailable")
+	}
+	observation, err := p.admissionProvider.Inspect(ctx, a)
+	observation.DSHReady = false
+	observation.Target, observation.AppURL = "", ""
+	return observation, err
+}
+
 func (p *browserExitProvider) Stop(_ context.Context, target environment.StopTarget) (environment.StopState, error) {
+	if target.MemberID == lateExitMember {
+		if p.lateRelease.Load() {
+			select {
+			case p.lateStopped <- target:
+			default:
+			}
+			return environment.StopReleased, nil
+		}
+		select {
+		case p.lateUnknown <- target:
+		default:
+		}
+		return environment.StopReleased, fmt.Errorf("stop outcome unknown")
+	}
 	if !p.release.Load() {
-		return environment.StopPending, nil
+		select {
+		case p.stopUnknown <- target:
+		default:
+		}
+		return environment.StopPending, fmt.Errorf("backend unavailable")
 	}
 	select {
 	case p.stopped <- target:
@@ -77,11 +123,46 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 	defer db.Close()
 	idp := admissionIssuer(t)
 	defer idp.Close()
-	provider := &browserExitProvider{stopped: make(chan environment.StopTarget, 1)}
+	provider := &browserExitProvider{
+		stopped: make(chan environment.StopTarget, 1), lateStopped: make(chan environment.StopTarget, 1),
+		stopUnknown: make(chan environment.StopTarget, 1), lateUnknown: make(chan environment.StopTarget, 1),
+		lateUnavailable: make(chan struct{}, 1),
+	}
+	lateOpenReply := make(chan struct{})
+	lateOpenAccepted := make(chan struct{})
 	disconnected := make(chan struct{}, 1)
 	extract := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/late-open-accepted":
+			select {
+			case <-lateOpenAccepted:
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		case r.URL.Path == "/late-backend-unavailable":
+			select {
+			case <-provider.lateUnavailable:
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		case r.URL.Path == "/late-reveal" && r.Method == http.MethodPost:
+			provider.lateVisible.Store(true)
+			close(lateOpenReply)
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/late-release" && r.Method == http.MethodPost:
+			provider.lateRelease.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/stop-unknown" || r.URL.Path == "/late-stop-unknown":
+			unknown := provider.stopUnknown
+			if r.URL.Path == "/late-stop-unknown" {
+				unknown = provider.lateUnknown
+			}
+			select {
+			case target := <-unknown:
+				_, _ = io.WriteString(w, target.MemberID)
+			case <-r.Context().Done():
+			}
 		case r.URL.Path == "/release" && r.Method == http.MethodPost:
 			provider.release.Store(true)
 			w.WriteHeader(http.StatusNoContent)
@@ -123,6 +204,7 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 		members: map[auth.Identity]string{
 			{Issuer: idp.URL, Subject: "operator"}: "exit-browser-operator",
 			{Issuer: idp.URL, Subject: "member"}:   "exit-browser-member",
+			{Issuer: idp.URL, Subject: "late"}:     lateExitMember,
 		},
 		operators: map[string]bool{"exit-browser-operator": true}, retention: time.Hour,
 		kubernetes: environment.Kubernetes{AppDomain: "env.test"},
@@ -146,6 +228,27 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 	// Replace the first committed receipt to exercise a real same-key replay.
 	var lostResponse, lostRetrieval atomic.Bool
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/default/open" &&
+			r.Header.Get("Idempotency-Key") == "late-first-open" {
+			receipt := httptest.NewRecorder()
+			handler.ServeHTTP(receipt, r)
+			if receipt.Code == http.StatusAccepted {
+				close(lateOpenAccepted)
+			} else {
+				w.WriteHeader(receipt.Code)
+				return
+			}
+			select {
+			case <-lateOpenReply:
+				for key, values := range receipt.Header() {
+					w.Header()[key] = values
+				}
+				w.WriteHeader(receipt.Code)
+				_, _ = w.Write(receipt.Body.Bytes())
+			case <-r.Context().Done():
+			}
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/ops/members/exit-browser-member/exit" &&
 			r.Header.Get("Origin") == cfg.origin && r.Header.Get("Sec-Fetch-Site") == "same-origin" &&
 			r.Header.Get("Idempotency-Key") != "" && lostResponse.CompareAndSwap(false, true) {
@@ -237,5 +340,24 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 	if err != nil || accepted != 1 || claims != 2 {
 		t.Fatalf("unexpected replay counts: accepted=%d claims=%d (%v)", accepted, claims, err)
 	}
-
+	select {
+	case target := <-provider.lateStopped:
+		var original environment.Allocation
+		var exitID, closeID, exitVolume string
+		err := db.QueryRowContext(ctx, `SELECT e.operation_id, e.close_operation_id, w.workspace_id,
+ w.member_id, w.allocation_key, w.template, w.volume
+ FROM workspace_member_exit e JOIN default_workspace w USING (workspace_id) WHERE e.member_id = $1`, lateExitMember).
+			Scan(&exitID, &closeID, &original.WorkspaceID, &original.MemberID, &original.Key, &original.Template, &exitVolume)
+		if err != nil || target.Allocation != original || target.OperationID != closeID ||
+			target.Volume != "test-volume" || target.Volume != exitVolume || target.Instance != "test-instance" ||
+			target.BindingVersion != "1" || !strings.Contains(string(output), "late operation "+exitID+"\n") {
+			t.Fatalf("late stop did not use original exit binding: target=%+v allocation=%+v err=%v", target, original, err)
+		}
+		allocations := provider.snapshot()
+		if len(allocations) != 2 || allocations[1] != original {
+			t.Fatalf("expected one initial allocation per member: %+v", allocations)
+		}
+	default:
+		t.Fatal("close worker never confirmed the late binding")
+	}
 }

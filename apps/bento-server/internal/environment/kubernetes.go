@@ -239,43 +239,70 @@ func (f fields) mounted(claim, image string) bool {
 	return false
 }
 
-func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, error) {
+// InspectStopBinding identifies a potential writer even when DSH cannot serve requests.
+func (k Kubernetes) InspectStopBinding(ctx context.Context, a Allocation) (Observation, error) {
+	observation, sandbox, pod, err := k.inspectWriter(ctx, a)
+	if err != nil {
+		return Observation{}, err
+	}
+	if sandbox.Spec.OperatingMode != "Running" || pod.Spec.NodeName == "" {
+		return Observation{}, errors.New("scheduled writer not confirmed")
+	}
+	return observation, nil
+}
+
+func (k Kubernetes) inspectWriter(ctx context.Context, a Allocation) (Observation, fields, fields, error) {
 	var empty Observation
 	if a.Template == "" || a.Template != k.Template {
-		return empty, errors.New("sandbox template version does not match")
+		return empty, fields{}, fields{}, errors.New("sandbox template version does not match")
 	}
 	claim, name, owner := names(a)
 	claimUID, volumeUID, err := k.volume(ctx, claim, owner)
 	if err != nil {
-		return empty, err
+		return empty, fields{}, fields{}, err
 	}
 	sandbox, err := k.get(ctx, sandboxResource, name)
 	if err != nil || !matches(sandbox, owner, claimUID, volumeUID) ||
-		sandbox.Spec.OperatingMode == "Suspended" || !sandbox.ready(sandbox.Metadata.Generation) {
-		return empty, errors.New("sandbox binding or readiness not confirmed")
+		sandbox.Spec.OperatingMode == "Suspended" {
+		return empty, fields{}, fields{}, errors.New("sandbox binding not confirmed")
 	}
 	pod, err := k.get(ctx, "pod", name)
 	if err != nil || pod.Metadata.UID == "" || pod.Metadata.DeletionTimestamp != nil ||
-		pod.Status.Phase != "Running" || !pod.ready(0) || net.ParseIP(pod.Status.PodIP) == nil ||
 		!pod.mounted(claim, k.Image) {
-		return empty, errors.New("sandbox Pod mount or readiness not confirmed")
+		return empty, fields{}, fields{}, errors.New("sandbox Pod mount not confirmed")
 	}
 	for _, ref := range pod.Metadata.OwnerReferences {
 		if ref.Controller && ref.UID == sandbox.Metadata.UID {
-			token, err := k.run(ctx, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
-			launchToken := strings.TrimSpace(string(token))
-			current, readErr := k.get(ctx, "pod", name)
-			if err != nil || launchToken == "" || readErr != nil || current.Metadata.UID != pod.Metadata.UID ||
-				current.Metadata.DeletionTimestamp != nil || current.Status.PodIP != pod.Status.PodIP || !current.ready(0) {
-				return empty, errors.New("DSH launch token is unavailable")
-			}
+			volume := claimUID + "/" + volumeUID
 			return Observation{
-				Allocation: a, Volume: claimUID + "/" + volumeUID, MountedVolume: claimUID + "/" + volumeUID, DSHReady: true,
-				Binding: Binding{Instance: pod.Metadata.UID, Version: sandbox.bindingVersion(),
-					Target: "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(k.Port)),
-					AppURL: "https://" + a.WorkspaceID + "." + k.AppDomain, LaunchToken: launchToken},
-			}, nil
+				Allocation: a, Volume: volume, MountedVolume: volume,
+				Binding: Binding{Instance: pod.Metadata.UID, Version: sandbox.bindingVersion()},
+			}, sandbox, pod, nil
 		}
 	}
-	return empty, errors.New("Pod is not controlled by the original Sandbox")
+	return empty, fields{}, fields{}, errors.New("Pod is not controlled by the original Sandbox")
+}
+
+func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, error) {
+	observation, sandbox, pod, err := k.inspectWriter(ctx, a)
+	if err != nil {
+		return Observation{}, err
+	}
+	if !sandbox.ready(sandbox.Metadata.Generation) || pod.Status.Phase != "Running" ||
+		!pod.ready(0) || net.ParseIP(pod.Status.PodIP) == nil {
+		return Observation{}, errors.New("sandbox readiness not confirmed")
+	}
+	_, name, _ := names(a)
+	token, err := k.run(ctx, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
+	launchToken := strings.TrimSpace(string(token))
+	current, readErr := k.get(ctx, "pod", name)
+	if err != nil || launchToken == "" || readErr != nil || current.Metadata.UID != pod.Metadata.UID ||
+		current.Metadata.DeletionTimestamp != nil || current.Status.PodIP != pod.Status.PodIP || !current.ready(0) {
+		return Observation{}, errors.New("DSH launch token is unavailable")
+	}
+	observation.DSHReady = true
+	observation.Target = "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(k.Port))
+	observation.AppURL = "https://" + a.WorkspaceID + "." + k.AppDomain
+	observation.LaunchToken = launchToken
+	return observation, nil
 }

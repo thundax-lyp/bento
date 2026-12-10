@@ -200,7 +200,7 @@ function setBusy(value) {
 
 function showExit(exit) {
   if (!workspace.destruction) workspaceState.textContent = states[exit.workspaceState] ?? "待确认";
-  exitStatus.textContent = "退出" + (states[exit.status] ?? "待确认");
+  exitStatus.textContent = exit.status === "succeeded" ? "退出已完成" : "退出清理待确认";
   exitDetails.replaceChildren();
   field("原操作 ID", exit.operationId, exitDetails);
   field("成员状态", states[exit.memberState], exitDetails);

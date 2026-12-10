@@ -27,7 +27,16 @@ type Provider interface {
 	Inspect(context.Context, Allocation) (Observation, error)
 }
 
-func (o Observation) Confirms(a Allocation) bool {
+// StopBindingInspector can identify the potential writer without requiring an accessible app.
+type StopBindingInspector interface {
+	InspectStopBinding(context.Context, Allocation) (Observation, error)
+}
+
+func (o Observation) ConfirmsWriteBinding(a Allocation) bool {
 	return o.Allocation == a && o.Volume != "" && o.Volume == o.MountedVolume &&
-		o.DSHReady && o.Instance != "" && o.Version != "" && o.Target != "" && o.AppURL != ""
+		o.Instance != "" && o.Version != ""
+}
+
+func (o Observation) Confirms(a Allocation) bool {
+	return o.ConfirmsWriteBinding(a) && o.DSHReady && o.Target != "" && o.AppURL != ""
 }

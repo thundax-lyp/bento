@@ -196,10 +196,32 @@ try {
     await refresh.click();
     assert.equal((await originalRead).status(), 200);
     const summary = operator.locator("#exit-details");
-    await operator.getByText("退出待确认", { exact: true }).waitFor();
+    await operator.getByText("退出清理待确认", { exact: true }).waitFor();
     await summary.getByText("已撤权", { exact: true }).waitFor();
     await summary.getByText(/^已请求 · /).waitFor();
     await summary.getByText("关闭中", { exact: true }).waitFor();
+
+    const retrievalInput = {
+        ticketId: "ORG-123",
+        claimantVerificationRef: "verified-456",
+        relativePath: " reports/test.txt",
+        reason: "取回验收",
+    };
+    const confirmation = await post(operator, `/api/v1/ops/workspaces/${workspace}/destruction-confirmations`, {
+        requestId, memberId: "exit-browser-member", scope: "workspace_and_dsh",
+        backupPolicy: "retain_separately",
+    });
+    assert.equal(confirmation.status(), 201, await confirmation.text());
+    const { confirmationId } = await confirmation.json();
+    assert.equal(await (await fetch(upstream + "/stop-unknown", {
+        signal: AbortSignal.timeout(10000),
+    })).text(), "exit-browser-member");
+    assert.equal(await member.evaluate(async () => (await fetch("/stream")).status), 401);
+    assert.equal((await post(operator, retrievalPath, retrievalInput, "pending")).status(), 409);
+    const destroyPath = `/api/v1/ops/workspaces/${workspace}/destroy`;
+    assert.equal((await post(operator, destroyPath, {
+        confirmationId, reason: "write release unknown",
+    }, "pending")).status(), 409);
 
     assert.equal(
         (await fetch(upstream + "/release", { method: "POST" })).status,
@@ -237,12 +259,6 @@ try {
         new URL(operationPath).pathname,
     );
     assert.equal(await propose.isVisible(), false);
-    const retrievalInput = {
-        ticketId: "ORG-123",
-        claimantVerificationRef: "verified-456",
-        relativePath: " reports/test.txt",
-        reason: "取回验收",
-    };
     const retrievalPosts = [];
     operator.on("request", (request) => {
         if (request.url() === portal + retrievalPath && request.method() === "POST")
@@ -337,12 +353,6 @@ try {
     assert.equal(await claimButton.isVisible(), false);
     assert.equal((await post(operator, retrievalPath, retrievalInput, "expired")).status(), 409);
 
-    const confirmation = await post(operator, `/api/v1/ops/workspaces/${workspace}/destruction-confirmations`, {
-        requestId, memberId: "exit-browser-member", scope: "workspace_and_dsh",
-        backupPolicy: "retain_separately",
-    });
-    assert.equal(confirmation.status(), 201, await confirmation.text());
-    const { confirmationId } = await confirmation.json();
     const locked = await post(operator, `/api/v1/ops/workspaces/${workspace}/destroy`, {
         confirmationId, reason: "lock verification fixture",
     }, "browser-lock");
@@ -351,6 +361,63 @@ try {
     await operator.locator("#retrieval-eligibility").getByText("已锁定销毁", { exact: true }).waitFor();
     assert.equal(await submitRetrieval.isVisible(), false);
     assert.equal(await claimButton.isVisible(), false);
+    const late = await signIn("late");
+    const openPath = "/api/v1/workspaces/default/open";
+    const lateOpen = post(late, openPath, undefined, "late-first-open");
+    const fixture = async (path, method = "POST") => {
+        const response = await fetch(upstream + path, {
+            method, signal: AbortSignal.timeout(15000),
+        });
+        assert.ok(response.ok, path);
+        return response;
+    };
+    await fixture("/late-open-accepted", "GET");
+    const lateSummary = await late.request.get(portal + "/api/v1/workspaces/default");
+    assert.equal(lateSummary.status(), 200);
+    const { workspaceId: lateWorkspace, environmentState } = await lateSummary.json();
+    assert.equal(environmentState, "provisioning");
+    await operator.getByLabel("Workspace ID").fill(lateWorkspace);
+    await query.click();
+    await operator.getByText("exit-browser-late", { exact: true }).waitFor();
+    await reason.fill("首次分配在途");
+    await propose.click();
+    const lateExitPath = portal + "/api/v1/ops/members/exit-browser-late/exit";
+    const lateExit = operator.waitForResponse(lateExitPath);
+    await dialog.getByRole("button", { name: "确认退出", exact: true }).click();
+    const lateReceipt = await lateExit;
+    assert.equal(lateReceipt.status(), 202);
+    const { operationId: lateID } = await lateReceipt.json();
+    await operator.getByText("退出清理待确认", { exact: true }).waitFor();
+    assert.equal((await late.request.get(portal + "/api/v1/workspaces/default")).status(), 401);
+    assert.equal((await post(late, openPath, undefined, "late-reopen")).status(), 401);
+
+    await fixture("/late-backend-unavailable", "GET");
+    await fixture("/late-reveal");
+    const opened = await lateOpen;
+    assert.equal(opened.status(), 202);
+    assert.equal((await late.request.get(portal + opened.headers().location)).status(), 401);
+    assert.equal(await (await fixture("/late-stop-unknown", "GET")).text(), "exit-browser-late");
+    await refresh.click();
+    await operator.getByText("退出清理待确认", { exact: true }).waitFor();
+    const lateRead = async () => {
+        const result = await operator.request.get(portal + "/api/v1/operations/" + lateID);
+        assert.equal(result.status(), 200);
+        return result.json();
+    };
+    assert.equal((await lateRead()).writeReleased, false);
+    assert.equal((await post(operator, `/api/v1/ops/workspaces/${lateWorkspace}/retrievals`,
+        retrievalInput, "late-pending")).status(), 409);
+    await fixture("/late-release");
+    for (let i = 0; i < 20 && !(await lateRead()).writeReleased; i++)
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    const lateRetained = await lateRead();
+    assert.equal(lateRetained.operationId, lateID);
+    assert.equal(lateRetained.workspaceState, "retained");
+    assert.equal(lateRetained.writeReleased, true);
+    await refresh.click();
+    await operator.getByText("退出已完成", { exact: true }).waitFor();
+    await summary.getByText("保留中", { exact: true }).waitFor();
+    console.log("late operation " + lateID);
     console.log("retrieval " + retrievalID);
     console.log("operation " + receipt.operationId);
     console.log(
