@@ -31,7 +31,7 @@ const loginFixtureMember = "login-browser-member"
 
 type loginBrowserProvider struct {
 	isolationProvider
-	target, launchToken string
+	target, launchToken, allocationURL string
 }
 
 func (p *loginBrowserProvider) Ensure(ctx context.Context, allocation environment.Allocation) error {
@@ -39,7 +39,11 @@ func (p *loginBrowserProvider) Ensure(ctx context.Context, allocation environmen
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.target+"/allocation", bytes.NewReader(body))
+	endpoint := p.allocationURL
+	if endpoint == "" {
+		endpoint = p.target + "/allocation"
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -55,6 +59,20 @@ func (p *loginBrowserProvider) Ensure(ctx context.Context, allocation environmen
 }
 
 func (p *loginBrowserProvider) Inspect(ctx context.Context, allocation environment.Allocation) (environment.Observation, error) {
+	if p.allocationURL != "" {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.allocationURL+"/"+allocation.WorkspaceID, nil)
+		if err != nil {
+			return environment.Observation{}, err
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			return environment.Observation{}, err
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			return environment.Observation{}, nil
+		}
+	}
 	observation, err := p.isolationProvider.Inspect(ctx, allocation)
 	observation.Target = p.target
 	observation.LaunchToken = p.launchToken
@@ -182,9 +200,16 @@ func roundRobinReplicas(replicas [2]http.Handler) http.Handler {
 // The settings travel on stdin so no DSN is written to the test log or command arguments.
 type loginReplicaConfig struct {
 	DSN, Origin, Issuer, Target, LaunchToken string
+	AllocationURL, Replica                   string
 }
 
 func startLoginReplica(t *testing.T, ctx context.Context, cfg loginReplicaConfig) http.Handler {
+	t.Helper()
+	address, _ := startBrowserProcess(t, ctx, "TestPortalLoginReplicaProcess", "BENTO_LOGIN_TEST_REPLICA", cfg)
+	return httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: address})
+}
+
+func startBrowserProcess(t *testing.T, ctx context.Context, test, marker string, cfg any) (string, *os.Process) {
 	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
@@ -194,8 +219,8 @@ func startLoginReplica(t *testing.T, ctx context.Context, cfg loginReplicaConfig
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestPortalLoginReplicaProcess$")
-	cmd.Env = append(os.Environ(), "BENTO_LOGIN_TEST_REPLICA=1")
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+test+"$")
+	cmd.Env = append(os.Environ(), marker+"=1")
 	cmd.Stdin = bytes.NewReader(settings)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -217,7 +242,7 @@ func startLoginReplica(t *testing.T, ctx context.Context, cfg loginReplicaConfig
 	if !ok {
 		t.Fatal("Bento replica failed to start")
 	}
-	return httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: address})
+	return address, cmd.Process
 }
 
 func TestPortalLoginReplicaProcess(t *testing.T) {
@@ -239,7 +264,12 @@ func TestPortalLoginReplicaProcess(t *testing.T) {
 		members:   map[auth.Identity]string{{Issuer: settings.Issuer, Subject: "admitted"}: loginFixtureMember},
 		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: "env.test"},
 	}
-	spaces := &workspace.Service{DB: db, Provider: &loginBrowserProvider{target: settings.Target, launchToken: settings.LaunchToken}, Template: "test"}
+	if settings.AllocationURL != "" {
+		cfg.members[auth.Identity{Issuer: settings.Issuer, Subject: "waiting"}] = failoverWaitingMember
+	}
+	spaces := &workspace.Service{DB: db, Provider: &loginBrowserProvider{
+		target: settings.Target, launchToken: settings.LaunchToken, allocationURL: settings.AllocationURL,
+	}, Template: "test"}
 	handler, err := serverHandler(t.Context(), cfg, spaces)
 	if err != nil {
 		t.Fatal("initialize Bento replica")
@@ -250,7 +280,12 @@ func TestPortalLoginReplicaProcess(t *testing.T) {
 	}
 	defer listener.Close()
 	fmt.Fprintln(os.Stdout, "ready", listener.Addr())
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if settings.Replica != "" {
+			w.Header().Set("X-Test-Replica", settings.Replica)
+		}
+		handler.ServeHTTP(w, r)
+	}), ReadHeaderTimeout: 5 * time.Second}
 	if err := server.Serve(listener); err != nil {
 		t.Fatal(err)
 	}

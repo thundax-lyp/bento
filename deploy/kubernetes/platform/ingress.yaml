@@ -4,7 +4,9 @@ metadata:
     name: bento
     namespace: bento-platform
 spec:
-    # Set the target IngressClass, hosts and certificate Secret names.
+    # Select the target's HA IngressClass and set hosts and TLS Secret names.
+    # The target load balancer must send both HTTPS names to healthy
+    # controller instances on separate nodes, without session affinity.
     ingressClassName: bento
     tls:
         - hosts: [bento.example.com]
