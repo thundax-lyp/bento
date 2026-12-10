@@ -55,8 +55,29 @@
         "stagingDirectoriesAfterRetry": 0
     },
     "finalImportedFiles": ["receipt.pdf", "transfer.pdf", "volume.pdf"],
+    "portalSmoke": {
+        "entry": "HTTPS Bento portal, OIDC callback, access grant, entry ticket and Gateway to the same DSH image",
+        "platformStorage": "Isolated PostgreSQL",
+        "identityAndProvider": "Signed OIDC fixture and seeded Provider binding for the same native DSH instance",
+        "freshBrowserContexts": true,
+        "firstAndRepeatedEntry": {
+            "loginCallbackHttpStatus": 303,
+            "accessHttpStatus": 200,
+            "entryTicketHttpStatus": 303,
+            "nativeWebSocketHttpStatus": 101
+        },
+        "normalUploadHttpStatus": 201,
+        "normalUploadPath": "/workspace/portal.pdf",
+        "secondUploadDiscardedStatus": 201,
+        "secondUploadPath": "/workspace/portal-lost.pdf",
+        "secondUploadUiBeforeReentry": "未收到导入回执",
+        "versionLookupAfterEachReentryHttpStatus": 200,
+        "bytesPerFile": 39,
+        "sha256VerifiedInUiAndOnVolume": "59571def4a035a8d78e9c6d683e19d9da2444e81489f8fd192e04af099c4ecfc",
+        "stagingDirectoriesAfterBothUploads": 0
+    },
     "notCovered": [
-        "Authenticated Bento portal and OIDC",
-        "Target ingress and CSI"
+        "Target OIDC, ingress and CSI",
+        "Kubernetes sandbox allocation and replacement during the portal smoke"
     ]
 }
