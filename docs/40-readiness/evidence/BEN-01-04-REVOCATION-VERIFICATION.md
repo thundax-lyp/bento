@@ -1,6 +1,10 @@
 # BEN-01-04 活跃期间撤权
 
-验收阶段为 BEN-A04。从已核对的独立 checkout 自 `5561f70` 开始。Git 和 GitHub 操作限于本任务分支和对应 PR。联验使用专用入口、成员、数据库和 Kubernetes 资源。
+验收阶段为 BEN-A04，变更基线为 `5561f70`。当前证据覆盖隔离 HTTPS、两个 Gateway、共享 PostgreSQL 与受控 Workspace 后端。
+
+## 版本与验证条件
+
+保存记录的 [PR #58](https://github.com/thundax-lyp/bento/pull/58) 最终候选为 [`30ba4f616364`](https://github.com/thundax-lyp/bento/commit/30ba4f616364c91724de0474c6c3510e4b14946e)。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
 
 运营退出事务落盘成员撤权与登录会话删除。Gateway 用共享数据库拒绝已失效的门户会话、环境会话和入口票据。同副本继续按成员立即取消请求，各副本每 10 秒批量读取自己持有连接的会话，数据库查询限时 3 秒。查询失败时结束这批无法复核的连接。成员恢复后，退出事务删除的旧登录会话仍无法用于已有连接。
 
@@ -23,12 +27,12 @@ BENTO_AUTH_TEST_DATABASE_URL='<独立 PostgreSQL DSN>' \
 
 ## 核准环境联验
 
-1. 核对候选提交、核准配置和两独立 Gateway 的实例身份。使用正常 [HTTPS 入口](../../deploy/kubernetes/platform/ingress.yaml)、组织 OIDC、原生 DSH Web、共享 PostgreSQL 和已配置的保留卷及取回流程。
+1. 核对候选提交、核准配置和两独立 Gateway 的实例身份。使用正常 [HTTPS 入口](../../../deploy/kubernetes/platform/ingress.yaml)、组织 OIDC、原生 DSH Web、共享 PostgreSQL 和已配置的保留卷及取回流程。
 2. 以待撤权成员登录，打开原 Workspace 并写入测试文件。记录 Workspace、Sandbox、Pod、PVC/PV 标识及文件摘要。经 HTTPS 入口让两个独立副本各持一条原生 DSH WebSocket，记录各自 `101` 和数据帧。以另一成员保持控制连接。
 3. 运营从正常退出入口撤权。使用同一时钟关联退出回执与各副本的 WebSocket 关闭事件，核对各自不超过 30 秒。保持原生后端在观测期可用，或记录代理关闭与后端停止的先后，以区分断连来源。
 4. 对两个副本分别换取未消费的旧票据、使用旧环境 Cookie 访问和重连、使用旧门户会话签发新入口，记录拒绝状态。确认控制成员原有连接仍可收发且能继续访问。
-5. 在退出完成后经授权取回核对同一 Workspace、原 PVC/PV 和文件摘要。按 [生产检查表](KUBERNETES-PRODUCTION-CHECKLIST.md) 归档脱敏证据，再清理本轮专用资源。
+5. 在退出完成后经授权取回核对同一 Workspace、原 PVC/PV 和文件摘要。按 [生产检查表](../KUBERNETES-PRODUCTION-CHECKLIST.md) 归档脱敏证据，再清理本轮专用资源。
 
 ## 未完成与恢复条件
 
-核准目标尚无联合取证。隔离远端未运行候选，恢复远端联验前需核对专用资源和连接方式。Readiness 开发状态为「已实现」，验收状态为「受阻」。
+核准目标尚无联合取证。现场复验前需核准测试资源与访问配置。Readiness 开发状态为「已实现」，验收状态为「受阻」。

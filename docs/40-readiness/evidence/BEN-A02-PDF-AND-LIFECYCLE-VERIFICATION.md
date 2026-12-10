@@ -1,0 +1,61 @@
+# BEN-A02 PDF 与生命周期联合验收
+
+本页记录浏览器 PDF、原卷复用和停止及释放的多轮历史实验。各轮按实际部署、版本和已知缺口保留。
+
+## BEN-A02 原生 PDF 上传取证
+
+2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。原生附件路径的 Workspace 导入受阻。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)
+
+读回脚本已用本地替身验证同一 Workspace 与 PVC、新实例、原相对路径及 SHA-256 的判定。实际通过还需先取得 Workspace 保存回执，并分别执行停止和释放后重开，独立核对旧写入端与新 DSH 会话。
+
+固定版兼容性实测中，`dsh-workspace-upload` 0.1.0（`941b300`）写入 `/workspace/bento-a02.pdf`，重复上传返回跳过。 `dsh-doc-attach` 0.1.2（`6129aa7`）写入 `/workspace/.dsh-drops/bento-a02.pdf`，重复上传使用带编号的新文件名。两者均需补足实际文件系统目录边界和并发重名保护。扩展沿用 DSH 的认证 Fetch 路由和界面插槽。 [工作区上传插件](https://github.com/LI-Huaa/dsh-workspace-upload/tree/941b30062ca529571d1106ae9b8808afe0a6fd8b) · [文档附件插件](https://github.com/kkc97328-ship-it/dsh-doc-attach/tree/6129aa788558946fe9f497d23780bad3be09f86d)
+
+2026-12-09，含扩展的隔离沙盒在 Chromium 用「导入 PDF」将同一 594 字节文件保存至 `/workspace/bento-a02.pdf`。HTTP 201，界面显示完整保存路径，落盘 SHA-256 与上述源文件一致。不同内容的同名 PDF 返回 409，原件摘要不变。未认证请求返回 401。本地回归验证只写根目录、拒绝符号链接及并发同名覆盖，单文件上限 256 KiB。停止和释放后原路径读回仍待目标环境验证。 [浏览器验收脚本](../../../scripts/acceptance/ben-a02-pdf.mjs) · [沙盒上传扩展](../../../deploy/images/dsh/pdf-import/host.mjs)
+
+## BEN-A02 从门户重开并在新 DSH 会话读回
+
+2026-12-09，使用 Chromium、固定 DSH `0.2.2-rc.5`、实际 Bento Server HTTP 和 WebSocket 路径、PostgreSQL 17、签名测试 OIDC 和本地容器 Provider 替身。主干 `89d0d25` 分别验证 stop 和 release 受理、未兑换票据返回 404、旧会话返回 401、活动 WebSocket 关闭，关停操作进入 `succeeded`。该基线的重开 POST 返回 409。
+
+在已包含 HTTP 重开的主干 `8338168` 上，11 项 Chromium 检查通过，同一次验收跑通 stop→open 和 release→open。上传控件显示 `/workspace/bento-a02-<uuid>.pdf`，594 字节，初次及两次新 DSH 会话的二进制读回 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`。两次均通过新入口建立 WebSocket，旧会话和票据仍被拒绝。独立观察确认同一 Workspace、同一本地挂载和三个不同容器。Kubernetes PVC/PV、CSI 写入权回收、DSH 持久数据挂载与目标双集群网络仍待完整联调。
+
+复测用 `node scripts/acceptance/ben-a01.mjs --lifecycle <config.json> <new-evidence.json>`。目标环境需提供专用已准入账号和只读绑定观察命令，从活跃实例及实际挂载对象取得 Workspace ID、PVC UID、PV UID 和实例 ID。 [验收脚本](../../../scripts/acceptance/ben-a02-lifecycle.mjs) · [配置示例](../../../scripts/acceptance/ben-a01.example.json)
+
+## BEN-A02 隔离 Kubernetes 与浏览器联合取证
+
+2026-12-09，基于 `ef319c6`，在两套独立 K3s v1.34.1、Agent Sandbox v1.0.10、CSI HostPath v1.17.1、PostgreSQL 17、签名测试 OIDC 和 Chromium 上完成一次 13 项联合验收。实际 Bento Server 使用 Kubernetes Provider，原生 DSH `0.2.2-rc.5` 在沙盒 Pod 中运行。Server 经平台节点的受限 TCP 转发访问沙盒 Pod，浏览器使用本地 HTTPS；平台集群内的 Server 部署、目标入口网络和目标 CSI 未纳入。隔离沙盒节点以 overlayfs 运行 DSH 镜像，避免 native 快照的临时空间开销。
+
+Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 release→open 后，新 DSH 会话在原路径各读回 SHA-256 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`。Workspace ID 保持一致，PVC UID 为 `a7771fa6-6b02-4d5d-933c-f95b99ceb5a0`，PV UID 为 `44b2a5f4-f583-4720-b619-5bf96095baae`，三次 Pod UID 各异。两次关闭均断开活动 WebSocket、拒绝未兑换票据和旧会话。节点观察器按旧 Pod UID 和 CSI 卷句柄发布两份独立回执，浏览器验收通过只读身份复核后才触发重开；错误 Pod UID 的回执查询被拒绝。
+
+联合验收沿用浏览器命令的 `--lifecycle`。将两个观察命令配置为 `["node", "<observer.mjs>", "<kubernetes.json>", "binding"]` 和 `["node", "<observer.mjs>", "<kubernetes.json>", "fence"]`，分别填入 `lifecycle.bindingCommand`、`lifecycle.fenceCommand`。观察身份需要读取 PVC/PV、列出专用沙盒命名空间的 Pod、列出可信回执命名空间的 ConfigMap。节点侧观察器独立发布回执。后续脚本复测会在每次绑定结果中额外记录经 Pod 定义核对的 `dshStorage.mountPath` 和 `dshStorage.homePath`。 [Kubernetes 观察脚本](../../../scripts/acceptance/ben-a02-kubernetes.mjs) · [配置示例](../../../scripts/acceptance/ben-a02-kubernetes.example.json)
+
+## BEN-A02 双集群 HTTPS 正常路径复测
+
+2026-12-10，Server 基线 `b84d3dc` 在两套隔离 K3s `v1.34.1+k3s1` 上通过 18 项检查。平台使用 Traefik 3.3.6、Keycloak 26.8.2 与 PostgreSQL 17，沙盒使用 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 与 DSH `0.2.2-rc.5`。Chromium 经实际 HTTPS 入口登录并导入 327 字节 PDF。上传回执与三次 DSH 原路径读回的 SHA-256 均为 `601c3f264e8f0aadddc14157a704bbeaaa5fd4db55467ea9cd0a07e14eb622c6`。
+
+两次关停均关闭旧应用 WebSocket，拒绝旧票据和旧会话。重开前分别复核原 Pod 的 CRI 停止与 CSI 卸载回执。三次 Pod UID 不同，PVC/PV UID 保持 `24869a09-d78a-44fe-a193-3c4c0a73754c` 和 `1b7ed39c-5a22-4c62-8a88-ab54472b33eb`。两次关闭后和重开后，Bob 的原绑定保持，浏览器访问为 200，原 WebSocket 保持连接。PostgreSQL 读回与浏览器和沙盒取证一致。观察身份可读取绑定与回执，尝试修改回执、读取 Secret 和执行 Pod 命令均被拒绝。此处结果覆盖上述隔离配置，核准目标的 HTTPS、OIDC、网络和 CSI 仍待验。 [PR #44](https://github.com/thundax-lyp/bento/pull/44)
+
+从 #40 的部署方式启动平台集群的 Bento Server、HTTPS Ingress、OIDC 和 PostgreSQL。门户与环境通配域共用 HTTPS 站点。Server 容器的运行身份需要能够通过指定 `kubectl` 和 Provider kubeconfig 访问沙盒 API。隔离部署使用 K3s 自带的 `kubectl` 时，为非 root 进程提供可写的初始化目录。沙盒集群使用带 PDF 导入扩展的 DSH 镜像、Agent Sandbox、RWOP CSI 和该运行时与 CSI 对应的可信观察器。Server 的 `BENTO_FENCE_EVIDENCE_NAMESPACE` 指向回执命名空间。隔离 HostPath 的[节点观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go)从标准输入接收原关停操作绑定，在原节点检查 CRI 和 CSI 后发布回执。模型替身可提供固定 Messages 流式响应。PDF 导入与 DSH 文件 RPC 不调用模型。
+
+1. 在沙盒集群以显式 kubeconfig 和 context 部署 `kubectl apply -k deploy/kubernetes/acceptance` 和 `kubectl apply -f deploy/kubernetes/acceptance/fence-reader.yaml`。使用清单定义的测试与回执命名空间。为清单定义的观察身份签发短期只读 kubeconfig，用它配置 [Kubernetes 观察命令](../../../scripts/acceptance/ben-a02-kubernetes.example.json)。浏览器观察身份只读取绑定和回执，回执写入使用节点观察器的独立身份。
+2. 将 [浏览器配置](../../../scripts/acceptance/ben-a02-normal-path.example.json) 复制到仓库外，填写证书受信的 HTTPS 入口、两位专用已准入成员和不超过 64 KiB 的测试 PDF。账号密码从环境变量读取。`isolated: true` 标记隔离环境。核准目标使用 `isolated: false`。
+3. 在仓库根运行 `node scripts/acceptance/ben-a01.mjs --normal-path <browser.json> <new-evidence.json>`。同一 PDF 经浏览器控件导入后，依次执行 stop→open 和 release→open。每次关闭核对旧连接、旧票据、原 Pod 的 CRI 与 CSI 回执。每次重开核对原 PVC/PV、新 Pod、持久 DSH Home 及新 DSH 会话读回的原路径和 SHA-256。邻居在每次关闭后与重开后保有同一绑定、浏览器访问和原 WebSocket。
+
+复测会在测试 Workspace 留下 PDF 和 DSH 会话。证据文件使用新路径保存，凭据和证书私钥留在部署侧。隔离运行结束后，按部署记录清理本次创建的测试资源。
+
+## BEN-A02 停止与释放受理证据
+
+2026-12-09，BEN-04-01、BEN-04-04 已验证受理子路径。隔离 PostgreSQL 17 上以 `BENTO_WORKSPACE_TEST_DATABASE_URL` 运行 `go -C apps/bento-server test -race -count=3 ./...`，覆盖存量记录升级、同键重投、跨成员拒绝、迟到就绪和原卷绑定保留。[受理测试](../../../apps/bento-server/internal/workspace/closing_test.go)
+
+实际 Bento 进程连接隔离 Keycloak 和 PostgreSQL，以 Kubernetes 命令和 DSH HTTP 替身验证 `closing` 后旧会话及未兑换票据失效，同进程的活动流被关闭。操作保持 `accepted`，仍需目标环境提供实际计算回收、旧写入权回收及重开读回证据。
+
+## BEN-A02 停止与释放确认
+
+2026-12-09，在隔离 Bento Server、Keycloak 26.8.2、PostgreSQL 17、K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，从 HTTP 分别受理 stop 和 release。没有回执时，两笔操作均停在 `pending_confirmation`。节点观察器使用独立写入身份，按原 Pod UID 核对 CRI 状态，并按原 CSI 卷 ID 与 Pod 路径核对成功卸载后发布 ConfigMap。Server 通过 `BENTO_FENCE_EVIDENCE_NAMESPACE` 使用只读身份读取，数据库才同时显示 `succeeded` 和 `released`。重投复用原操作，原 PVC/PV 保留，环境入口未重新开放。
+
+隔离 PostgreSQL 上的竞态测试覆盖旧记录迁移、未知结果、超时后迟到的成功、错绑和并发重试。目标环境仍需配置并验证适用的运行时和 CSI 观察器、HTTP 重开与浏览器 PDF 读回。 [操作推进测试](../../../apps/bento-server/internal/workspace/close_worker_test.go) · [观察器配置](../../../.env.example)
+
+## BEN-A02 HTTP 重开与原卷复用
+
+2026-12-09，在实际 Bento Server、Keycloak 26.8.2、PostgreSQL 17、隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，两个成员分别通过 HTTP 停止和释放，凭可信 ConfigMap 回执确认释放后重投默认 Workspace 打开。两条路径均复用原操作 ID、Workspace ID、PVC/PV UID 与测试文件内容，并观测到新的 Pod UID 和绑定版本。迟到的首次打开重投返回原操作，未触发重开。原票据在签发后约 34 秒和 22 秒被拒绝，仍处于一分钟有效期内。
+
+隔离 PostgreSQL 上的竞态测试覆盖并发重投、迟到的首次打开重投、跨操作幂等键冲突、未知或超时响应、错卷和绑定变化后的迟到结果。隔离联调的测试文件经 Pod 命令写入与读回。目标网络上的原生 DSH 浏览器 PDF 导入及停止、释放后原路径读回仍待验收。 [重开测试](../../../apps/bento-server/internal/workspace/reopen_test.go) · [入口绑定测试](../../../apps/bento-server/internal/gateway/gateway_test.go)

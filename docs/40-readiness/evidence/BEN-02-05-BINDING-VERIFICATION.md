@@ -1,8 +1,12 @@
 # BEN-02-05 绑定不一致验收
 
-本次基线为 `c992ecc`（#66），独立 checkout 为 `/Volumes/storage/workspace/bento-a`。故障注入限定在本线 Provider 和 Kubernetes 命令替身，数据库为本机临时 PostgreSQL，测试成员由本地签名 OIDC 签发。
+验收阶段为 BEN-A04，变更基线为 `c992ecc`（#66）。使用隔离 PostgreSQL、签名测试 OIDC，分别在 Provider 测试替身和 Kubernetes 命令替身上注入故障。
 
-## 本地复验
+## 版本与验证条件
+
+保存记录的 [PR #70](https://github.com/thundax-lyp/bento/pull/70) 最终候选为 [`91b5304850ee`](https://github.com/thundax-lyp/bento/commit/91b5304850ee9fbafa8566f2d0ec6a6e8eb63c9d)。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
+
+## 隔离实验步骤
 
 为 `BENTO_AUTH_TEST_DATABASE_URL` 和 `BENTO_WORKSPACE_TEST_DATABASE_URL` 提供专用本地 PostgreSQL 管理库连接。测试创建并删除独立数据库，通过正常登录、门户 API、Gateway 应用入口和运营 API 回读结果。
 
@@ -24,4 +28,4 @@ npm run check
 
 ## A04 余项
 
-Readiness 为「已实现 / 部分验收」。核准目标仍需在同一次验收中从正常 HTTPS 门户登录，用本线独立测试资源复验实际 Provider 的 UID、Gateway 转发、CSI 处置和对照 Workspace。#60 的剩余远端资源清理继续由原线追踪。[BEN-02-03 执行记录](BEN-02-03-CREATE-RUNBOOK.md)
+Readiness 为「已实现 / 受阻」。核准目标仍需在同一次验收中从正常 HTTPS 门户登录，用本次实验独立测试资源复验实际 Provider 的 UID、Gateway 转发、CSI 处置和对照 Workspace。[BEN-02-03 执行记录](BEN-02-03-CREATE-VERIFICATION.md)

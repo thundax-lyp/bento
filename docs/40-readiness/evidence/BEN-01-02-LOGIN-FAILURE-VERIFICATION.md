@@ -1,12 +1,16 @@
 # BEN-01-02 登录失败验证
 
-2026-12-10 在独立 Bento checkout `/Volumes/storage/workspace/bento` 执行。起点为合并 #47 的 `50ea0c4`。初始实现提交为 `1859915`，后续修复了签名密钥响应体中断的错误判定。验收阶段为 BEN-A01 准入拒绝与 BEN-A04 登录异常的本地实现回归。
+2026-12-10 执行隔离回归，覆盖 BEN-A01 准入拒绝和 BEN-A04 登录异常。变更基线为 `50ea0c4`，初始实现为 `1859915`，随后修正了身份服务公钥响应中断的分类。
 
-## 拓扑与执行
+## 版本与验证条件
+
+保存记录的 [PR #48](https://github.com/thundax-lyp/bento/pull/48) 最终候选为 `78dc6815935d`。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
+
+## 实验步骤
 
 测试从门户根路径进入 HTTPS `/login`，经测试发行方授权，再回到实际 Bento HTTPS 回调。发行方签发 RSA 签名令牌，保存单次授权码并校验 PKCE。Bento 使用 PostgreSQL 17 的独立 schema 保存会话、成员和 Workspace。Provider 替身记录环境分配调用。发行方、HTTPS 监听器和 schema 由测试清理。
 
-在任务 checkout 中，为测试提供仅测试用途的 PostgreSQL 连接串：
+从仓库根运行前，为测试提供仅测试用途的 PostgreSQL 连接串：
 
 ```sh
 BENTO_AUTH_TEST_DATABASE_URL='<isolated PostgreSQL DSN>' \

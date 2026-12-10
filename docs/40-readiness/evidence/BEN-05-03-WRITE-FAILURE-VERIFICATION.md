@@ -1,15 +1,19 @@
 # BEN-05-03 卷写入失败验证
 
-场景和阶段为 BEN-05-03、BEN-A04。独立 checkout 从 #55 的 `5561f70` 起步，在任务分支快进至 `ee5a47a`，实现提交为 `54bb125`。保存契约为先暂存并同步，完整版本发布使用硬链接。同路径已有不同内容时返回 409，保留原文件。实际触发存储写入失败使用一个尚未发布的路径，仍核对同路径的已确认对照版本。
+场景归属 BEN-A04，变更基线为 `ee5a47a`，实现提交为 `54bb125`。导入先暂存并同步，再发布完整文件。同路径已存在不同内容时返回 409 并保留原文件。故障实验使用尚未发布的文件路径及已确认的对照文件。
 
-## 复跑
+## 版本与验证条件
 
-在仓库根目录以可使用 Docker 的开发机运行。准备 Playwright Core 和 Chromium。运行器构建独立 DSH 镜像，启动只监听回环的临时 PostgreSQL、两个独立 DSH 写入者和测试用的 HTTPS Bento Server。签名测试发行方和 Provider 测试绑定在 Go 测试内建立。容器、镜像和临时目录都使用本次运行生成的专用前缀，运行器退出时按该前缀的已知名称回收。
+[实现提交 `54bb1259b360`](https://github.com/thundax-lyp/bento/commit/54bb1259b3602a87c15c4da3283b4081db7afdec)和 [PR #59](https://github.com/thundax-lyp/bento/pull/59)可追溯。现存记录未将隔离运行绑定到精确提交或镜像摘要，实际运行 SHA 待核实。
+
+## 实验步骤与复跑入口
+
+在仓库根目录以可使用 Docker 的开发机运行。准备 Playwright Core 和 Chromium，将入口路径分别传入 `TEST_PLAYWRIGHT_MODULE` 和 `TEST_CHROMIUM`。运行器构建独立 DSH 镜像，启动只监听回环的临时 PostgreSQL、两个独立 DSH 写入者和测试用的 HTTPS Bento Server。签名测试发行方和 Provider 测试绑定在 Go 测试内建立。容器、镜像和临时目录都使用本次运行生成的专用前缀，运行器退出时按该前缀的已知名称回收。
 
 ```sh
 node --test deploy/images/dsh/pdf-import/host.test.mjs
 npm run check
-node scripts/acceptance/ben-05-03.mjs /absolute/path/to/playwright-core/index.mjs /absolute/path/to/chromium
+node scripts/acceptance/ben-05-03.mjs "$TEST_PLAYWRIGHT_MODULE" "$TEST_CHROMIUM"
 ```
 
 设置 `BENTO_PDF_FAILURE_SMOKE=1` 可仅运行单账号的门户进入、正常导入、界面版本核对和卷上校验。
@@ -28,4 +32,4 @@ Google Chrome for Testing 159.0.8154.6、Docker Engine 29.9.3、PostgreSQL 17.11
 
 ## 现场验收范围
 
-当前开发状态为已实现。核准目标的身份服务、Ingress、Kubernetes Provider 和 CSI 组合仍待现场取证。获准后，在本线独立 PVC 上执行等价的空间耗尽、只读挂载和旧写入者中断，在真实入口重复版本及文件断言，并附实际卷标识、写入者标识和阶段结果。
+当前开发状态为已实现。核准目标的身份服务、Ingress、Kubernetes Provider 和 CSI 组合仍待现场取证。获准后，在本次实验独立 PVC 上执行等价的空间耗尽、只读挂载和旧写入者中断，在真实入口重复版本及文件断言，并附实际卷标识、写入者标识和阶段结果。

@@ -1,12 +1,16 @@
 # BEN-04-03 操作竞争或迟到
 
-验收阶段为 BEN-A04。使用独立 checkout `/Volumes/storage/workspace/bento-b`，起点 `de2f279`（含 #65、#68 和 #71），任务分支 `codex/ben-04-03`。
+验收阶段为 BEN-A04，变更基线为 `de2f279`（含 #65、#68 和 #71）。本地实验使用实际 HTTPS 路由、PostgreSQL 和使用文件排他锁的测试 Provider。
 
-## 本地复跑
+## 版本与验证条件
 
-1. 启动本线专用 PostgreSQL 17，使用 UTC，从本地回环地址连接。将本线连接串传入 `BENTO_WORKSPACE_TEST_DATABASE_URL`。测试为停止和释放各建一个临时 schema，并创建独立的本地文件路径和 HTTP 监听端。
+保存记录的 [PR #72](https://github.com/thundax-lyp/bento/pull/72) 最终候选为 `ce0d98f0baa3`。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
+
+## 隔离实验步骤与复跑入口
+
+1. 启动本次实验专用 PostgreSQL 17，使用 UTC，从本地回环地址连接。将本次实验连接串传入 `BENTO_WORKSPACE_TEST_DATABASE_URL`。测试为停止和释放各建一个临时 schema，并创建独立的本地文件路径和 HTTP 监听端。
 2. 执行以下命令。核对停止和释放两组均执行，且测试日志打印原关停、重开、最终写入端和文件摘要。
-3. 测试结束时释放写入端、临时文件和数据库 schema。停止本线专用数据库。
+3. 测试结束时释放写入端、临时文件和数据库 schema。停止本次实验专用数据库。
 
 ```sh
 go -C apps/bento-server test -race -v -count=5 -run '^TestLifecycleCompetitionAndLateCloseHTTP$' ./internal/workspace
@@ -26,4 +30,4 @@ npm run check
 
 真实 HTTP 和独立 PostgreSQL 17 上，停止和释放各重复 5 次并通过 Go race detector。同一数据库上的 Workspace 包全量 race 测试、仓库检查和门户脚本 14 项通过，HTTP 响应由脚本控制。测试会话身份使用替身，写入端由测试 Provider 使用同一文件的独立描述符和操作系统排他锁管理。
 
-[#68 的隔离 K3s、CRI、CSI 与 PostgreSQL 记录](BEN-04-02-CLOSE-RECEIPT-RUNBOOK.md#2026-12-10-实测记录)提供原写入端撤销、零写入端区间、同 PVC/PV 重开和文件读回的物理证据。核准目标仍须联合复跑上述并发与迟到注入，核对该部署的实际身份、Pod UID、CRI/CSI 回执、PVC/PV 和原文件摘要。
+[#68 的隔离 K3s、CRI、CSI 与 PostgreSQL 记录](BEN-04-02-CLOSE-RECEIPT-VERIFICATION.md#2026-12-10-实测记录)提供原写入端撤销、零写入端区间、同 PVC/PV 重开和文件读回的物理证据。核准目标仍须联合复跑上述并发与迟到注入，核对该部署的实际身份、Pod UID、CRI/CSI 回执、PVC/PV 和原文件摘要。
