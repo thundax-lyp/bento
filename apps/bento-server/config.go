@@ -23,6 +23,7 @@ type config struct {
 	operators                               map[string]bool
 	retention                               time.Duration
 	kubernetes                              environment.Kubernetes
+	destroyer                               environment.DestructionProvider
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -121,6 +122,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 		},
 	}
 	cfg.kubernetes.ProbeFence = cfg.kubernetes.ConfigMapFenceProbe(fenceNamespace)
+	if namespace := getenv("BENTO_DESTRUCTION_EVIDENCE_NAMESPACE"); namespace != "" {
+		kubeconfig := getenv("BENTO_DESTRUCTION_KUBECONFIG")
+		kubeContext := getenv("BENTO_DESTRUCTION_KUBE_CONTEXT")
+		if !dnsLabel.MatchString(namespace) || namespace == cfg.kubernetes.Namespace || kubeconfig == "" || kubeContext == "" {
+			return config{}, errors.New("destruction requires a separate evidence namespace and a deleter kubeconfig/context")
+		}
+		deleter := cfg.kubernetes
+		deleter.Kubeconfig, deleter.Context = kubeconfig, kubeContext
+		cfg.destroyer = environment.KubernetesDestroyer{
+			Provider: cfg.kubernetes, Deleter: deleter,
+			Probe: cfg.kubernetes.ConfigMapDestructionProbe(namespace),
+		}
+	}
 	return cfg, nil
 }
 

@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS workspace_destruction_request (
 
 type Service struct {
 	DB             *sql.DB
+	Destroyer      environment.DestructionProvider
 	Provider       environment.Provider
 	Template       string
 	CloseWorkspace func(string)

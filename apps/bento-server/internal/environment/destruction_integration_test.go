@@ -128,6 +128,17 @@ done`)
 		"--overrides", fmt.Sprintf(`{"spec":{"volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":%q,"readOnly":true}}],"containers":[{"name":"reader","image":%q,"command":["sleep","120"],"volumeMounts":[{"name":"workspace","mountPath":"/workspace","readOnly":true}]}]}}`, claim, k.Image))
 	reject(d, target)
 	run("delete", "pod", "reader")
+	// An in-flight reader may exist as a Job before Kubernetes creates its Pod.
+	spec := retrievalJob(claim, k.Image, map[string]string{retrievalLabel: "test-reader"}, 120)
+	spec["suspend"] = true
+	if err := k.create(ctx, "batch/v1", "Job", "delayed-reader", nil, spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := run("get", "pods", "-l", retrievalLabel+"=test-reader", "-o", "name"); len(got) != 0 {
+		t.Fatal("suspended retrieval Job unexpectedly started a Pod")
+	}
+	reject(d, target)
+	run("delete", "job", "delayed-reader", "--cascade=foreground")
 	run("patch", "pv", target.PVName, "--type=merge", "-p", `{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}`)
 	reject(d, target)
 	run("patch", "pv", target.PVName, "--type=merge", "-p", `{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}`)
@@ -205,41 +216,18 @@ done`)
 		online.BackupStatus != DestructionUnobserved || online.CapacityRecoveryKey != "" {
 		t.Fatalf("online deletion should not settle storage or capacity: %+v %v", online, err)
 	}
-	csiKube := k
-	csiKube.Namespace = "default"
 	driver := d
 	driver.Probe = func(ctx context.Context, request DestructionObservation) (DestructionEvidence, error) {
 		evidence, err := probe(ctx, request)
 		if err != nil {
 			return evidence, err
 		}
-		controller, err := csiKube.get(ctx, "pod", "csi-hostpathplugin-0")
-		if err != nil || controller.Metadata.UID == "" {
-			return evidence, errors.New("fixture CSI controller identity unavailable")
-		}
-		var fixtureImage bool
-		for _, container := range controller.Spec.Containers {
-			fixtureImage = fixtureImage || (container.Name == "hostpath" &&
-				container.Image == "registry.k8s.io/sig-storage/hostpathplugin:v1.17.1")
-		}
-		if !fixtureImage {
-			return evidence, errors.New("fixture CSI image changed")
-		}
-		logs, err := k.run(ctx, nil, append(csiLogArgs, "--since-time="+request.StartedAt.Format(time.RFC3339Nano))...)
-		if err != nil {
-			return evidence, err
-		}
-		current, err := csiKube.get(ctx, "pod", "csi-hostpathplugin-0")
-		if err != nil || current.Metadata.UID != controller.Metadata.UID {
-			return evidence, errors.New("fixture CSI controller changed while reading the receipt")
-		}
-		source := "default/csi-hostpathplugin-0/hostpath/" + controller.Metadata.UID
-		if late := hostPathReclamationReceipt(delayedLogs, source, request); late != (CSIReclamationReceipt{}) {
+		if late := hostPathReclamationReceipt(delayedLogs, "fixture", request); late != (CSIReclamationReceipt{}) {
 			return evidence, errors.New("the pre-release logs contain an unexpected reclamation receipt")
 		}
-		evidence.StorageReceipt = hostPathReclamationReceipt(string(logs), source, request)
+		evidence.StorageReceipt, err = k.ObserveHostPathReclamation(ctx, request)
 		evidence.ObservedAt = time.Now()
-		return evidence, nil
+		return evidence, err
 	}
 	reclaimed, err := driver.Destroy(ctx, target)
 	if err != nil || reclaimed.OnlineDeletion != DestructionConfirmed || reclaimed.StorageReclamation != DestructionConfirmed ||

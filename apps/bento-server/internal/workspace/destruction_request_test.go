@@ -237,8 +237,86 @@ func TestDestructionRequestHTTP(t *testing.T) {
 		t.Fatalf("unexpected persisted operation or binding: %v (%v)", persisted, err)
 	}
 
+	probe := &destructionTestProvider{}
+	service.Destroyer = probe
+	tick := func() {
+		t.Helper()
+		exec("UPDATE workspace_destruction_operation SET next_attempt_at = now()")
+		if err := service.advanceDestruction(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A persisted historical retrieval without cleanup evidence blocks all
+	// provider activity, regardless of whether the Provider reports no Pods.
+	exec(`INSERT INTO workspace_retrieval_operation
+ (workspace_id,exit_operation_id,close_operation_id,volume,actor_id,idempotency_key,
+ ticket_id,claimant_verification_ref,relative_path,reason,accepted_at)
+ SELECT workspace_id,operation_id,close_operation_id,'original','operator','retrieve',
+ 'ticket','verified','document','test',now() FROM workspace_member_exit`)
+	tick()
+	if probe.prepares != 0 || probe.attempts != 0 {
+		t.Fatal("unconfirmed retrieval reached the destroyer")
+	}
+	exec(`ALTER TABLE workspace_retrieval_operation
+ ADD COLUMN IF NOT EXISTS execution_status text,
+ ADD COLUMN IF NOT EXISTS cleanup_status text,
+ ADD COLUMN IF NOT EXISTS finished_at timestamptz,
+ ADD COLUMN IF NOT EXISTS staging_bytes bytea,
+ ADD COLUMN IF NOT EXISTS job_uid text`)
+	for _, update := range []string{
+		"execution_status = 'running', cleanup_status = 'pending_confirmation'",
+		"execution_status = 'cleanup_pending', cleanup_status = 'pending_confirmation', job_uid = 'reader'",
+		"execution_status = 'extracted', cleanup_status = 'confirmed', finished_at = now(), staging_bytes = 'copy'",
+	} {
+		exec("UPDATE workspace_retrieval_operation SET " + update)
+		tick()
+		if probe.prepares != 0 || probe.attempts != 0 {
+			t.Fatalf("unsafe retrieval state reached deletion: %s", update)
+		}
+	}
+	exec("UPDATE workspace_retrieval_operation SET staging_bytes = NULL")
+	exec("UPDATE default_workspace SET version = 'different' WHERE workspace_id = 'alice-work'")
+	tick()
+	if probe.prepares != 0 {
+		t.Fatal("changed binding reached the destroyer")
+	}
+	exec("UPDATE default_workspace SET version = 'version' WHERE workspace_id = 'alice-work'")
+	tick()
+	if probe.prepares != 1 || probe.attempts != 0 {
+		t.Fatal("deletion started before committing the original CSI target")
+	}
+	tick()
+	if _, read := send("GET", operationLocation, "operator", "", "", "", 200); read != accepted {
+		t.Fatalf("ambiguous submission advanced HTTP state: %s", read)
+	}
+	tick()
+	_, confirmed := send("GET", operationLocation, "operator", "", "", "", 200)
+	if err := json.Unmarshal([]byte(confirmed), &operation); err != nil || operation.OnlineDeletion != "confirmed" ||
+		operation.Status != "succeeded" || operation.WorkspaceState != "destroyed" || operation.StorageReclamation != "pending_confirmation" ||
+		operation.CapacityRecovery != "pending_confirmation" || operation.BackupState != "pending_confirmation" ||
+		probe.prepares != 1 || probe.attempts != 2 || probe.target.OperationID != operation.ID {
+		t.Fatalf("retry failed to resolve the original operation: %s (%v)", confirmed, err)
+	}
+	tick()
+	_, reclaimed := send("GET", operationLocation, "operator", "", "", "", 200)
+	if !strings.Contains(reclaimed, `"storageReclamation":"confirmed"`) ||
+		!strings.Contains(reclaimed, `"capacityRecovery":"pending_confirmation"`) {
+		t.Fatalf("CSI receipt changed an unrelated status: %s", reclaimed)
+	}
+	_, disposed := send("GET", exitLocation, "operator", "", "", "", 200)
+	if !strings.Contains(disposed, `"workspaceState":"destroyed"`) || strings.Contains(disposed, "retrievalChannel") {
+		t.Fatalf("exit status did not reflect online deletion: %s", disposed)
+	}
+	tick()
+	if probe.attempts != 3 {
+		t.Fatal("completed destruction called the Provider again")
+	}
+	if loc, replay := send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 202); loc != operationLocation || replay != reclaimed {
+		t.Fatalf("replay did not return the same operation and result: %s %s", loc, replay)
+	}
+
 	// Restore membership in the test to distinguish the durable lock from revocation.
-	exec("DELETE FROM workspace_member_exit WHERE member_id = 'alice'; DELETE FROM bento_member_revocations WHERE member_id = 'alice'")
+	exec("DELETE FROM workspace_retrieval_operation; DELETE FROM workspace_member_exit WHERE member_id = 'alice'; DELETE FROM bento_member_revocations WHERE member_id = 'alice'")
 	if _, err := service.acceptOpen(t.Context(), "alice", "reopen"); !errors.Is(err, errReopenConflict) {
 		t.Fatalf("destruction lock allowed reopen: %v", err)
 	}
@@ -251,4 +329,31 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("GET", operationLocation, "operator", "", "", "", 401)
 	send("POST", requests, "alice", portal.URL, "new-key", reason, 401)
 	send("GET", location, "alice", "", "", "", 401)
+}
+
+type destructionTestProvider struct {
+	prepares, attempts int
+	target             environment.DestructionTarget
+}
+
+func (p *destructionTestProvider) PrepareDestruction(_ context.Context, stop environment.StopTarget, id string) (environment.DestructionTarget, error) {
+	p.prepares++
+	p.target = environment.DestructionTarget{Released: stop, OperationID: id, VolumeHandle: "original-handle", RetrievalsDrained: true}
+	return p.target, nil
+}
+
+func (p *destructionTestProvider) Destroy(_ context.Context, target environment.DestructionTarget) (environment.DestructionResult, error) {
+	p.attempts++
+	if target != p.target || target.Released.Volume != "original" {
+		return environment.DestructionResult{}, errors.New("target changed")
+	}
+	if p.attempts == 1 {
+		return environment.DestructionResult{}, environment.ErrDestructionSubmissionUnconfirmed
+	}
+	result := environment.DestructionResult{OnlineDeletion: environment.DestructionConfirmed}
+	if p.attempts == 3 {
+		result.StorageReclamation = environment.DestructionConfirmed
+		result.StorageReceipt = environment.CSIReclamationReceipt{OperationID: target.OperationID, EventID: "receipt"}
+	}
+	return result, nil
 }
