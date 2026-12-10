@@ -4,6 +4,7 @@ metadata:
     name: bento-server
     namespace: bento-platform
 spec:
+    replicas: 3
     selector:
         matchLabels:
             app.kubernetes.io/name: bento-server
@@ -12,6 +13,14 @@ spec:
             labels:
                 app.kubernetes.io/name: bento-server
         spec:
+            topologySpreadConstraints:
+                - maxSkew: 1
+                  minDomains: 3
+                  topologyKey: kubernetes.io/hostname
+                  whenUnsatisfiable: DoNotSchedule
+                  labelSelector:
+                      matchLabels:
+                          app.kubernetes.io/name: bento-server
             automountServiceAccountToken: false
             securityContext:
                 runAsNonRoot: true
