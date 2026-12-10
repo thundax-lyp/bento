@@ -139,8 +139,8 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
  SELECT 'original-stop',workspace_id,'stop','stop','succeeded',member_id,allocation_key,template,instance,version,volume
  FROM default_workspace`)
 
-	var issuerURL string
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		issuerURL := "http://" + r.Host
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"issuer": issuerURL, "authorization_endpoint": issuerURL + "/authorize",
@@ -148,7 +148,7 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		})
 	}))
 	defer issuer.Close()
-	issuerURL = issuer.URL
+	issuerURL := issuer.URL
 	portal := httptest.NewUnstartedServer(nil)
 	defer portal.Close()
 	identity, err := auth.New(ctx, issuerURL, "bento", "test", "https://"+portal.Listener.Addr().String(), map[auth.Identity]string{

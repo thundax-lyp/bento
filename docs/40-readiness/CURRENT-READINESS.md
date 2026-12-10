@@ -161,7 +161,7 @@ BEN-09-02 已在本机隔离 PostgreSQL 17 上复验。Bento Server 的真实 HT
 
 2026-12-10，BEN-09-01 在隔离 PostgreSQL 17.4 上通过实际 Server HTTPS 路由和签名测试 OIDC 验证。未准入账号登录返回 `403`。运营通过 `POST /api/v1/ops/members` 持久化身份、准入原因及操作者，重投复用原成员 ID。普通成员、无会话、跨站和未知发行方请求均被拒绝。新 Server 实例识别已准入成员，登录后门户和默认 Workspace 可用，首次打开才调用 Provider。退出后原会话失效，重投准入返回 `409`，重新登录仍返回 `403`。本轮使用环境 Provider 替身，目标发行方、真实浏览器与 Kubernetes/PVC 绑定仍待验。[HTTPS 回归测试](../../apps/bento-server/admission_test.go)
 
-2026-12-10，BEN-09-05 增加运营显式恢复入口。隔离 PostgreSQL 和签名测试 OIDC 的 HTTPS 回归覆盖原退出操作重投、身份错配和越权拦截、保留期和写入权限制、销毁锁、空 Workspace 首次分配，以及恢复后的旧会话和票据失效。[验收记录与复跑条件](BEN-09-05-REJOIN-RUNBOOK.md)
+2026-12-10，BEN-09-05 增加运营显式恢复入口。隔离 PostgreSQL 和签名测试 OIDC 的 HTTPS 回归覆盖原退出操作重投、身份错配和越权拦截、保留期和写入权限制、销毁锁、空 Workspace 首次分配，以及恢复后的旧会话和票据失效。本线隔离 K3s 联验读回原 PVC/PV 的文件，并确认在线销毁后的空卷及原处置审计。P03 核准部署完整链路待验。[验收记录与复跑条件](BEN-09-05-REJOIN-RUNBOOK.md)
 
 2026-12-10，BEN-09-03 在上述隔离栈中通过浏览器退出。真实 Gateway 上的活动流断开，测试上游收到请求取消；原 Workspace 入口和原门户会话返回 `401`，该成员重新通过测试 OIDC 登录返回 `403`。页面显示已撤权与断连请求时间、待确认的写入权回收，随后显示退出完成、原 Workspace 保留、保留截止时间和组织工单渠道。替身 Provider 提供绑定和写入权释放结论，实际 close worker 使用原绑定推进持久状态。真实旧写入端和原卷文件由后续 [BEN-A03 联验](#ben-a03-运营退出与原卷保留)覆盖。[浏览器验收场景](../../scripts/acceptance/operations-exit.mjs)
 
