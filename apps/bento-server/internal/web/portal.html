@@ -8,6 +8,7 @@
   <p id="status" role="status">正在读取 Workspace</p>
   <button id="open" disabled>打开 Workspace</button>
   <button id="stop" hidden disabled>停止 Workspace</button>
+  <button id="release" hidden disabled>释放计算资源</button>
   <button id="refresh" hidden disabled>刷新状态</button>
   {{if .}}<p><a href="/ops/disposition">Workspace 处置查询</a></p>{{end}}
   <form action="/logout" method="post"><button>登出</button></form>
@@ -17,13 +18,21 @@ const path = "/api/v1/workspaces/default";
 const status = document.querySelector("#status");
 const open = document.querySelector("#open");
 const stop = document.querySelector("#stop");
+const release = document.querySelector("#release");
+const closeActions = {
+  stop: { button: stop, label: "停止", confirmation: "停止 Workspace 可能中断正在运行的 DSH 任务。已保存的文件会保留。确定停止？" },
+  release: { button: release, label: "释放", confirmation: "释放计算资源可能中断正在运行的 DSH 任务。Workspace 和已保存的文件会保留，可重新打开。确定释放？" },
+};
+const closeKeys = new Map();
 const refreshButton = document.querySelector("#refresh");
-let key, stopKey, ready, operation, workspace, busy;
+let key, ready, operation, workspace, busy;
 function controls() {
   const locked = !workspace || workspace.workspaceState === "destruction_locked";
   open.disabled = !!busy || locked || workspace.environmentState === "closing";
-  stop.hidden = !ready || locked;
-  stop.disabled = !!busy || stop.hidden;
+  for (const { button } of Object.values(closeActions)) {
+    button.hidden = !ready || locked;
+    button.disabled = !!busy || button.hidden;
+  }
   refreshButton.hidden = !locked && workspace.environmentState !== "closing";
   refreshButton.disabled = !!busy;
   open.textContent = ready ? "进入 DSH" : operation ? "继续查询" : "打开 Workspace";
@@ -41,7 +50,7 @@ function show(value) {
   const action = workspace.closeKind === "stop" ? "停止" : workspace.closeKind === "release" ? "释放" : "关停";
   const closing = workspace.environmentState === "closing";
   const closed = workspace.environmentState === "released";
-  if (!ready) stopKey = undefined;
+  if (!ready) closeKeys.clear();
   controls();
   status.textContent = closing ? `正在确认 Workspace ${action}` :
     closed ? `Workspace 已${action}，原文件保留` : operation ? "Workspace 创建结果待确认" : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
@@ -99,38 +108,38 @@ open.onclick = async () => {
     controls();
   }
 };
-stop.onclick = async () => {
-  if (!ready || busy || stop.hidden) return;
-  if (!window.confirm("停止 Workspace 可能中断正在运行的 DSH 任务。已保存的文件会保留。确定停止？")) return;
+async function closeWorkspace(kind) {
+  const { button, label, confirmation } = closeActions[kind];
+  if (!ready || busy || button.hidden || !window.confirm(confirmation)) return;
   busy = true;
   controls();
   try {
-    stopKey ??= crypto.randomUUID();
-    const response = await request(`/api/v1/workspaces/${encodeURIComponent(ready)}/stop`, {
-      method: "POST", headers: { "Idempotency-Key": stopKey },
+    if (!closeKeys.has(kind)) closeKeys.set(kind, crypto.randomUUID());
+    const response = await request(`/api/v1/workspaces/${encodeURIComponent(ready)}/${kind}`, {
+      method: "POST", headers: { "Idempotency-Key": closeKeys.get(kind) },
     });
     const receipt = await response.json();
     const address = response.headers.get("Location");
-    if (response.status !== 202 || receipt.kind !== "stop" || !receipt.operationId ||
+    if (response.status !== 202 || receipt.kind !== kind || !receipt.operationId ||
         address !== "/api/v1/operations/" + encodeURIComponent(receipt.operationId)) {
-      throw Error("停止请求缺少有效的操作回执");
+      throw Error(`${label}请求缺少有效的操作回执`);
     }
-    show({ ...workspace, environmentState: "closing", closeKind: "stop" });
+    show({ ...workspace, environmentState: "closing", closeKind: kind });
     for (let i = 0; i < 60; i++) {
       const result = await (await request(address)).json();
-      if (result.operationId !== receipt.operationId || result.kind !== "stop") {
-        throw Error("停止操作回执不一致");
+      if (result.operationId !== receipt.operationId || result.kind !== kind) {
+        throw Error(`${label}操作回执不一致`);
       }
       if (result.status === "succeeded") {
         await refresh();
         return;
       }
       if (!["accepted", "pending_confirmation"].includes(result.status)) {
-        throw Error("停止操作结果异常，请刷新状态");
+        throw Error(`${label}操作结果异常，请刷新状态`);
       }
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
-    throw Error("停止结果仍待确认，请刷新状态");
+    throw Error(`${label}结果仍待确认，请刷新状态`);
   } catch (error) {
     await refresh().catch(() => {});
     status.textContent = error.message;
@@ -138,7 +147,10 @@ stop.onclick = async () => {
     busy = false;
     controls();
   }
-};
+}
+for (const [kind, { button }] of Object.entries(closeActions)) {
+  button.onclick = () => closeWorkspace(kind);
+}
 refreshButton.onclick = async () => {
   busy = true;
   controls();

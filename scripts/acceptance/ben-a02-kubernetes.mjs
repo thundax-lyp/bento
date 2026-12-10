@@ -59,7 +59,7 @@ async function inspect() {
 
     requireEvidence(pods.length === 0, 'A Pod still references the original claim for writing before reopen');
     requireEvidence(fenceNamespace && operationId && instanceId && pvcUid === volume.pvcUid && pvUid === volume.pvUid,
-        'Missing stop binding or original PVC/PV changed during closure');
+        'Missing close binding or original PVC/PV changed during closure');
     const { items } = await get(fenceNamespace, 'configmaps');
     const matches = items.filter(item => item.metadata?.name?.startsWith('fence-') && item.data?.evidence)
         .map(item => JSON.parse(item.data.evidence))
@@ -76,6 +76,7 @@ async function inspect() {
     return {
         workspaceId, operationId, instanceId, ...volume, driver: target.Driver,
         volumeHandle: target.VolumeHandle, source: receipt.Source, nodeUid: target.NodeUID,
+        originalPodAbsent: !namespacePods.some(pod => pod.metadata?.uid === instanceId),
         writeCapablePods: pods.length, runtimeStopped: receipt.RuntimeStopped, storageFenced: receipt.StorageFenced,
         requestedAt: target.RequestedAt, storageObservedAt: receipt.StorageObservedAt, observedAt: receipt.ObservedAt,
     };
