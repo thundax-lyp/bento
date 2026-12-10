@@ -188,6 +188,9 @@ func TestAdmissionHTTP(t *testing.T) {
 	admit(ops, idp.URL, candidate, "approved again", 409)
 	login(fresh, candidate, 403)
 	request(newMember, "GET", base, nil, nil, 401)
+	t.Run("WorkspaceDisposition", func(t *testing.T) {
+		testWorkspaceDisposition(t, db, server, ops, member, newMember, operator, id, allocations[0].WorkspaceID)
+	})
 }
 
 func admissionIssuer(t *testing.T) *httptest.Server {

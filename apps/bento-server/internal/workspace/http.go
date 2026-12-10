@@ -135,6 +135,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)
 	}
+	mux.HandleFunc("GET /api/v1/ops/workspaces/{workspaceId}/disposition", s.dispositionHandler)
 	mux.Handle("POST /api/v1/ops/members/{memberId}/exit", csrf.Handler(http.HandlerFunc(s.exitHandler)))
 	mux.Handle("POST /api/v1/ops/workspaces/{workspaceId}/retrievals", csrf.Handler(http.HandlerFunc(s.retrievalHandler)))
 	mux.Handle("POST "+destructionRequestsPath, csrf.Handler(s.destructionRequestHandler(member)))

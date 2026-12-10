@@ -7,6 +7,7 @@
   <h1>默认 Workspace</h1>
   <p id="status" role="status">正在读取 Workspace</p>
   <button id="open" disabled>打开 Workspace</button>
+  {{if .}}<p><a href="/ops/disposition">Workspace 处置查询</a></p>{{end}}
   <form action="/logout" method="post"><button>登出</button></form>
 </main>
 <script type="module">

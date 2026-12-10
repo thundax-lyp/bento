@@ -144,9 +144,13 @@ func (s Service) attachExitWorkspace(ctx context.Context, tx *sql.Tx, member, id
 }
 
 func (s Service) getExit(ctx context.Context, id string) (exitResult, error) {
+	return readExit(ctx, s.DB, id)
+}
+
+func readExit(ctx context.Context, db operationReader, id string) (exitResult, error) {
 	result := exitResult{Kind: "exit", Status: "pending_confirmation", WorkspaceState: "closing", MemberState: "revoked"}
 	var hasWorkspace, retained, expired, destructionLocked, destroyed bool
-	err := s.DB.QueryRowContext(ctx, `SELECT e.operation_id, e.member_id, m.revoked_at, e.retain_until, e.disconnect_requested_at,
+	err := db.QueryRowContext(ctx, `SELECT e.operation_id, e.member_id, m.revoked_at, e.retain_until, e.disconnect_requested_at,
  e.workspace_id IS NOT NULL, COALESCE(w.released AND NOT w.closing AND c.status = 'succeeded'
  AND c.workspace_id = w.workspace_id
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
