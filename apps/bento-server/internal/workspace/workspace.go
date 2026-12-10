@@ -69,7 +69,14 @@ WITH queued AS (
  ON CONFLICT (workspace_id, idempotency_key) DO NOTHING RETURNING workspace_id, operation_id
 )
 UPDATE workspace_member_exit e SET close_operation_id = q.operation_id
- FROM queued q WHERE e.workspace_id = q.workspace_id AND e.close_operation_id IS NULL;`
+ FROM queued q WHERE e.workspace_id = q.workspace_id AND e.close_operation_id IS NULL;
+CREATE TABLE IF NOT EXISTS workspace_destruction_request (
+ request_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+ workspace_id text NOT NULL REFERENCES default_workspace(workspace_id),
+ applicant_id text NOT NULL, reason text NOT NULL, idempotency_key text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (workspace_id, applicant_id, idempotency_key)
+);`
 
 type Service struct {
 	DB             *sql.DB
