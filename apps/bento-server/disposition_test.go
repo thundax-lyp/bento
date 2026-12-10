@@ -11,7 +11,7 @@ import (
 )
 
 func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
-	operator, member, revoked *http.Client, operatorID, owner, workspace string) {
+	operator, member, revoked *http.Client, operatorID, owner, workspace string, pendingDestruction func()) {
 	t.Helper()
 	get := func(client *http.Client, path string, want int) string {
 		t.Helper()
@@ -118,6 +118,7 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
 		return result
 	}
 	checkDestruction("destruction_locked", "pending_confirmation", "pending_confirmation", nil)
+	pendingDestruction()
 	online, csi := "2026-01-01T01:00:00Z", "2026-01-01T01:02:00Z"
 	exec(`UPDATE workspace_destruction_operation SET online_deleted_at = $2 WHERE workspace_id = $1`, workspace, online)
 	checkDestruction("destroyed", "confirmed", "pending_confirmation", &online)

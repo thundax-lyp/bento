@@ -98,7 +98,11 @@ func TestAdmissionHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		for key, value := range headers {
-			r.Header.Set(key, value)
+			if key == "Host" {
+				r.Host = value
+			} else {
+				r.Header.Set(key, value)
+			}
 		}
 		resp, err := client.Do(r)
 		if err != nil {
@@ -182,14 +186,118 @@ func TestAdmissionHTTP(t *testing.T) {
 		t.Fatalf("unexpected first open: %s, allocations=%+v", summary, allocations)
 	}
 
+	ticket := request(newMember, "POST", fresh.URL+"/api/v1/workspaces/"+allocations[0].WorkspaceID+"/access",
+		map[string]string{"Origin": fresh.URL}, nil, 200)
+	var access struct{ EntryURL string }
+	if err := json.Unmarshal(ticket, &access); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := url.Parse(access.EntryURL)
+	if err != nil || entry.Host == "" || entry.Query().Get("ticket") == "" {
+		t.Fatalf("bad entry URL: %v", err)
+	}
+
 	headers["Idempotency-Key"] = "exit"
-	request(ops, "POST", server.URL+"/api/v1/ops/members/"+id+"/exit", headers, []byte(`{"reason":"departed"}`), 202)
+	exitPath := "/api/v1/ops/members/" + id + "/exit"
+	exitBody := []byte(`{"reason":"departed"}`)
+	exited := request(ops, "POST", server.URL+exitPath, headers, exitBody, 202)
+	replay := request(ops, "POST", server.URL+exitPath, headers, exitBody, 202)
+	if !bytes.Equal(exited, replay) {
+		t.Fatalf("exit retry changed the original operation: %s / %s", exited, replay)
+	}
+	var exit struct{ OperationID string }
+	if err := json.Unmarshal(exited, &exit); err != nil || exit.OperationID == "" {
+		t.Fatalf("missing exit operation: %s", exited)
+	}
 	delete(headers, "Idempotency-Key")
 	admit(ops, idp.URL, candidate, "approved again", 409)
 	login(fresh, candidate, 403)
 	request(newMember, "GET", base, nil, nil, 401)
 	t.Run("WorkspaceDisposition", func(t *testing.T) {
-		testWorkspaceDisposition(t, db, server, ops, member, newMember, operator, id, allocations[0].WorkspaceID)
+		var rejoined *http.Client
+		openHeaders := map[string]string{"Origin": fresh.URL, "Idempotency-Key": "rejoin"}
+		testWorkspaceDisposition(t, db, server, ops, member, newMember, operator, id, allocations[0].WorkspaceID, func() {
+			restorePath := server.URL + "/api/v1/ops/member-exits/" + exit.OperationID + "/restore"
+			body, _ := json.Marshal(map[string]string{"issuer": idp.URL, "subject": candidate, "reason": "rejoin approved"})
+			wrong, _ := json.Marshal(map[string]string{"issuer": idp.URL, "subject": ordinary, "reason": "rejoin approved"})
+			request(server.Client(), "POST", restorePath, headers, body, 401)
+			request(member, "POST", restorePath, headers, body, 403)
+			request(ops, "POST", restorePath, map[string]string{"Sec-Fetch-Site": "cross-site"}, body, 403)
+			request(ops, "POST", restorePath, headers, wrong, 409)
+			first := request(ops, "POST", restorePath, headers, body, 200)
+			retry := request(ops, "POST", restorePath, headers, body, 200)
+			var restored struct{ MemberID string }
+			if err := json.Unmarshal(first, &restored); err != nil || restored.MemberID != id || !bytes.Equal(first, retry) {
+				t.Fatalf("explicit restoration changed owner or result: %s / %s", first, retry)
+			}
+			rejoined = login(fresh, candidate, 200)
+			request(newMember, "GET", base, nil, nil, 401)
+			request(rejoined, "POST", base+"/open", openHeaders, nil, 409)
+			if len(p.snapshot()) != 1 {
+				t.Fatal("a second allocation reached the Provider during destruction")
+			}
+		})
+		request(rejoined, "POST", base+"/open", openHeaders, nil, 202)
+		request(rejoined, "POST", base+"/open", openHeaders, nil, 202)
+		request(rejoined, "GET", base, nil, nil, 200)
+		current := p.snapshot()
+		if len(current) != 2 || current[1].WorkspaceID == current[0].WorkspaceID ||
+			current[1].Key == current[0].Key || current[1].MemberID != id {
+			t.Fatalf("replacement allocation reused the original binding or changed owner: %+v", current)
+		}
+		request(newMember, "GET", base, nil, nil, 401)
+		headers["Idempotency-Key"] = "exit"
+		request(ops, "POST", server.URL+exitPath, headers, exitBody, 202)
+		request(rejoined, "GET", base, nil, nil, 200)
+		request(rejoined, "GET", fresh.URL+entry.RequestURI(), map[string]string{"Host": entry.Host}, nil, 404)
+		headers["Idempotency-Key"] = "second-exit"
+		request(ops, "POST", server.URL+exitPath, headers, exitBody, 202)
+		request(ops, "POST", server.URL+"/api/v1/ops/member-exits/"+exit.OperationID+"/restore", headers,
+			[]byte(`{"issuer":"`+idp.URL+`","subject":"`+candidate+`","reason":"rejoin approved"}`), 409)
+		request(rejoined, "GET", base, nil, nil, 401)
+	})
+	t.Run("RetainedWorkspace", func(t *testing.T) {
+		headers["Idempotency-Key"] = "retained-exit"
+		target := server.URL + "/api/v1/ops/members/" + ordinary + "/exit"
+		memberBase := server.URL + "/api/v1/workspaces/default"
+		openHeaders := map[string]string{"Origin": server.URL, "Idempotency-Key": "first-open"}
+		request(member, "POST", memberBase+"/open", openHeaders, nil, 202)
+		request(member, "GET", memberBase, nil, nil, 200)
+		data := request(ops, "POST", target, headers, exitBody, 202)
+		var exit struct{ OperationID string }
+		if err := json.Unmarshal(data, &exit); err != nil || exit.OperationID == "" {
+			t.Fatalf("missing exit operation: %s", data)
+		}
+		body, _ := json.Marshal(map[string]string{"issuer": idp.URL, "subject": ordinary, "reason": "rejoin approved"})
+		request(ops, "POST", server.URL+"/api/v1/ops/member-exits/"+exit.OperationID+"/restore", headers, body, 200)
+		rejoined := login(server, ordinary, 200)
+		request(member, "GET", memberBase, nil, nil, 401)
+		openHeaders["Idempotency-Key"] = "retained-reopen"
+		request(rejoined, "POST", memberBase+"/open", openHeaders, nil, 409)
+		exec := func(query string) {
+			t.Helper()
+			if _, err := db.Exec(query, exit.OperationID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Simulate the worker's durable, matching fence confirmation.
+		exec(`UPDATE workspace_close_operation SET status = 'succeeded'
+ WHERE operation_id = (SELECT close_operation_id FROM workspace_member_exit WHERE operation_id = $1)`)
+		exec(`UPDATE default_workspace SET closing = false, released = true
+ WHERE workspace_id = (SELECT workspace_id FROM workspace_member_exit WHERE operation_id = $1)`)
+		exec(`UPDATE workspace_member_exit SET retain_until = now() - interval '1 second' WHERE operation_id = $1`)
+		request(rejoined, "POST", memberBase+"/open", openHeaders, nil, 409)
+		exec(`UPDATE workspace_member_exit SET retain_until = now() + interval '1 hour' WHERE operation_id = $1`)
+		before := len(p.snapshot())
+		first := request(rejoined, "POST", memberBase+"/open", openHeaders, nil, 202)
+		retry := request(rejoined, "POST", memberBase+"/open", openHeaders, nil, 202)
+		var matched bool
+		err := db.QueryRow(`SELECT EXISTS (
+ SELECT 1 FROM workspace_reopen_operation r JOIN workspace_member_exit e USING (workspace_id, close_operation_id)
+ WHERE e.operation_id = $1 AND r.idempotency_key = 'retained-reopen')`, exit.OperationID).Scan(&matched)
+		if err != nil || !matched || len(p.snapshot()) != before || !bytes.Equal(first, retry) {
+			t.Fatalf("retained reopen failed to reserve the original release: matched=%t err=%v", matched, err)
+		}
 	})
 }
 

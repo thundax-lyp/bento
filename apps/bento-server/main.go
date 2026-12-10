@@ -126,7 +126,6 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	}
 	portal := http.NewServeMux()
 	identity.Register(portal)
-	identity.RegisterAdmission(portal, cfg.operators)
 	web.RegisterPortal(portal, identity, cfg.operators)
 	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
@@ -137,6 +136,7 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	if cfg.retriever != nil {
 		spaces.Retrier = cfg.retriever
 	}
+	identity.RegisterAdmission(portal, cfg.operators, spaces.RestoreMember)
 	spaces.Register(portal, func(r *http.Request) (string, bool) {
 		s, ok := identity.FromRequest(r)
 		return s.MemberID, ok

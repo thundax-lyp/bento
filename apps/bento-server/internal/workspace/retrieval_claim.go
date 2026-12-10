@@ -171,7 +171,7 @@ func (s Service) sendRetrievalClaim(ctx context.Context, w http.ResponseWriter, 
  AND r.execution_status = 'extracted' AND r.cleanup_status = 'confirmed' AND r.finished_at IS NOT NULL
  AND r.staging_sha256 IS NOT NULL AND r.staging_size BETWEEN 0 AND $4
  AND octet_length(r.staging_bytes) = r.staging_size
- AND e.retain_until > clock_timestamp() AND w.released AND NOT w.closing AND c.status = 'succeeded'
+ AND e.resumed_at IS NULL AND e.retain_until > clock_timestamp() AND w.released AND NOT w.closing AND c.status = 'succeeded'
  AND r.volume = c.volume AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
  = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
  AND NOT EXISTS (SELECT 1 FROM workspace_reopen_operation WHERE workspace_id = w.workspace_id

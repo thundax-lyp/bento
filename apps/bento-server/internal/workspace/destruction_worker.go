@@ -35,7 +35,7 @@ func (s Service) advanceDestruction(ctx context.Context) error {
  = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume), false)
  FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
  JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id AND d.workspace_id = w.workspace_id
- JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id
+ JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL
  JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
  WHERE (o.online_deleted_at IS NULL OR o.storage_receipt IS NULL) AND o.next_attempt_at <= now()
  ORDER BY o.next_attempt_at, o.operation_id LIMIT 1 FOR NO KEY UPDATE OF o, w SKIP LOCKED`).

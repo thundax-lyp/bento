@@ -53,7 +53,7 @@ func (s Service) readDisposition(ctx context.Context, id string) (disposition, e
  e.operation_id, d.operation_id,
  GREATEST(d.online_deleted_at, (d.storage_receipt->>'CompletedAt')::timestamptz)
  FROM default_workspace w
- LEFT JOIN workspace_member_exit e USING (workspace_id)
+ LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.resumed_at IS NULL
  LEFT JOIN workspace_destruction_operation d ON d.workspace_id = w.workspace_id
  WHERE w.workspace_id = $1`, id).Scan(&out.MemberID, &b.Template, &b.Volume, &b.Instance,
 		&b.BindingVersion, &closing, &released, &exitID, &destroyID, &out.LastObservedAt)
@@ -89,8 +89,8 @@ func (s Service) readDisposition(ctx context.Context, id string) (disposition, e
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT operation_id, kind, actor_id FROM (
- SELECT operation_id, 'exit' AS kind, actor_id, revoked_at AS event_at
- FROM workspace_member_exit JOIN bento_member_revocations USING (member_id) WHERE workspace_id = $1
+ SELECT operation_id, 'exit' AS kind, actor_id, effective_at AS event_at
+ FROM workspace_member_exit WHERE workspace_id = $1
  UNION ALL
  SELECT operation_id, 'retrieval', actor_id, accepted_at FROM workspace_retrieval_operation WHERE workspace_id = $1
  UNION ALL

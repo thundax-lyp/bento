@@ -78,7 +78,16 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			accepted, err := s.acceptOpen(ctx, id, key)
+			var sessions []string
+			if s.ExitSession != nil {
+				session, ok := s.ExitSession(req)
+				if !ok || session.MemberID != id {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				sessions = append(sessions, session.SessionID)
+			}
+			accepted, err := s.acceptOpen(ctx, id, key, sessions...)
 			switch {
 			case errors.Is(err, auth.ErrMemberRevoked):
 				w.WriteHeader(http.StatusUnauthorized)
