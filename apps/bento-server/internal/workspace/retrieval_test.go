@@ -167,7 +167,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 
 	const content = "private test report bytes"
 	var cleanupAttempts, reads int
-	var interrupted, loseVolume bool
+	var interrupted, loseVolume, revokeActor bool
 	service.Retrier = testRetrievalRunner{
 		clean: func(target environment.RetrievalTarget) (string, error) {
 			cleanupAttempts++
@@ -186,6 +186,24 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 			}
 			if _, err := io.WriteString(out, content); err != nil {
 				t.Fatal(err)
+			}
+			if revokeActor {
+				lockCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				tx, err := db.BeginTx(lockCtx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback()
+				if err := auth.LockMember(lockCtx, tx, "operator"); err != nil {
+					t.Fatalf("operator lock held during Kubernetes I/O: %v", err)
+				}
+				if _, err := tx.ExecContext(lockCtx, "INSERT INTO bento_member_revocations VALUES ('operator', now())"); err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if loseVolume {
 				blocked.Store(true)
@@ -241,6 +259,13 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	advance()
 	readResult(lostLocation, "ineligible", "confirmed", false)
 	blocked.Store(false)
+	loseVolume = false
+	revokeActor = true
+	revokedLocation, _ := post("operator-revoked", payload, 202)
+	advance()
+	exec("DELETE FROM bento_member_revocations WHERE member_id = 'operator'")
+	readResult(revokedLocation, "ineligible", "confirmed", false)
+	revokeActor = false
 	lockedLocation, _ := post("before-destruction", payload, 202)
 	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() - interval '1 second'")
 	post("expired", payload, 409)
@@ -263,14 +288,19 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 		t.Fatal("destruction-locked requests reached the provider")
 	}
 	readResult(location, "extracted", "confirmed", false)
-	advance()
-	readResult(lockedLocation, "ineligible", "confirmed", false)
-	if reads != 3 {
-		t.Fatal("destruction-locked request started extraction")
+	disabled := service
+	disabled.Retrier = nil
+	if err := disabled.advanceRetrieval(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	var liveCopies int
 	if err := db.QueryRow("SELECT count(*) FROM workspace_retrieval_operation WHERE staging_bytes IS NOT NULL").Scan(&liveCopies); err != nil || liveCopies != 0 {
-		t.Fatalf("private copy survived destruction lock: %d (%v)", liveCopies, err)
+		t.Fatalf("private copy survived destruction lock with the runner disabled: %d (%v)", liveCopies, err)
+	}
+	advance()
+	readResult(lockedLocation, "ineligible", "confirmed", false)
+	if reads != 4 {
+		t.Fatal("destruction-locked request started extraction")
 	}
 
 	rows, err := db.Query(`SELECT operation_id, workspace_id, exit_operation_id, close_operation_id, volume,

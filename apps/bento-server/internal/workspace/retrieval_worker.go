@@ -36,9 +36,6 @@ type queuedRetrieval struct {
 
 // RunRetrievalOperations advances durable receipts independently of HTTP requests.
 func (s Service) RunRetrievalOperations(ctx context.Context) {
-	if s.Retrier == nil || s.VerifyRetained == nil {
-		return
-	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -62,6 +59,9 @@ func (s Service) advanceRetrieval(ctx context.Context) error {
   AND e.retain_until <= clock_timestamp())
  OR EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = r.workspace_id))`); err != nil {
 		return err
+	}
+	if s.Retrier == nil || s.VerifyRetained == nil {
+		return nil
 	}
 	var item queuedRetrieval
 	err := s.DB.QueryRowContext(ctx, `SELECT operation_id, workspace_id, actor_id
@@ -93,10 +93,6 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 	}
 	defer tx.Rollback()
 
-	activeErr := auth.RequireActiveMember(ctx, tx, item.actor)
-	if activeErr != nil && !errors.Is(activeErr, auth.ErrMemberRevoked) {
-		return activeErr
-	}
 	var member string
 	if err := tx.QueryRowContext(ctx, `SELECT member_id FROM default_workspace
  WHERE workspace_id = $1 FOR UPDATE`, item.workspace).Scan(&member); err != nil {
@@ -138,6 +134,10 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 	if err != nil {
 		return err
 	}
+	activeErr := auth.CheckActiveMember(ctx, tx, item.actor)
+	if activeErr != nil && !errors.Is(activeErr, auth.ErrMemberRevoked) {
+		return activeErr
+	}
 	if !eligible || activeErr != nil || !s.Operators[item.actor] {
 		return finishRetrieval(ctx, tx, item.id, "ineligible", "confirmed", jobUID, nil)
 	}
@@ -167,6 +167,21 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 	}
 	if !eligible || err != nil {
 		return finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
+	}
+	// Other lifecycle paths acquire member locks before Workspace locks.
+	// Try once so a pending revocation can proceed without a lock cycle.
+	locked, err := auth.TryLockMember(ctx, tx, item.actor)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return errors.New("retrieval publication deferred by a member operation")
+	}
+	if err := auth.CheckActiveMember(ctx, tx, item.actor); err != nil {
+		if errors.Is(err, auth.ErrMemberRevoked) {
+			return finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
+		}
+		return err
 	}
 	return finishRetrieval(ctx, tx, item.id, "extracted", result.Cleanup, jobUID, &staged)
 }
