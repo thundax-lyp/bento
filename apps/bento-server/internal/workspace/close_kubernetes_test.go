@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/gateway"
 )
@@ -144,7 +145,7 @@ func TestCloseUnknownKubernetesHTTP(t *testing.T) {
 			}
 			s.CloseWorkspace = proxy.CloseWorkspace
 			mux := http.NewServeMux()
-			s.Register(mux, func(*http.Request) (string, bool) { return kind, true })
+			s.Register(mux, func(*http.Request) (auth.Session, error) { return auth.Session{MemberID: kind}, nil })
 			mux.HandleFunc("POST /api/v1/workspaces/{workspaceId}/access", proxy.Access)
 			send := func(handler http.Handler, method, address, key string, cookie *http.Cookie) *httptest.ResponseRecorder {
 				r := httptest.NewRequestWithContext(ctx, method, address, nil)
