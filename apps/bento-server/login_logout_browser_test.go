@@ -31,7 +31,7 @@ const loginFixtureMember = "login-browser-member"
 
 type loginBrowserProvider struct {
 	isolationProvider
-	target string
+	target, launchToken string
 }
 
 func (p *loginBrowserProvider) Ensure(ctx context.Context, allocation environment.Allocation) error {
@@ -57,7 +57,7 @@ func (p *loginBrowserProvider) Ensure(ctx context.Context, allocation environmen
 func (p *loginBrowserProvider) Inspect(ctx context.Context, allocation environment.Allocation) (environment.Observation, error) {
 	observation, err := p.isolationProvider.Inspect(ctx, allocation)
 	observation.Target = p.target
-	observation.LaunchToken = "launch-test"
+	observation.LaunchToken = p.launchToken
 	return observation, err
 }
 
@@ -133,7 +133,7 @@ func TestPortalLoginLogoutAcrossReplicasBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 
-	replicaConfig := loginReplicaConfig{DSN: dsn, Origin: origin, Issuer: idp.URL, Target: upstream.URL}
+	replicaConfig := loginReplicaConfig{DSN: dsn, Origin: origin, Issuer: idp.URL, Target: upstream.URL, LaunchToken: "launch-test"}
 	replicas := [2]http.Handler{
 		startLoginReplica(t, ctx, replicaConfig),
 		startLoginReplica(t, ctx, replicaConfig),
@@ -181,7 +181,7 @@ func roundRobinReplicas(replicas [2]http.Handler) http.Handler {
 // Subprocesses exercise independent Bento process state and PostgreSQL pools.
 // The settings travel on stdin so no DSN is written to the test log or command arguments.
 type loginReplicaConfig struct {
-	DSN, Origin, Issuer, Target string
+	DSN, Origin, Issuer, Target, LaunchToken string
 }
 
 func startLoginReplica(t *testing.T, ctx context.Context, cfg loginReplicaConfig) http.Handler {
@@ -239,7 +239,7 @@ func TestPortalLoginReplicaProcess(t *testing.T) {
 		members:   map[auth.Identity]string{{Issuer: settings.Issuer, Subject: "admitted"}: loginFixtureMember},
 		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: "env.test"},
 	}
-	spaces := &workspace.Service{DB: db, Provider: &loginBrowserProvider{target: settings.Target}, Template: "test"}
+	spaces := &workspace.Service{DB: db, Provider: &loginBrowserProvider{target: settings.Target, launchToken: settings.LaunchToken}, Template: "test"}
 	handler, err := serverHandler(t.Context(), cfg, spaces)
 	if err != nil {
 		t.Fatal("initialize Bento replica")
