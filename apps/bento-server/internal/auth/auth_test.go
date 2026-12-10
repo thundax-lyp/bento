@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,6 +95,11 @@ func TestLoginLifecycle(t *testing.T) {
 	mux := http.NewServeMux()
 	auth := service()
 	auth.Register(mux)
+	t.Run("SharedAttempt", func(t *testing.T) {
+		checkSharedLoginAttempt(t, auth, service())
+	})
+	callbackReplica := http.NewServeMux()
+	service().Register(callbackReplica)
 	request := func(method, path, from string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, origin+path, nil)
 		r.Header.Set("Origin", from)
@@ -101,7 +107,11 @@ func TestLoginLifecycle(t *testing.T) {
 			r.AddCookie(cookie)
 		}
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
+		if r.URL.Path == "/auth/callback" {
+			callbackReplica.ServeHTTP(w, r)
+		} else {
+			mux.ServeHTTP(w, r)
+		}
 		return w
 	}
 	login := func(subject string, want int) string {
@@ -159,5 +169,84 @@ func TestLoginLifecycle(t *testing.T) {
 	next := login("alice", 303)
 	if got, ok := other.LookupSession(ctx, sessionID(next)); !ok || got.MemberID != aliceID || next == alice {
 		t.Fatal("relogin did not preserve member with a fresh session")
+	}
+}
+
+func checkSharedLoginAttempt(t *testing.T, first, second *Auth) {
+	t.Helper()
+	ctx := t.Context()
+	const nonce, verifier = "nonce", "verifier"
+	state := rand.Text()
+	if err := first.saveLoginAttempt(ctx, state, nonce, verifier); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, config := range []struct {
+		issuer, client, callback string
+	}{
+		{"https://other.example", first.oauth.ClientID, first.oauth.RedirectURL},
+		{first.issuer, "other-client", first.oauth.RedirectURL},
+		{first.issuer, first.oauth.ClientID, "https://other.example/auth/callback"},
+	} {
+		foreign := &Auth{db: first.db, issuer: config.issuer,
+			oauth: oauth2.Config{ClientID: config.client, RedirectURL: config.callback}}
+		if _, _, err := foreign.consumeLoginAttempt(ctx, state); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("mismatched configuration consumed the login attempt: %v", err)
+		}
+	}
+
+	type result struct {
+		nonce, verifier string
+		err             error
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	for _, replica := range []*Auth{first, second} {
+		go func() {
+			<-start
+			n, v, err := replica.consumeLoginAttempt(ctx, state)
+			results <- result{n, v, err}
+		}()
+	}
+	close(start)
+	var consumed, rejected int
+	for range 2 {
+		got := <-results
+		switch {
+		case got.err == nil && got.nonce == nonce && got.verifier == verifier:
+			consumed++
+		case errors.Is(got.err, sql.ErrNoRows):
+			rejected++
+		default:
+			t.Fatalf("unexpected concurrent consume result: %v", got.err)
+		}
+	}
+	if consumed != 1 || rejected != 1 {
+		t.Fatalf("concurrent consumption: %d successes, %d rejections", consumed, rejected)
+	}
+
+	expired := rand.Text()
+	if err := first.saveLoginAttempt(ctx, expired, nonce, verifier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.db.ExecContext(ctx, `UPDATE bento_login_attempts
+		SET expires_at = clock_timestamp() - interval '1 second' WHERE state_digest = $1`, sessionID(expired)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := second.consumeLoginAttempt(ctx, expired); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expired login attempt was accepted: %v", err)
+	}
+	next := rand.Text()
+	if err := second.saveLoginAttempt(ctx, next, nonce, verifier); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := first.consumeLoginAttempt(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	var exists bool
+	err := first.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM bento_login_attempts WHERE state_digest = $1)`, sessionID(expired)).Scan(&exists)
+	if err != nil || exists {
+		t.Fatalf("expired login attempt was not cleaned up: exists=%t err=%v", exists, err)
 	}
 }
