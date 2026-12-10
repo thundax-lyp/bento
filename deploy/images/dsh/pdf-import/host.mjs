@@ -244,9 +244,17 @@ export function uploadTo(root) {
             if (error.code === "ENOSPC")
                 return reply(507, {
                     code: "workspace_storage_full",
-                    error: "Workspace 存储空间不足。",
+                    error: "保存失败：Workspace 存储空间不足。",
                 });
-            return reply(503, { error: "保存失败，请检查 Workspace 后重试。" });
+            if (error.code === "EROFS")
+                return reply(503, {
+                    code: "workspace_read_only",
+                    error: "保存失败：Workspace 为只读。请在恢复写入后重试。",
+                });
+            return reply(503, {
+                code: "workspace_save_failed",
+                error: "保存失败，请检查 Workspace 后重试。",
+            });
         } finally {
             if (stage)
                 await rm(stage, { recursive: true, force: true }).catch(() => {
