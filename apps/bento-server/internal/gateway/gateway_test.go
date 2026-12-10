@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,9 +17,77 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	_ "github.com/lib/pq"
 )
 
+type memoryStore struct{ values sync.Map }
+
+func (s *memoryStore) put(_ context.Context, ticket bool, host string, value grant, ttl time.Duration) (string, error) {
+	key := rand.Text()
+	value.expires = time.Now().Add(ttl)
+	s.values.Store(memoryKey{ticket, host, key}, value)
+	return key, nil
+}
+
+type memoryKey struct {
+	ticket    bool
+	host, key string
+}
+
+func (s *memoryStore) get(_ context.Context, ticket bool, host, key string) (grant, error) {
+	lookup := memoryKey{ticket, host, key}
+	var raw any
+	var ok bool
+	if ticket {
+		raw, ok = s.values.LoadAndDelete(lookup)
+	} else {
+		raw, ok = s.values.Load(lookup)
+	}
+	if !ok || !time.Now().Before(raw.(grant).expires) {
+		return grant{}, sql.ErrNoRows
+	}
+	return raw.(grant), nil
+}
+
 func TestGateway(t *testing.T) {
+	store := &memoryStore{}
+	testGateway(t, store, store)
+}
+
+func TestGatewayPostgres(t *testing.T) {
+	dsn := os.Getenv("BENTO_GATEWAY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set BENTO_GATEWAY_TEST_DATABASE_URL to an isolated PostgreSQL database")
+	}
+	open := func() PostgresStore {
+		db, err := sql.Open("postgres", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return PostgresStore{DB: db}
+	}
+	a, b := open(), open()
+	if _, err := a.DB.Exec(Schema); err != nil {
+		t.Fatal(err)
+	}
+	testGateway(t, a, b)
+	for _, ticket := range []bool{true, false} {
+		key, err := a.put(t.Context(), ticket, "expired.example", grant{
+			user: Identity{"alice", "login"}, workspace: "workspace",
+			binding: bindingHash(Binding{Host: "expired.example"}),
+		}, -time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.get(t.Context(), ticket, "expired.example", key); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("expired grant (ticket=%t) returned %v", ticket, err)
+		}
+	}
+}
+
+func testGateway(t *testing.T, firstStore, secondStore grantStore) {
 	const portal = "https://bento.example"
 	const host = "a.apps.bento.example"
 	const bobHost = "b.apps.bento.example"
@@ -55,23 +125,27 @@ func TestGateway(t *testing.T) {
 		fmt.Fprint(w, "data: greeting\n\n")
 	}))
 	defer backend.Close()
-	g := &Gateway{
-		PortalOrigin: portal,
-		Identity:     func(r *http.Request) (Identity, bool) { return Identity{r.Header.Get("X-Fixture-User"), "login"}, true },
-		Active:       func(_ context.Context, user Identity) bool { return user.MemberID != "alice" || !revoked.Load() },
-		Ready: func(_ context.Context, member, workspace string) (Binding, bool) {
-			if member == "bob" && workspace == "bob-workspace" {
-				return Binding{bobHost, "bob-instance", "1", backend.URL, "bootstrap"}, true
-			}
-			generation := fmt.Sprint(version.Load())
-			return Binding{host, "instance-" + generation, generation, backend.URL, "bootstrap"},
-				member == "alice" && workspace == "workspace" && !closing.Load()
-		},
+	replica := func(store grantStore) *Gateway {
+		return &Gateway{
+			Store:        store,
+			PortalOrigin: portal,
+			Identity:     func(r *http.Request) (Identity, bool) { return Identity{r.Header.Get("X-Fixture-User"), "login"}, true },
+			Active:       func(_ context.Context, user Identity) bool { return user.MemberID != "alice" || !revoked.Load() },
+			Ready: func(_ context.Context, member, workspace string) (Binding, bool) {
+				if member == "bob" && workspace == "bob-workspace" {
+					return Binding{bobHost, "bob-instance", "1", backend.URL, "bootstrap"}, true
+				}
+				generation := fmt.Sprint(version.Load())
+				return Binding{host, "instance-" + generation, generation, backend.URL, "bootstrap"},
+					member == "alice" && workspace == "workspace" && !closing.Load()
+			},
+		}
 	}
+	g, other := replica(firstStore), replica(secondStore)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/workspaces/{workspaceId}/access", g.Access)
 	mux.Handle("/", g)
-	send := func(method, target, origin, user string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	sendTo := func(handler http.Handler, method, target, origin, user string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, target, nil)
 		r.Header.Set("Origin", origin)
@@ -80,8 +154,11 @@ func TestGateway(t *testing.T) {
 			r.AddCookie(c)
 		}
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 		return w
+	}
+	send := func(method, target, origin, user string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		return sendTo(mux, method, target, origin, user, cookies...)
 	}
 	check := func(got, want int) {
 		t.Helper()
@@ -111,8 +188,8 @@ func TestGateway(t *testing.T) {
 	check(send("GET", strings.Replace(entry, host, "b.apps.bento.example", 1), "", "").Code, 404)
 	results := make(chan *httptest.ResponseRecorder, 2)
 	var calls sync.WaitGroup
-	for range 2 {
-		calls.Go(func() { results <- send("GET", entry, "", "") })
+	for _, handler := range []http.Handler{g, other} {
+		calls.Go(func() { results <- sendTo(handler, "GET", entry, "", "") })
 	}
 	calls.Wait()
 	first, second := <-results, <-results
@@ -154,14 +231,15 @@ func TestGateway(t *testing.T) {
 	check(upgrade(host, "https://"+host), 101)
 	check(upgrade(host, "https://evil.example"), 403)
 	check(upgrade("b.apps.bento.example", "https://b.apps.bento.example"), 401)
-	stream := send("GET", "https://"+host+"/events", "", "", cookies...)
+	stream := sendTo(other, "GET", "https://"+host+"/events", "", "", cookies...)
 	check(stream.Code, 200)
 	if stream.Body.String() != "data: greeting\n\n" {
 		t.Fatal("unexpected SSE data")
 	}
 	version.Add(1)
 	check(upgrade(host, "https://"+host), 401)
-	aliceEntry := send("GET", issue(access, "alice"), "", "")
+	check(sendTo(other, "GET", "https://"+host+"/events", "", "", cookies...).Code, 401)
+	aliceEntry := sendTo(other, "GET", issue(access, "alice"), "", "")
 	check(aliceEntry.Code, 303)
 	cookies = aliceEntry.Result().Cookies()
 	bobEntry := send("GET", issue(portal+"/api/v1/workspaces/bob-workspace/access", "bob"), "", "")
@@ -209,7 +287,8 @@ func TestGateway(t *testing.T) {
 		t.Fatal("Bob connection stopped responding")
 	}
 	check(upgrade(host, "https://"+host), 401)
-	check(send("GET", pending, "", "").Code, 404)
+	check(sendTo(other, "GET", "https://"+host+"/events", "", "", cookies...).Code, 401)
+	check(sendTo(other, "GET", pending, "", "").Code, 404)
 	check(send("POST", access, portal, "alice").Code, 401)
 
 	g.CloseMember("bob")
@@ -238,12 +317,16 @@ func TestNativeDSH(t *testing.T) {
 	}
 	binding := Binding{"a.apps.bento.example", "instance", "1", target.Scheme + "://" + target.Host, target.Query().Get("token")}
 	g := &Gateway{
+		Store:        &memoryStore{},
 		PortalOrigin: "https://bento.example",
 		Identity:     func(*http.Request) (Identity, bool) { return Identity{"alice", "login"}, true },
 		Active:       func(context.Context, Identity) bool { return true },
 		Ready:        func(context.Context, string, string) (Binding, bool) { return binding, true },
 	}
-	key := remember(&g.tickets, grant{user: Identity{"alice", "login"}, workspace: "root", binding: binding, backend: &url.URL{Scheme: target.Scheme, Host: target.Host}}, time.Minute)
+	key, err := g.Store.put(t.Context(), true, binding.Host, grant{user: Identity{"alice", "login"}, workspace: "root", binding: bindingHash(binding)}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := httptest.NewRecorder()
 	g.ServeHTTP(w, httptest.NewRequest("GET", "https://"+binding.Host+"/_bento/entry?ticket="+key, nil))
 	if w.Code != 303 {
