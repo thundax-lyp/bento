@@ -2,20 +2,33 @@ window.__ModuleLoader__.load({
     id: "bento-workspace-pdf",
     factory(require) {
         const { createElement, useEffect, useRef, useState } = require("react");
+        const endpoint = "/api/bento/workspace-pdf";
 
-        function FindPdf() {
+        async function fingerprint(file) {
+            const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+            return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+        }
+
+        function FindPdf({ limits }) {
+            const versionInput = useRef(null);
             const [path, setPath] = useState("");
             const [result, setResult] = useState("");
             const [busy, setBusy] = useState(false);
-            async function find(event) {
+            async function find(event, file) {
                 event.preventDefault();
                 setBusy(true);
-                setResult("正在查找 PDF");
+                setResult(file ? "正在核对 PDF 版本" : "正在查找 PDF");
                 try {
-                    const query = new URLSearchParams({ path });
-                    const response = await fetch("/api/bento/workspace-pdf/file?" + query);
-                    const file = await response.json();
-                    setResult(response.ok ? `已找到 ${file.path}（${file.bytes} 字节）` : file.error);
+                    const query = new URLSearchParams({ path: file?.name ?? path });
+                    if (file) query.set("sha256", await fingerprint(file));
+                    const response = await fetch(endpoint + "/file?" + query);
+                    const result = await response.json();
+                    if (!response.ok) {
+                        setResult(response.status === 404 && file ? "未找到所选 PDF 的保存版本。" : result.error);
+                    } else {
+                        const version = result.sha256 ? ` · SHA-256 ${result.sha256}` : "";
+                        setResult(`${file ? "版本已核对" : "已找到"} ${result.path}（${result.bytes} 字节）${version}`);
+                    }
                 } catch {
                     setResult("查找失败，请重试。");
                 } finally {
@@ -42,6 +55,28 @@ window.__ModuleLoader__.load({
                     },
                 }),
                 createElement("button", { type: "button", onClick: find, disabled: busy || !path }, "查找 PDF"),
+                createElement("button", {
+                    type: "button",
+                    disabled: busy || !limits,
+                    onClick: () => versionInput.current.click(),
+                }, "核对 PDF 版本"),
+                createElement("input", {
+                    ref: versionInput,
+                    type: "file",
+                    hidden: true,
+                    accept: ".pdf",
+                    "aria-label": "选择要核对版本的原始 PDF",
+                    onChange: event => {
+                        const file = event.target.files[0];
+                        event.target.value = "";
+                        if (!file) return;
+                        if (file.size > limits.maxBytes) {
+                            setResult("该 PDF 超出单文件导入上限。");
+                            return;
+                        }
+                        find(event, file);
+                    },
+                }),
                 createElement("span", { role: "status", "data-bento-pdf-find": "" }, result),
             );
         }
@@ -53,7 +88,7 @@ window.__ModuleLoader__.load({
             const [limits, setLimits] = useState(null);
             useEffect(() => {
                 const abort = new AbortController();
-                fetch("/api/bento/workspace-pdf/limits", {
+                fetch(endpoint + "/limits", {
                     signal: abort.signal,
                 })
                     .then((response) => {
@@ -71,12 +106,16 @@ window.__ModuleLoader__.load({
                 const file = event.target.files[0];
                 event.target.value = "";
                 if (!file) return;
+                if (file.size > limits.maxBytes) {
+                    setStatus("该 PDF 超出单文件导入上限。");
+                    return;
+                }
                 setBusy(true);
                 setStatus("正在导入 PDF");
                 try {
-                    const query = new URLSearchParams({ name: file.name });
+                    const query = new URLSearchParams({ name: file.name, sha256: await fingerprint(file) });
                     const response = await fetch(
-                        "/api/bento/workspace-pdf?" + query,
+                        endpoint + "?" + query,
                         {
                             method: "POST",
                             headers: { "Content-Type": "application/pdf" },
@@ -85,10 +124,12 @@ window.__ModuleLoader__.load({
                     );
                     const result = await response.json();
                     setStatus(
-                        response.ok ? `已保存到 ${result.path}` : result.error,
+                        response.ok
+                            ? `${response.status === 200 ? "相同版本已保存到" : "已保存到"} ${result.path}`
+                            : result.error,
                     );
                 } catch {
-                    setStatus("导入失败，请重试。");
+                    setStatus("未收到导入回执。可选择原始 PDF 核对版本，或重试。");
                 } finally {
                     setBusy(false);
                 }
@@ -124,7 +165,7 @@ window.__ModuleLoader__.load({
                     { role: "status", "data-bento-pdf-status": "" },
                     status,
                 ),
-                createElement(FindPdf),
+                createElement(FindPdf, { limits }),
             );
         }
 

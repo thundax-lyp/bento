@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
     mkdir,
     mkdtemp,
@@ -6,6 +9,7 @@ import {
     readdir,
     realpath,
     rm,
+    stat,
     symlink,
     writeFile,
 } from "node:fs/promises";
@@ -15,10 +19,13 @@ import { test } from "node:test";
 import { uploadTo } from "./host.mjs";
 
 const bytes = Buffer.from("%PDF-1.4\nfixture\n");
-function request(name, body = bytes) {
+const endpoint = "https://workspace.example/api/bento/workspace-pdf";
+const sha256 = (body) => createHash("sha256").update(body).digest("hex");
+function request(name, body = bytes, digest) {
     const query = new URLSearchParams({ name });
+    if (digest) query.set("sha256", digest);
     return new Request(
-        "https://workspace.example/api/bento/workspace-pdf?" + query,
+        endpoint + "?" + query,
         {
             method: "POST",
             headers: { "Content-Type": "application/pdf" },
@@ -133,7 +140,7 @@ test("holds one admission across an incomplete body and releases it after cancel
     assert.equal((await upload(request("second.pdf"))).status, 201);
 });
 
-test("quota counts nested user files while excluding DSH Home and staging", async (t) => {
+test("quota counts nested user files while excluding DSH Home and recovering stale staging", async (t) => {
     const root = await workspace(t);
     const upload = uploadTo(root);
     for (const dir of ["documents", ".dsh", ".bento-pdf-ABC123"]) {
@@ -154,12 +161,123 @@ test("quota counts nested user files while excluding DSH Home and staging", asyn
     assert.equal((await rejected.json()).code, "workspace_quota_exceeded");
     assert.deepEqual(await readFile(join(root, "fits.pdf")), bytes);
     assert.deepEqual((await readdir(root)).sort(), [
-        ".bento-pdf-ABC123",
         ".dsh",
         "documents",
         "fits.pdf",
     ]);
     assert.equal((await upload(request("fits.pdf"))).status, 409);
+});
+
+function verifyVersion(upload, path, body = bytes) {
+    const query = new URLSearchParams({ path, sha256: sha256(body) });
+    return upload(new Request(endpoint + "/file?" + query));
+}
+
+test("an interrupted transfer with a valid PDF prefix cannot publish", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const name = "interrupted.pdf";
+    const prefix = bytes.subarray(0, 7);
+    const truncated = await upload(request(name, prefix, sha256(bytes)));
+    assert.equal(truncated.status, 400);
+    assert.equal((await truncated.json()).code, "incomplete_upload");
+    const query = new URLSearchParams({ name, sha256: sha256(bytes) });
+    let controller;
+    const transfer = upload(new Request(endpoint + "?" + query, {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf" },
+        body: new ReadableStream({
+            start(stream) {
+                controller = stream;
+                stream.enqueue(prefix);
+            },
+        }),
+        duplex: "half",
+    }));
+    assert.equal((await upload(request(name, bytes, sha256(bytes)))).status, 409);
+    controller.error(new Error("transport disconnected"));
+    assert.equal((await transfer).status, 503);
+    const reopened = uploadTo(root);
+    assert.equal((await verifyVersion(reopened, name)).status, 404);
+    assert.deepEqual(await readdir(root), []);
+    assert.equal((await reopened(request(name, bytes, sha256(bytes)))).status, 201);
+});
+
+test("a killed writer leaves only staging, which the first lookup after reopen removes", { timeout: 10000 }, async (t) => {
+    const root = await workspace(t);
+    const name = "interrupted.pdf";
+    const script = `
+        import fs from "node:fs/promises";
+        import { syncBuiltinESMExports } from "node:module";
+        const open = fs.open;
+        fs.open = async (...args) => {
+            const file = await open(...args);
+            if (args[1] === "wx") {
+                const write = file.writeFile.bind(file);
+                file.writeFile = async bytes => {
+                    await write(bytes.subarray(0, 7));
+                    process.stdout.write("partial write\\n");
+                    await new Promise(() => {});
+                };
+            }
+            return file;
+        };
+        syncBuiltinESMExports();
+        const { uploadTo } = await import(${JSON.stringify(new URL("./host.mjs", import.meta.url).href)});
+        setInterval(() => {}, 1000);
+        await uploadTo(process.argv[1])(new Request(${JSON.stringify(endpoint + "?name=" + name + "&sha256=" + sha256(bytes))}, {
+            method: "POST",
+            headers: { "Content-Type": "application/pdf" },
+            body: ${JSON.stringify(bytes.toString())},
+        }));
+        process.exit(1);
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "--eval", script, root]);
+    const exit = once(child, "exit");
+    t.after(() => child.kill("SIGKILL"));
+    const marker = await Promise.race([
+        once(child.stdout, "data").then(([chunk]) => chunk.toString()),
+        exit.then(() => "writer exited early"),
+    ]);
+    assert.equal(marker, "partial write\n");
+    const [stage] = await readdir(root);
+    assert.match(stage, /^\.bento-pdf-/);
+    assert.deepEqual(await readFile(join(root, stage, "upload")), bytes.subarray(0, 7));
+    child.kill("SIGKILL");
+    assert.deepEqual(await exit, [null, "SIGKILL"]);
+    const reopened = uploadTo(root);
+    assert.equal((await verifyVersion(reopened, name)).status, 404);
+    assert.deepEqual(await readdir(root), []);
+    assert.equal((await reopened(request(name, bytes, sha256(bytes)))).status, 201);
+});
+
+test("a lost success receipt can be reconciled and retried across a reopen", async (t) => {
+    const root = await workspace(t);
+    const name = "receipt.pdf";
+    const path = join(root, name);
+    const digest = sha256(bytes);
+    assert.equal((await uploadTo(root)(request(name, bytes, digest))).status, 201);
+    const original = await stat(path);
+    const reopened = uploadTo(root);
+    const version = { path, bytes: bytes.length, sha256: digest };
+    for (const lookup of [name, path]) {
+        const found = await verifyVersion(reopened, lookup);
+        assert.equal(found.status, 200);
+        assert.deepEqual(await found.json(), version);
+    }
+    const other = Buffer.from("%PDF-1.4\nchanged\n");
+    const mismatch = await verifyVersion(reopened, name, other);
+    assert.equal(mismatch.status, 409);
+    assert.equal((await mismatch.json()).code, "version_mismatch");
+    assert.equal((await reopened(request(name, other, sha256(other)))).status, 409);
+    const retry = await reopened(request(name, bytes, digest));
+    assert.equal(retry.status, 200);
+    assert.deepEqual(await retry.json(), version);
+    const after = await stat(path);
+    assert.equal(after.ino, original.ino);
+    assert.equal(after.mtimeMs, original.mtimeMs);
+    assert.deepEqual(await readFile(path), bytes);
+    assert.deepEqual(await readdir(root), [name]);
 });
 
 test("two uploads cannot both claim the last quota bytes", async (t) => {

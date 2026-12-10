@@ -1,0 +1,83 @@
+{
+    "scenario": "BEN-05-07",
+    "phase": "BEN-A04",
+    "date": "2026-12-10",
+    "profile": "isolated-native-dsh",
+    "base": "3c4ca0e9dd2864ad55b54a29fbf5a23f95b83b29",
+    "extensionCommit": "0d35b03776e1630ab61233806f33a7e03bbed566",
+    "browser": "Chrome for Testing 158.0.8127.18",
+    "dsh": "0.2.2-rc.5",
+    "node": "24.19.0",
+    "imageConfigDigest": "sha256:3a780c00f3850ff61fcae9c17f1a3640f590e613e0b6f61b6bc4fd78af20b8a1",
+    "entry": "Native DSH session through a local HTTPS fault-injection proxy",
+    "storage": "Task-scoped Docker bind mount observed by a separate read-only container",
+    "transferInterrupted": {
+        "upstreamBytesForwarded": 7,
+        "proxyFailureStatus": 502,
+        "uiAfterInterruption": "未收到导入回执",
+        "reopenedVersionHttpStatus": 404,
+        "uiAfterReopen": "未找到所选 PDF 的保存版本",
+        "finalPathExistsBeforeRetry": false,
+        "stagingDirectoriesBeforeRetry": 0,
+        "retryHttpStatus": 201,
+        "path": "/workspace/transfer.pdf",
+        "bytes": 35,
+        "sha256": "5b3af5d912aa507dba2bc528df8eaafbb6018c485b5476fd3cf592d856e89a55"
+    },
+    "volumeWriteInterrupted": {
+        "fault": "SIGKILL of the DSH writer after syncing a seven-byte staging file",
+        "proxyFailureStatus": 502,
+        "uiAfterInterruption": "未收到导入回执",
+        "stagedBytesAtInterruption": 7,
+        "reopenedVersionHttpStatus": 404,
+        "uiAfterReopen": "未找到所选 PDF 的保存版本",
+        "finalPathExistsBeforeRetry": false,
+        "stagingDirectoriesAfterReopen": 0,
+        "retryHttpStatus": 201,
+        "path": "/workspace/volume.pdf",
+        "bytes": 34,
+        "sha256": "de15311258a3125f400f224ce6d0cee555191e7458337e71bf0435a06758105a"
+    },
+    "successfulReceiptLost": {
+        "discardedUpstreamStatus": 201,
+        "proxyFailureStatus": 502,
+        "uiAfterInterruption": "未收到导入回执",
+        "reopenedVersionHttpStatus": 200,
+        "uiDisplaysMatchingSha256": true,
+        "differentVersionLookupHttpStatus": 409,
+        "differentVersionUploadHttpStatus": 409,
+        "sameVersionRetryHttpStatus": 200,
+        "uiAfterRetry": "相同版本已保存到 /workspace/receipt.pdf",
+        "path": "/workspace/receipt.pdf",
+        "bytes": 34,
+        "sha256": "a026038a4ebdbd0a629596256f672c8fdabb0cc5ca68ad25cb2928ad40e8c3c5",
+        "inodeBeforeAndAfterRetry": 61546968,
+        "stagingDirectoriesAfterRetry": 0
+    },
+    "finalImportedFiles": ["receipt.pdf", "transfer.pdf", "volume.pdf"],
+    "portalSmoke": {
+        "entry": "HTTPS Bento portal, OIDC callback, access grant, entry ticket and Gateway to the same DSH image",
+        "platformStorage": "Isolated PostgreSQL",
+        "identityAndProvider": "Signed OIDC fixture and seeded Provider binding for the same native DSH instance",
+        "freshBrowserContexts": true,
+        "firstAndRepeatedEntry": {
+            "loginCallbackHttpStatus": 303,
+            "accessHttpStatus": 200,
+            "entryTicketHttpStatus": 303,
+            "nativeWebSocketHttpStatus": 101
+        },
+        "normalUploadHttpStatus": 201,
+        "normalUploadPath": "/workspace/portal.pdf",
+        "secondUploadDiscardedStatus": 201,
+        "secondUploadPath": "/workspace/portal-lost.pdf",
+        "secondUploadUiBeforeReentry": "未收到导入回执",
+        "versionLookupAfterEachReentryHttpStatus": 200,
+        "bytesPerFile": 39,
+        "sha256VerifiedInUiAndOnVolume": "59571def4a035a8d78e9c6d683e19d9da2444e81489f8fd192e04af099c4ecfc",
+        "stagingDirectoriesAfterBothUploads": 0
+    },
+    "notCovered": [
+        "Target OIDC, ingress and CSI",
+        "Kubernetes sandbox allocation and replacement during the portal smoke"
+    ]
+}
