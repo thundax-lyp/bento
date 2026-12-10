@@ -214,7 +214,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 六项检查通过。未准入账号不能登录或触发分配，两个账号各自进入 Workspace 并建立 WebSocket。原生 DSH 渲染了一轮模型回复。跨账号入口、操作查询、票据重放和 WebSocket 均被拒。登出关闭本账号活动连接，另一账号仍可访问。重登复用原 Workspace 和环境。数据库复核只有两条 Workspace、两条已准入会话，未准入会话为零。
 
-复测命令为 `node scripts/acceptance/ben-a01.mjs <config.json> <new-evidence.json>`。目标双集群仍需提供门户、OIDC 测试账号及实际 PVC、Sandbox 证据。 [验收脚本](../../scripts/acceptance/ben-a01.mjs) · [配置示例](../../scripts/acceptance/ben-a01.example.json)
+复测命令为 `node scripts/acceptance/ben-a01.mjs <config.json> <new-evidence.json>`。在沙盒集群以 `kubectl apply -k deploy/kubernetes/acceptance` 部署只读观察身份，并为其生成短时 kubeconfig。设置浏览器配置的 `bindingCommand`，复用 Kubernetes 观察器的 `binding` 命令。脚本核对两账号分别绑定不同的 Workspace、PVC、PV 和实例，并在重登后再次读回同一绑定。隔离部署设置 `isolated: true`。目标双集群仍需提供核准的门户和通配子域 TLS、OIDC 测试账号、平台到沙盒私网连通和只读观察权限。 [验收脚本](../../scripts/acceptance/ben-a01.mjs) · [配置示例](../../scripts/acceptance/ben-a01.example.json) · [观察身份](../../deploy/kubernetes/acceptance/binding-reader.yaml)
 
 ### BEN-A02 原生 PDF 上传取证
 
