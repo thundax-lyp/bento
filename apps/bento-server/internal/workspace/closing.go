@@ -29,7 +29,7 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (opera
 		return op, err
 	}
 	var closing bool
-	err = tx.QueryRowContext(ctx, `SELECT closing OR released FROM default_workspace
+	err = tx.QueryRowContext(ctx, `SELECT closing OR released OR binding_mismatch_at IS NOT NULL FROM default_workspace
  WHERE member_id = $1 AND workspace_id = $2 FOR UPDATE`, member, id).Scan(&closing)
 	if err != nil {
 		return op, err

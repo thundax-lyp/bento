@@ -45,18 +45,18 @@ func (s Service) readDisposition(ctx context.Context, id string) (disposition, e
 	}
 	defer tx.Rollback()
 
-	var closing, released bool
+	var closing, released, bindingPending bool
 	var exitID, destroyID sql.NullString
 	b := &out.Binding
 	err = tx.QueryRowContext(ctx, `SELECT w.member_id, w.template, COALESCE(w.volume, ''),
- COALESCE(w.instance, ''), COALESCE(w.version, ''), w.closing, w.released,
+ COALESCE(w.instance, ''), COALESCE(w.version, ''), w.closing, w.released, w.binding_mismatch_at IS NOT NULL,
  e.operation_id, d.operation_id,
- GREATEST(d.online_deleted_at, (d.storage_receipt->>'CompletedAt')::timestamptz)
+ GREATEST(w.binding_mismatch_at, d.online_deleted_at, (d.storage_receipt->>'CompletedAt')::timestamptz)
  FROM default_workspace w
  LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.resumed_at IS NULL
  LEFT JOIN workspace_destruction_operation d ON d.workspace_id = w.workspace_id
  WHERE w.workspace_id = $1`, id).Scan(&out.MemberID, &b.Template, &b.Volume, &b.Instance,
-		&b.BindingVersion, &closing, &released, &exitID, &destroyID, &out.LastObservedAt)
+		&b.BindingVersion, &closing, &released, &bindingPending, &exitID, &destroyID, &out.LastObservedAt)
 	if err != nil {
 		return out, err
 	}
@@ -65,6 +65,9 @@ func (s Service) readDisposition(ctx context.Context, id string) (disposition, e
 	if b.Volume != "" && b.Instance != "" && b.BindingVersion != "" {
 		b.Status = "recorded"
 		out.WorkspaceState = "available"
+	}
+	if bindingPending {
+		b.Status = "pending_confirmation"
 	}
 	if closing {
 		out.WorkspaceState = "closing"
