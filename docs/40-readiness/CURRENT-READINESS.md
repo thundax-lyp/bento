@@ -153,7 +153,7 @@
 | BEN-09-03  | 正常退出                   | A03（正常退出） / P03                   | 部分实现 | 部分验收 |
 | BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 部分实现 | 受阻     |
 | BEN-09-05  | 重投与重新加入             | P03                                     | 部分实现 | 受阻     |
-| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 部分实现 | 受阻     |
+| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 部分实现 | 部分验收 |
 
 2026-12-10，BEN-09-01 在隔离 PostgreSQL 17.4 上通过实际 Server HTTPS 路由和签名测试 OIDC 验证。未准入账号登录返回 `403`。运营通过 `POST /api/v1/ops/members` 持久化身份、准入原因及操作者，重投复用原成员 ID。普通成员、无会话、跨站和未知发行方请求均被拒绝。新 Server 实例识别已准入成员，登录后门户和默认 Workspace 可用，首次打开才调用 Provider。退出后原会话失效，重投准入返回 `409`，重新登录仍返回 `403`。本轮使用环境 Provider 替身，目标发行方、真实浏览器与 Kubernetes/PVC 绑定仍待验。[HTTPS 回归测试](../../apps/bento-server/admission_test.go)
 
@@ -299,6 +299,8 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 2026-12-10，在隔离 PostgreSQL 17、HTTPS 和 Bento 运营会话上，使用专属合成二进制文件，验证从原取回记录的私有暂存进入运营领取、附件字节一致、授权时间及传输结果可回读。使用 Provider 替身校验原绑定。覆盖错配工单与领取人核验引用、保留期届满、普通成员、已退出成员、跨来源与真实销毁受理锁拒绝领取。在模拟部分写入中断时，同键并发重投只得到审计入口，Workspace 行锁仍由传输持有。新键可在重新复核后领取。
 
 在 UTC 隔离数据库上执行 `npm run check`、`go -C apps/bento-server test -race ./internal/workspace -run '^TestRetrievalAcceptanceHTTP$' -count=3 -v` 和 `go -C apps/bento-server test ./... -count=1` 均通过。外部交接仍待组织工单证据确认。目标环境的入口、运营角色、核准渠道与对外交付尚待实测。 [HTTPS 验证](../../apps/bento-server/internal/workspace/retrieval_test.go)
+
+2026-12-10，在独立 PostgreSQL 17 上，通过 Chromium、Bento HTTPS 门户和签名测试 OIDC 完成 BEN-A03 / BEN-09-06 的运营正常路径。复用退出查询核对原卷与保留截止，填写组织工单、已核验领取人引用、单文件相对路径与原因。丢弃已受理回执后刷新页面，同键重试仅产生一条取回操作；回读等待提取、清理确认与可领取状态。浏览器下载测试附件并验证文件名、字节与审计。模拟请求未到服务端与服务端完成传输后响应丢失，两次均复用原领取键，后者仅回读原审计。刷新后外部交接仍显示未确认。普通成员无入口且调用被拒；保留期到期和实际销毁受理后页面关闭授权与领取入口。停止、保留绑定核验与文件提取使用 Provider 替身。实际原 PVC 取回见上节的独立验证，目标门户环境和组织对外交付仍待验。 [浏览器验收](../../scripts/acceptance/operations-exit.mjs) · [隔离测试入口](../../apps/bento-server/exit_browser_test.go)
 
 ### BEN-A03 成员登记销毁申请
 
