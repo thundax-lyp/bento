@@ -1,7 +1,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"html/template"
 	"net/http"
 
@@ -14,7 +16,10 @@ var portal string
 //go:embed disposition.html
 var dispositionPage string
 
-var portalPage = template.Must(template.New("portal").Parse(portal))
+var (
+	portalPage          = template.Must(template.New("portal").Parse(portal))
+	dispositionTemplate = template.Must(template.New("disposition").Parse(dispositionPage))
+)
 
 func RegisterPortal(mux *http.ServeMux, identity *auth.Auth, operators map[string]bool) {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +44,8 @@ func RegisterPortal(mux *http.ServeMux, identity *auth.Auth, operators map[strin
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(dispositionPage))
+		// Scope browser recovery state to this login without exposing its session ID.
+		scope := sha256.Sum256([]byte("disposition:" + session.SessionID))
+		_ = dispositionTemplate.Execute(w, hex.EncodeToString(scope[:]))
 	})
 }

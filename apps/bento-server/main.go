@@ -130,7 +130,9 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
 	spaces.KnownMember, spaces.Operators, spaces.Retention = identity.KnowsMember, cfg.operators, cfg.retention
-	spaces.VerifyRetained = cfg.kubernetes.VerifyRetainedVolume
+	if spaces.VerifyRetained == nil {
+		spaces.VerifyRetained = cfg.kubernetes.VerifyRetainedVolume
+	}
 	if cfg.retriever != nil {
 		spaces.Retrier = cfg.retriever
 	}

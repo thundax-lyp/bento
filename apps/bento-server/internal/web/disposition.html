@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Workspace 处置查询 · Bento</title>
-<main>
+<main data-recovery-scope="{{.}}">
   <p><a href="/">返回门户</a></p>
   <h1>Workspace 处置查询</h1>
   <form id="query">
@@ -24,6 +24,30 @@
       <p id="exit-status" role="status"></p>
       <dl id="exit-details"></dl>
       <button id="read-exit" hidden>更新退出结果</button>
+    </section>
+    <section aria-labelledby="retrieval-heading">
+      <h2 id="retrieval-heading">授权取回</h2>
+      <p id="retrieval-eligibility"></p>
+      <form id="retrieval" hidden>
+        <label>组织工单 <input name="ticketId" required maxlength="1024"></label>
+        <label>已核验领取人引用 <input name="claimantVerificationRef" required maxlength="1024"></label>
+        <label>单一相对路径 <input name="relativePath" required maxlength="1024"></label>
+        <label>取回原因 <textarea name="reason" required maxlength="1024"></textarea></label>
+        <button>提交取回授权</button>
+      </form>
+      <button id="retry-retrieval" hidden>重试取回提交</button>
+      <p id="retrieval-status" role="status"></p>
+      <dl id="retrieval-details"></dl>
+      <button id="read-retrieval" hidden>更新取回结果</button>
+      <form id="claim" hidden>
+        <label>领取工单 <input name="ticketId" required maxlength="1024"></label>
+        <label>领取人核验引用 <input name="claimantVerificationRef" required maxlength="1024"></label>
+        <button>领取文件</button>
+      </form>
+      <button id="retry-claim" hidden>核对原领取请求</button>
+      <button id="read-claim" hidden>更新领取审计</button>
+      <p id="claim-status" role="status"></p>
+      <dl id="claim-details"></dl>
     </section>
     <h2>原操作</h2>
     <ul id="operations"></ul>
@@ -113,6 +137,18 @@ function showOperations() {
     link.href = "/api/v1/operations/" + encodeURIComponent(op.operationId);
     link.textContent = names[op.kind] + " · " + op.operationId;
     item.append(link);
+    if (op.kind === "retrieval") {
+      const read = document.createElement("button");
+      read.type = "button";
+      read.textContent = "回读取回";
+      read.addEventListener("click", () => void runRetrieval(async () => {
+        await refreshDisposition();
+        selectRetrieval(op.operationId);
+        await refreshRetrieval();
+        if (retrievalContext.claim?.auditPath) await refreshClaim();
+      }));
+      item.append(" ", read);
+    }
     if (op.actorId) item.append(" · 操作者 " + op.actorId);
     operations.append(item);
   }
@@ -137,6 +173,9 @@ query.addEventListener("submit", async (event) => {
       return;
     }
     show(await response.json());
+    openRetrievalContext();
+    if (retrievalContext.operationId) await refreshRetrieval();
+    if (retrievalContext.claim?.auditPath) await refreshClaim();
     status.textContent = "查询完成";
   } catch {
     status.textContent = "查询失败，请重试";
@@ -156,6 +195,7 @@ function setBusy(value) {
   exitForm.hidden = !workspace || !!operationId || !!retry;
   retryExit.hidden = !retry;
   readExit.hidden = !workspace || !operationId;
+  updateRetrievalControls();
 }
 
 function showExit(exit) {
@@ -186,6 +226,7 @@ async function refreshExit() {
     if (!response.ok) throw Error();
     const exit = await response.json();
     if (exit.operationId !== operationId || exit.kind !== "exit" || exit.memberId !== workspace.memberId) throw Error();
+    workspace.exit = exit;
     showExit(exit);
   } catch {
     exitStatus.textContent = "退出已受理，原操作回读失败，请更新退出结果";
@@ -266,4 +307,297 @@ readExit.addEventListener("click", async () => {
   await refreshExit();
   setBusy(false);
 });
+const retrievalForm = document.querySelector("#retrieval");
+const retrievalEligibility = document.querySelector("#retrieval-eligibility");
+const retrievalStatus = document.querySelector("#retrieval-status");
+const retrievalDetails = document.querySelector("#retrieval-details");
+const retryRetrieval = document.querySelector("#retry-retrieval");
+const readRetrieval = document.querySelector("#read-retrieval");
+const claimForm = document.querySelector("#claim");
+const claimStatus = document.querySelector("#claim-status");
+const claimDetails = document.querySelector("#claim-details");
+const retryClaim = document.querySelector("#retry-claim");
+const readClaim = document.querySelector("#read-claim");
+let retrievalContext;
+let retrievalRecord;
+
+const retrievalStates = {
+  accepted: "已受理，等待提取",
+  running: "正在提取",
+  cleanup_pending: "等待清理确认",
+  extracted: "已提取",
+  failed: "提取失败",
+  ineligible: "当前不符合取回条件",
+  confirmed: "已确认",
+  pending_confirmation: "待确认",
+  not_started: "未启动",
+};
+const claimOutcomes = {
+  unconfirmed: "传输待确认",
+  eligibility_denied: "领取被拒绝",
+  write_interrupted: "服务端传输中断",
+  server_write_completed: "服务端传输完成",
+};
+
+function retrievalStorageKey() {
+  return "bento:retrieval:" + document.querySelector("main").dataset.recoveryScope + ":" + workspace.workspaceId;
+}
+
+function saveRetrievalContext() {
+  // Save before posting so a reload can recover the original request and key.
+  sessionStorage.setItem(retrievalStorageKey(), JSON.stringify(retrievalContext));
+}
+
+function openRetrievalContext() {
+  retrievalContext = {};
+  try {
+    retrievalContext = JSON.parse(sessionStorage.getItem(retrievalStorageKey())) ?? {};
+  } catch {
+    // Leave the exit workflow usable if the browser blocks recovery storage.
+  }
+  retrievalRecord = undefined;
+  retrievalDetails.replaceChildren();
+  claimDetails.replaceChildren();
+  retrievalForm.reset();
+  claimForm.reset();
+  retrievalStatus.textContent = retrievalContext.pending ? "取回提交结果待确认" : "";
+  claimStatus.textContent = retrievalContext.claim?.pending ? "领取结果待确认" : "";
+}
+
+function updateRetrievalControls() {
+  const state = workspace?.exit?.workspaceState;
+  const locked = workspace?.destruction || state === "destruction_locked";
+  const expired = state === "retention_expired" ||
+    (workspace?.exit?.retainUntil && Date.parse(workspace.exit.retainUntil) <= Date.now());
+  const retained = state === "retained" && !locked && !expired &&
+    workspace.exit.retrievalChannel === "organization_ticket" && workspace.exit.writeReleased;
+  retrievalEligibility.textContent = workspace?.workspaceState === "destroyed" ? "已销毁" :
+    locked ? "已锁定销毁" :
+    expired ? "保留期已结束" : retained ? "保留中，可按组织工单授权取回" : "当前未开放取回";
+  const claim = retrievalContext?.claim;
+  retrievalForm.hidden = !retained || !!retrievalContext?.pending;
+  retryRetrieval.hidden = !workspace || !retrievalContext?.pending;
+  readRetrieval.hidden = !workspace || !retrievalContext?.operationId;
+  claimForm.hidden = !retained || !retrievalRecord?.claimUrl || !!claim?.pending;
+  retryClaim.hidden = !workspace || !claim?.pending;
+  readClaim.hidden = !workspace || !claim?.auditPath;
+  for (const control of [...retrievalForm.elements, ...claimForm.elements,
+    retryRetrieval, readRetrieval, retryClaim, readClaim]) {
+    control.disabled = busy;
+  }
+}
+
+function operationPath(id) {
+  return "/api/v1/operations/" + encodeURIComponent(id);
+}
+
+function claimPath(id) {
+  return "/api/v1/ops/retrievals/" + encodeURIComponent(id) + "/claims";
+}
+
+async function refreshRetrieval() {
+  const id = retrievalContext.operationId;
+  retrievalRecord = undefined;
+  retrievalDetails.replaceChildren();
+  retrievalStatus.textContent = "正在回读原取回操作";
+  try {
+    const response = await operatorFetch(operationPath(id));
+    if (!response.ok) throw Error();
+    const record = await response.json();
+    if (record.operationId !== id || record.workspaceId !== workspace.workspaceId ||
+        record.kind !== "retrieval") throw Error();
+    retrievalRecord = record;
+    const ready = record.status === "extracted" && record.staged === true &&
+      record.cleanup === "confirmed" && record.claimUrl === claimPath(id);
+    retrievalRecord.claimUrl = ready ? record.claimUrl : undefined;
+    retrievalStatus.textContent = ready ? "提取与清理已确认" :
+      (retrievalStates[record.status] ?? record.status);
+    field("取回操作 ID", id, retrievalDetails);
+    field("受理时间", record.acceptedAt, retrievalDetails);
+    field("清理", retrievalStates[record.cleanup], retrievalDetails);
+    if (ready && !workspace.destruction && workspace.exit?.workspaceState === "retained" &&
+        Date.parse(workspace.exit.retainUntil) > Date.now()) {
+      field("领取状态", "可领取", retrievalDetails);
+    }
+  } catch {
+    retrievalStatus.textContent = "原取回操作回读失败，请更新取回结果";
+  }
+}
+
+function jsonAttempt(body) {
+  return {key: crypto.randomUUID(), body};
+}
+
+function postAttempt(path, attempt) {
+  return operatorFetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "Idempotency-Key": attempt.key},
+    body: JSON.stringify(attempt.body),
+  });
+}
+
+function trimmedFields(form) {
+  return Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
+}
+
+async function submitRetrieval() {
+  const pending = retrievalContext.pending;
+  retrievalStatus.textContent = "正在提交取回授权";
+  try {
+    const response = await postAttempt("/api/v1/ops/workspaces/" +
+      encodeURIComponent(workspace.workspaceId) + "/retrievals", pending);
+    if ([400, 403, 409].includes(response.status)) {
+      delete retrievalContext.pending;
+      saveRetrievalContext();
+      await refreshDisposition();
+      retrievalStatus.textContent = {
+        400: "请核对工单、领取人引用、相对路径和原因",
+        403: "当前会话无取回授权权限",
+        409: "本次请求无法确认取回受理，请核对 Workspace 状态与原操作",
+      }[response.status];
+      return;
+    }
+    if (response.status !== 202) throw Error();
+    const receipt = await response.json();
+    if (!receipt.operationId || receipt.kind !== "retrieval" ||
+        receipt.workspaceId !== workspace.workspaceId ||
+        response.headers.get("Location") !== operationPath(receipt.operationId)) throw Error();
+    delete retrievalContext.pending;
+    selectRetrieval(receipt.operationId);
+    if (!workspace.operations.some((op) => op.operationId === receipt.operationId)) {
+      workspace.operations.push({operationId: receipt.operationId, kind: "retrieval"});
+      showOperations();
+    }
+    retrievalForm.reset();
+    claimForm.elements.ticketId.value = pending.body.ticketId;
+    claimForm.elements.claimantVerificationRef.value = pending.body.claimantVerificationRef;
+    await refreshRetrieval();
+  } catch {
+    retrievalStatus.textContent = "取回提交结果待确认，可重试原请求";
+  }
+}
+
+function selectRetrieval(id) {
+  retrievalContext.operationId = id;
+  claimForm.reset();
+  claimDetails.replaceChildren();
+  claimStatus.textContent = retrievalContext.claim?.pending ? "领取结果待确认" : "";
+  saveRetrievalContext();
+}
+
+async function refreshClaim() {
+  const claim = retrievalContext.claim;
+  claimDetails.replaceChildren();
+  try {
+    const response = await operatorFetch(claim.auditPath);
+    if (!response.ok) throw Error();
+    const record = await response.json();
+    if (record.operationId !== claim.operationId ||
+        claim.auditPath !== claimPath(claim.operationId) + "/" + encodeURIComponent(record.claimId)) throw Error();
+    claimStatus.textContent = claimOutcomes[record.outcome] ?? record.outcome;
+    field("领取对应取回操作", record.operationId, claimDetails);
+    field("领取审计 ID", record.claimId, claimDetails);
+    field("操作者", record.actorId, claimDetails);
+    field("请求时间", record.requestedAt, claimDetails);
+    field("授权时间", record.authorizedAt, claimDetails);
+    field("结束时间", record.finishedAt, claimDetails);
+    field("外部交接", record.externalHandoff === "unconfirmed" ? "未确认" : "待核对", claimDetails);
+  } catch {
+    claimStatus.textContent = "领取审计回读失败，请更新领取审计";
+  }
+}
+
+async function submitClaim() {
+  const claim = retrievalContext.claim;
+  const path = claimPath(claim.operationId);
+  claimStatus.textContent = "正在请求领取";
+  try {
+    const response = await postAttempt(path, claim.pending);
+    const audit = response.headers.get("Location");
+    const claimId = audit?.slice(path.length + 1);
+    if (!audit?.startsWith(path + "/") || !/^[a-zA-Z0-9-]+$/.test(claimId)) {
+      if (![400, 403, 404].includes(response.status)) throw Error();
+      delete claim.pending;
+      saveRetrievalContext();
+      claimStatus.textContent = "领取请求被拒绝，请核对工单和权限";
+      return;
+    }
+    claim.auditPath = audit;
+    saveRetrievalContext();
+    if (response.ok) {
+      const file = await response.blob();
+      const filename = response.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i);
+      const fallback = response.headers.get("Content-Disposition")?.match(/filename=(?:"((?:[^"\\]|\\.)*)"|([^;]+))/i);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = filename ? decodeURIComponent(filename[1]) :
+        (fallback?.[1]?.replace(/\\(.)/g, "$1") ?? fallback?.[2]?.trim() ?? "retrieval");
+      link.click();
+      const url = link.href;
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else if (response.status !== 409) {
+      throw Error();
+    }
+    delete claim.pending;
+    saveRetrievalContext();
+    claimForm.reset();
+    await refreshDisposition();
+    await refreshRetrieval();
+  } catch {
+    claimStatus.textContent = "领取结果待确认，可核对原领取请求";
+  }
+  if (claim.auditPath) await refreshClaim();
+}
+
+async function refreshDisposition() {
+  const response = await operatorFetch("/api/v1/ops/workspaces/" +
+    encodeURIComponent(workspace.workspaceId) + "/disposition");
+  if (!response.ok) {
+    retrievalRecord = undefined;
+    retrievalDetails.replaceChildren();
+    throw Error();
+  }
+  show(await response.json());
+}
+
+async function runRetrieval(action) {
+  if (busy || !workspace) return;
+  setBusy(true);
+  try {
+    await action();
+  } catch {
+    retrievalStatus.textContent = "无法保存或回读当前操作，请重试";
+  } finally {
+    setBusy(false);
+  }
+}
+
+retrievalForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const body = trimmedFields(retrievalForm);
+  void runRetrieval(async () => {
+    retrievalContext.pending = jsonAttempt(body);
+    saveRetrievalContext();
+    await submitRetrieval();
+  });
+});
+retryRetrieval.addEventListener("click", () => void runRetrieval(submitRetrieval));
+readRetrieval.addEventListener("click", () => void runRetrieval(async () => {
+  await refreshDisposition();
+  await refreshRetrieval();
+}));
+claimForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const body = trimmedFields(claimForm);
+  void runRetrieval(async () => {
+    retrievalContext.claim = {
+      operationId: retrievalContext.operationId,
+      pending: jsonAttempt(body),
+    };
+    saveRetrievalContext();
+    await submitClaim();
+  });
+});
+retryClaim.addEventListener("click", () => void runRetrieval(submitClaim));
+readClaim.addEventListener("click", () => void runRetrieval(refreshClaim));
 </script>
