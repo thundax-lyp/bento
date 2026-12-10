@@ -212,10 +212,7 @@ func TestDefaultOpenKubernetesCreateUnknown(t *testing.T) {
 	mux := http.NewServeMux()
 	web.RegisterPortal(mux, identity, nil)
 	service.ExitSession = identity.FromRequest
-	service.Register(mux, func(r *http.Request) (string, bool) {
-		session, ok := identity.FromRequest(r)
-		return session.MemberID, ok
-	})
+	service.Register(mux, identity.ReadSession)
 	gate := &gateway.Gateway{
 		PortalOrigin: origin, Store: gateway.PostgresStore{DB: db},
 		Identity: func(r *http.Request) (gateway.Identity, bool) {

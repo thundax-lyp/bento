@@ -87,9 +87,8 @@ func TestCloseWorkspaceOperations(t *testing.T) {
 		notifications.Add(1)
 	}}
 	mux := http.NewServeMux()
-	service.Register(mux, func(r *http.Request) (string, bool) {
-		id := r.Header.Get("X-Test-Identity")
-		return id, id != ""
+	service.Register(mux, func(r *http.Request) (auth.Session, error) {
+		return auth.Session{MemberID: r.Header.Get("X-Test-Identity")}, nil
 	})
 	request := func(method, path, member, key, origin string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "https://portal.example"+path, nil)
@@ -221,8 +220,8 @@ func TestOpenOperationPollDoesNotRetryAfterClose(t *testing.T) {
 					t.Fatalf("close returned %d: %s", out.Code, out.Body.String())
 				}
 			}}
-			Service{DB: db, Provider: provider}.Register(mux, func(*http.Request) (string, bool) {
-				return "alice", true
+			Service{DB: db, Provider: provider}.Register(mux, func(*http.Request) (auth.Session, error) {
+				return auth.Session{MemberID: "alice"}, nil
 			})
 			out := httptest.NewRecorder()
 			mux.ServeHTTP(out, httptest.NewRequest(http.MethodGet, "/api/v1/operations/open", nil))

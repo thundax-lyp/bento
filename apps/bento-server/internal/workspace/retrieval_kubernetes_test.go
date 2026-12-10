@@ -75,10 +75,7 @@ func TestRetrievalKubernetesHTTP(t *testing.T) {
 	}
 	service := Service{DB: db, ExitSession: identity.FromRequest, Operators: map[string]bool{"operator": true},
 		VerifyRetained: provider.VerifyRetainedVolume, Retrier: ret}
-	service.Register(mux, func(r *http.Request) (string, bool) {
-		session, ok := identity.FromRequest(r)
-		return session.MemberID, ok
-	})
+	service.Register(mux, identity.ReadSession)
 	const content = "retained workspace data across a verified release"
 	request := func(method, path, body string, expected int) (string, retrievalResult) {
 		t.Helper()
