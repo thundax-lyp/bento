@@ -31,6 +31,7 @@ By default both closures are exercised. Set lifecycle.kinds to ["stop"] or
 ["release"] to reproduce one path on its own dedicated Workspace.
 Use --normal-path for BEN-A02 HTTPS acceptance with both closures, independent
 Kubernetes binding and fence evidence, and a second admitted account.
+Use --release-reopen for BEN-04-04 via the portal release button.
 Use --stop-reopen for BEN-04-01 and BEN-05-01 via the portal stop button.
 Use --browser-reuse for both members to upload, stop, reopen, and locate PDFs.
 Also set lifecycle.neighborPdf to a PDF distinct from lifecycle.pdf.
@@ -55,8 +56,9 @@ if (process.argv[2] === '--help') {
     process.exit(0);
 }
 const browserReuse = process.argv[2] === '--browser-reuse';
-const stopReopen = process.argv[2] === '--stop-reopen';
-const normalPath = stopReopen || browserReuse || process.argv[2] === '--normal-path';
+const portalCloseKinds = new Map([['--stop-reopen', 'stop'], ['--release-reopen', 'release']]);
+const portalCloseKind = portalCloseKinds.get(process.argv[2]);
+const normalPath = Boolean(portalCloseKind) || browserReuse || process.argv[2] === '--normal-path';
 const lifecycle = normalPath || process.argv[2] === '--lifecycle';
 const operationsExit = process.argv[2] === '--operations-exit';
 const [configPath, evidencePath] = process.argv.slice(lifecycle || operationsExit ? 3 : 2);
@@ -66,7 +68,7 @@ if (!configPath || !evidencePath) {
 }
 
 const evidence = { scenario: operationsExit ? 'BEN-A03 / BEN-09-03' : lifecycle ? 'BEN-A02' : 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
-if (normalPath) evidence.profile = stopReopen ? 'stop-reopen' : browserReuse ? 'browser-reuse' : 'normal-path';
+if (normalPath) evidence.profile = portalCloseKind ? portalCloseKind + '-reopen' : browserReuse ? 'browser-reuse' : 'normal-path';
 let browser, fixture, reserved, stage = 'configuration';
 
 function check(condition, message) {
@@ -450,7 +452,7 @@ try {
         await runOperationsExit({ config, portal, route, operationPattern, environment, login, openWorkspace,
             step, status, check, until, timeout, observeBinding });
     } else if (lifecycle) {
-        await runLifecycle({ config, normalPath, browserReuse, stopReopen, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout });
+        await runLifecycle({ config, normalPath, browserReuse, portalCloseKind, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout });
     } else {
         await runA01();
     }

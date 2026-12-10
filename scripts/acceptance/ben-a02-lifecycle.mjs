@@ -60,9 +60,9 @@ export async function readPdf(page, origin, source, timeout, check) {
 }
 
 export async function runLifecycle({
-    config, normalPath, browserReuse, stopReopen, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
+    config, normalPath, browserReuse, portalCloseKind, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
 }) {
-    const { pdf, bindingCommand, fenceCommand, kinds = stopReopen ? ['stop'] : ['stop', 'release'] } = config.lifecycle ?? {};
+    const { pdf, bindingCommand, fenceCommand, kinds = portalCloseKind ? [portalCloseKind] : ['stop', 'release'] } = config.lifecycle ?? {};
     check(Array.isArray(kinds) && kinds.length > 0 && new Set(kinds).size === kinds.length &&
         kinds.every(kind => kind === 'stop' || kind === 'release'), 'Configure distinct lifecycle.kinds of stop or release');
     check(typeof pdf === 'string' && pdf && Array.isArray(bindingCommand) && bindingCommand.length &&
@@ -118,13 +118,15 @@ export async function runLifecycle({
             receipt.workspaceId === workspaceId && receipt.operationId === operationId &&
             receipt.instanceId === instanceId && receipt.pvcUid === pvcUid && receipt.pvUid === pvUid,
             'Fence observer did not confirm the closed binding');
-        if (stopReopen) check(receipt.writeCapablePods === 0, 'A write-capable Pod still exists before reopen');
+        if (portalCloseKind) check(receipt.writeCapablePods === 0, 'A write-capable Pod still exists before reopen');
+        if (portalCloseKind === 'release') check(receipt.originalPodAbsent === true, 'Original Pod still exists before reopen');
         const keys = ['driver', 'volumeHandle', 'source', 'nodeUid', 'requestedAt', 'storageObservedAt', 'observedAt'];
         check(keys.every(key => typeof receipt[key] === 'string' && /^[A-Za-z0-9_.:/+-]{1,128}$/.test(receipt[key])),
             'Invalid fence observation');
         return {
             ...oldBinding, operationId, runtimeStopped: true, storageFenced: true,
-            ...(stopReopen ? { writeCapablePods: receipt.writeCapablePods } : {}),
+            ...(portalCloseKind ? { writeCapablePods: receipt.writeCapablePods } : {}),
+            ...(portalCloseKind === 'release' ? { originalPodAbsent: true } : {}),
             ...Object.fromEntries(keys.map(key => [key, receipt[key]])),
         };
     }
@@ -213,12 +215,14 @@ export async function runLifecycle({
         const oldBinding = binding;
         const request = previous.context.request;
         const workspacePath = '/api/v1/workspaces/' + encodeURIComponent(previous.workspaceId);
-        let operationPath, pending, pendingStarted, stopPage;
+        const buttonName = kind === 'stop' ? '停止 Workspace' : '释放计算资源';
+        const action = kind === 'stop' ? '停止' : '释放';
+        let operationPath, pending, pendingStarted, closePage;
         await step(description + ' accepts close and revokes live entry', async () => {
-            if (stopReopen) {
-                stopPage = await previous.context.newPage();
-                await stopPage.goto(portal + '/');
-                await stopPage.getByRole('button', { name: '停止 Workspace', exact: true }).waitFor();
+            if (portalCloseKind) {
+                closePage = await previous.context.newPage();
+                await closePage.goto(portal + '/');
+                await closePage.getByRole('button', { name: buttonName, exact: true }).waitFor();
             }
             pendingStarted = Date.now();
             const issued = await request.post(portal + route.access(previous.workspaceId), { ...requestOptions, headers });
@@ -228,14 +232,19 @@ export async function runLifecycle({
                 pending.searchParams.has('ticket'), 'Unexpected pending entry URL');
             check(!previous.socket.closed, 'Expected a live DSH WebSocket before close');
             let accepted;
-            if (stopReopen) {
-                stopPage.once('dialog', async dialog => {
-                    if (dialog.message().includes('可能中断正在运行的 DSH 任务')) await dialog.accept();
-                    else await dialog.dismiss();
+            if (portalCloseKind) {
+                closePage.once('dialog', async dialog => {
+                    const message = dialog.message();
+                    if (message.includes('可能中断正在运行的 DSH 任务') &&
+                        message.endsWith(`确定${action}？`) && (kind !== 'release' || message.includes('可重新打开'))) {
+                        await dialog.accept();
+                    } else {
+                        await dialog.dismiss();
+                    }
                 });
-                const receipt = stopPage.waitForResponse(response =>
-                    response.url() === portal + workspacePath + '/stop' && response.request().method() === 'POST');
-                await Promise.all([receipt, stopPage.getByRole('button', { name: '停止 Workspace', exact: true }).click()]);
+                const receipt = closePage.waitForResponse(response =>
+                    response.url() === portal + workspacePath + '/' + kind && response.request().method() === 'POST');
+                await Promise.all([receipt, closePage.getByRole('button', { name: buttonName, exact: true }).click()]);
                 accepted = await receipt;
             } else {
                 accepted = await request.post(portal + workspacePath + '/' + kind, {
@@ -271,14 +280,15 @@ export async function runLifecycle({
                     const summary = await summaryResponse.json();
                     check(summary.workspaceId === previous.workspaceId && summary.environmentState === 'released' &&
                         !summary.appUrl, 'Workspace did not reach released state after close');
-                    if (stopPage) {
-                        check(summary.closeKind === 'stop', 'Workspace did not read back the stop action');
-                        await stopPage.getByRole('status').filter({ hasText: 'Workspace 已停止，原文件保留' }).waitFor();
-                        await stopPage.getByRole('button', { name: '打开 Workspace', exact: true })
-                            .and(stopPage.locator('button:enabled')).waitFor();
+                    if (closePage) {
+                        check(summary.workspaceState === 'available', 'Close did not preserve an available Workspace');
+                        check(summary.closeKind === kind, 'Workspace did not read back the selected close action');
+                        await closePage.getByRole('status').filter({ hasText: `Workspace 已${action}，原文件保留` }).waitFor();
+                        await closePage.getByRole('button', { name: '打开 Workspace', exact: true })
+                            .and(closePage.locator('button:enabled')).waitFor();
                     }
                     return { operationStatus: operation.status, environmentState: summary.environmentState,
-                        ...(stopPage ? { closeKind: summary.closeKind, portalConfirmed: true } : {}) };
+                        ...(closePage ? { closeKind: summary.closeKind, portalConfirmed: true } : {}) };
                 }
                 check(['accepted', 'pending_confirmation'].includes(operation.status), 'Close operation reached an unexpected state');
                 await delay(250);
@@ -308,7 +318,7 @@ export async function runLifecycle({
             await previous.context.close();
             return { binding: reopened, oldSessionStatus: oldSession.status(), muxStatus: current.socket.status };
         });
-        if (browserReuse || stopReopen) {
+        if (browserReuse || portalCloseKind) {
             await step(description + ' locates PDF in native DSH by filename and saved path', async () => {
                 await prepareComposer(current);
                 const { page } = current;
