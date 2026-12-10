@@ -112,7 +112,7 @@ func (s Service) acceptRetrieval(ctx context.Context, actor auth.Session, worksp
  FROM default_workspace w JOIN workspace_member_exit e USING (workspace_id, member_id)
  JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
  WHERE w.workspace_id = $1 AND w.released AND NOT w.closing AND c.status = 'succeeded'
- AND e.retain_until > clock_timestamp()
+ AND e.resumed_at IS NULL AND e.retain_until > clock_timestamp()
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
  AND NOT EXISTS (SELECT 1 FROM workspace_reopen_operation r
@@ -201,7 +201,7 @@ func (s Service) getRetrieval(ctx context.Context, id string) (retrievalResult, 
  CASE WHEN finished_at IS NOT NULL THEN staging_bytes IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = r.workspace_id)
   AND EXISTS (SELECT 1 FROM workspace_member_exit e WHERE e.operation_id = r.exit_operation_id
-   AND e.retain_until > clock_timestamp()) END
+   AND e.resumed_at IS NULL AND e.retain_until > clock_timestamp()) END
  FROM workspace_retrieval_operation r WHERE operation_id = $1`, id).
 		Scan(&result.WorkspaceID, &result.AcceptedAt, &result.Status, &cleanup, &result.FinishedAt, &result.Staged)
 	result.Cleanup = cleanup.String

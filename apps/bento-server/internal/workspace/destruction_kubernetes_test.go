@@ -3,9 +3,11 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,15 +28,21 @@ func TestDestructionWorkerKubernetesHTTP(t *testing.T) {
 	if config == "" || node == "" {
 		t.Skip("requires disposable K3s and HostPath CSI")
 	}
-	if !strings.HasPrefix(namespace, "bento-destruction-test-") || !strings.HasPrefix(node, "bento-l2-ben1001") {
+	if !strings.HasPrefix(namespace, "bento-destruction-test-") || (node != "bento-l2-ben0905" && !strings.HasPrefix(node, "bento-l2-ben1001")) {
 		t.Fatal("explicit BEN-10-01 test namespace and node are required")
 	}
 	db := workspaceTestDB(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	kube := environment.Kubernetes{Kubeconfig: config, Context: "default", Namespace: namespace,
 		Template: "destroy-test", Image: "bento-l2-ben1001-fixture:1", StorageClass: "bento-destroy-rwop",
 		Capacity: "1Gi", AppDomain: "apps.example", Port: 3080}
+	if image := os.Getenv("BENTO_REJOIN_TEST_IMAGE"); image != "" {
+		if !strings.HasPrefix(image, "bento-l2-ben0905-") || node != "bento-l2-ben0905" {
+			t.Fatal("explicit isolated BEN-09-05 test image and node are required")
+		}
+		kube.Image = image
+	}
 	observerNamespace := namespace + "-evidence"
 	kube.ProbeFence = func(ctx context.Context, target environment.FenceTarget) (environment.FenceEvidence, error) {
 		raw, err := json.Marshal(target.StopTarget)
@@ -129,20 +137,112 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 	execute(`INSERT INTO workspace_close_operation
  (operation_id,workspace_id,idempotency_key,kind,status,member_id,allocation_key,template,instance,binding_version,volume)
  SELECT 'original-stop',workspace_id,'stop','stop','succeeded',member_id,allocation_key,template,instance,version,volume
- FROM default_workspace;
- INSERT INTO bento_member_revocations (member_id,revoked_at) VALUES ('alice',now());
- INSERT INTO workspace_member_exit (operation_id,member_id,actor_id,reason,idempotency_key,workspace_id,close_operation_id)
- VALUES ('original-exit','alice','operator','test','exit','alice-workspace','original-stop');
- INSERT INTO workspace_destruction_request (request_id,workspace_id,applicant_id,reason,idempotency_key)
- VALUES ('original-request','alice-workspace','alice','test','request');
- INSERT INTO workspace_destruction_confirmation
- (confirmation_id,request_id,workspace_id,member_id,actor_id,allocation_key,template,instance,binding_version,volume,
- scope,backup_policy,created_at,expires_at)
- SELECT 'original-confirmation','original-request',workspace_id,member_id,'operator',allocation_key,template,instance,
- version,volume,'workspace_and_dsh','retain_separately',now(),now() + interval '5 minutes'
- FROM default_workspace;
- INSERT INTO workspace_destruction_operation (operation_id,workspace_id,confirmation_id,actor_id,idempotency_key,reason)
- VALUES ('original-destruction','alice-workspace','original-confirmation','operator','destroy','test')`)
+ FROM default_workspace`)
+
+	var issuerURL string
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer": issuerURL, "authorization_endpoint": issuerURL + "/authorize",
+			"token_endpoint": issuerURL + "/token", "jwks_uri": issuerURL + "/jwks",
+		})
+	}))
+	defer issuer.Close()
+	issuerURL = issuer.URL
+	portal := httptest.NewUnstartedServer(nil)
+	defer portal.Close()
+	identity, err := auth.New(ctx, issuerURL, "bento", "test", "https://"+portal.Listener.Addr().String(), map[auth.Identity]string{
+		{Issuer: issuerURL, Subject: "alice-sub"}:    "alice",
+		{Issuer: issuerURL, Subject: "carol-sub"}:    "carol",
+		{Issuer: issuerURL, Subject: "operator-sub"}: "operator",
+	}, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := func(member, token string) {
+		t.Helper()
+		execute(`INSERT INTO bento_login_sessions (session_id, member_id, expires_at) VALUES ($1,$2,now() + interval '1 hour')`,
+			fmt.Sprintf("%x", sha256.Sum256([]byte(token))), member)
+	}
+	session("operator", "ops-cookie")
+	session("alice", "alice-old")
+	session("carol", "carol-old")
+	service := Service{DB: db, Provider: kube, Template: kube.Template, Retention: time.Hour,
+		KnownMember: identity.KnowsMember, Operators: map[string]bool{"operator": true}, ExitSession: identity.FromRequest}
+	mux := http.NewServeMux()
+	identity.RegisterAdmission(mux, service.Operators, service.RestoreMember)
+	service.Register(mux, func(r *http.Request) (string, bool) {
+		s, ok := identity.FromRequest(r)
+		return s.MemberID, ok
+	})
+	portal.Config.Handler = mux
+	portal.StartTLS()
+	send := func(method, path, token, key, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, portal.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(&http.Cookie{Name: "__Host-bento-session", Value: token})
+		req.Header.Set("Origin", portal.URL)
+		req.Header.Set("Idempotency-Key", key)
+		resp, err := portal.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != want || resp.TLS == nil {
+			t.Fatalf("%s %s: status %d, want %d, body %s, err %v", method, path, resp.StatusCode, want, data, err)
+		}
+		return string(data)
+	}
+	exit := func(member string) exitResult {
+		t.Helper()
+		path := "/api/v1/ops/members/" + member + "/exit"
+		first := send("POST", path, "ops-cookie", "exit", `{"reason":"test"}`, 202)
+		retry := send("POST", path, "ops-cookie", "exit", `{"reason":"test"}`, 202)
+		var original, replay exitResult
+		if json.Unmarshal([]byte(first), &original) != nil || json.Unmarshal([]byte(retry), &replay) != nil ||
+			original.ID == "" || original.ID != replay.ID {
+			t.Fatalf("exit replay changed operation: %s / %s", first, retry)
+		}
+		return original
+	}
+	restore := func(member, exitID string) {
+		t.Helper()
+		input, _ := json.Marshal(map[string]string{"issuer": issuerURL, "subject": member + "-sub", "reason": "approved"})
+		data := send("POST", "/api/v1/ops/member-exits/"+exitID+"/restore", "ops-cookie", "", string(input), 200)
+		if !strings.Contains(data, `"memberId":"`+member+`"`) {
+			t.Fatalf("restoration changed membership: %s", data)
+		}
+		// The signed OIDC callback is covered by TestAdmissionHTTP. This fixture
+		// provisions a fresh DB-backed cookie after the operator restores access.
+		session(member, member+"-new")
+	}
+	const defaultWorkspace = "/api/v1/workspaces/default"
+	const operations = "/api/v1/operations/"
+	memberPath := "/api/v1/workspaces/" + target.WorkspaceID + "/destruction-requests"
+	var request destructionRequest
+	if err := json.Unmarshal([]byte(send("POST", memberPath, "alice-old", "request", `{"reason":"test"}`, 201)), &request); err != nil {
+		t.Fatal(err)
+	}
+	aliceExit := exit("alice")
+	opsPath := "/api/v1/ops/workspaces/" + target.WorkspaceID
+	input, _ := json.Marshal(destructionConfirmationInput{RequestID: request.ID, MemberID: "alice",
+		Scope: destructionOnlineScope, BackupPolicy: destructionBackupPolicy})
+	var confirmation destructionConfirmation
+	if err := json.Unmarshal([]byte(send("POST", opsPath+"/destruction-confirmations", "ops-cookie", "", string(input), 201)), &confirmation); err != nil {
+		t.Fatal(err)
+	}
+	var accepted destructionResult
+	if err := json.Unmarshal([]byte(send("POST", opsPath+"/destroy", "ops-cookie", "destroy",
+		`{"confirmationId":"`+confirmation.ID+`","reason":"test"}`, 202)), &accepted); err != nil {
+		t.Fatal(err)
+	}
+	restore("alice", aliceExit.ID)
+	send("GET", defaultWorkspace, "alice-old", "", "", 401)
+	send("POST", defaultWorkspace+"/open", "alice-new", "replacement", "", 409)
 
 	deleter := kube
 	deleter.Kubeconfig = os.Getenv("BENTO_DESTRUCTION_TEST_DELETER_KUBECONFIG")
@@ -150,7 +250,7 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		t.Fatal("requires an independent, restricted delete identity")
 	}
 	destroyer := environment.KubernetesDestroyer{Provider: kube, Deleter: deleter}
-	binding, err := destroyer.PrepareDestruction(ctx, stop, "original-destruction")
+	binding, err := destroyer.PrepareDestruction(ctx, stop, accepted.ID)
 	if err != nil || binding.VolumeHandle == "" || strings.Contains(binding.VolumeHandle, "/") ||
 		binding.VolumeHandle == "." || binding.VolumeHandle == ".." {
 		t.Fatalf("unexpected original CSI binding: %v", err)
@@ -203,25 +303,14 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		}
 		return kube.ConfigMapDestructionProbe(observerNamespace)(ctx, observation)
 	}
-	service := Service{DB: db, Provider: kube, Destroyer: destroyer, Operators: map[string]bool{"operator": true},
-		ExitSession: func(*http.Request) (auth.Session, bool) { return auth.Session{MemberID: "operator"}, true }}
-	mux := http.NewServeMux()
-	service.Register(mux, func(*http.Request) (string, bool) { return "operator", true })
-	portal := httptest.NewTLSServer(mux)
-	defer portal.Close()
+	service.Destroyer = destroyer
 	read := func() destructionResult {
 		t.Helper()
-		response, err := portal.Client().Get(portal.URL + "/api/v1/operations/original-destruction")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
 		var got destructionResult
-		if err := json.NewDecoder(response.Body).Decode(&got); err != nil || response.StatusCode != 200 ||
-			got.ID != binding.OperationID ||
-			got.CapacityRecovery != "pending_confirmation" ||
-			got.BackupState != "pending_confirmation" {
-			t.Fatalf("unexpected operation: %+v, HTTP %d: %v", got, response.StatusCode, err)
+		data := send("GET", operations+accepted.ID, "ops-cookie", "", "", 200)
+		if err := json.Unmarshal([]byte(data), &got); err != nil || got.ID != binding.OperationID ||
+			got.CapacityRecovery != "pending_confirmation" || got.BackupState != "pending_confirmation" {
+			t.Fatalf("unexpected operation: %s (%v)", data, err)
 		}
 		return got
 	}
@@ -246,5 +335,76 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 	if run("exec", control, "--", "cat", "/workspace/document") != "control-proof" {
 		t.Fatal("second account's data changed")
 	}
+	workspace := func(token string) summary {
+		t.Helper()
+		var current summary
+		if err := json.Unmarshal([]byte(send("GET", defaultWorkspace, token, "", "", 200)), &current); err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+	writerFor := func(current summary) (string, string) {
+		t.Helper()
+		var pod, volume string
+		if err := db.QueryRowContext(ctx, "SELECT instance, volume FROM default_workspace WHERE workspace_id = $1",
+			current.WorkspaceID).Scan(&pod, &volume); err != nil {
+			t.Fatal(err)
+		}
+		return pod, volume
+	}
+	podName := func(uid string) string {
+		return run("get", "pods", "-o", "jsonpath={.items[?(@.metadata.uid=='"+uid+"')].metadata.name}")
+	}
+	initialOpen := func(token, key string) summary {
+		t.Helper()
+		var accepted operation
+		data := send("POST", defaultWorkspace+"/open", token, key, "", 202)
+		if json.Unmarshal([]byte(data), &accepted) != nil || accepted.ID == "" {
+			t.Fatalf("missing initial operation: %s", data)
+		}
+		var current summary
+		wait(func() bool {
+			send("GET", operations+accepted.ID, token, "", "", 200)
+			current = workspace(token)
+			return current.EnvironmentState == "ready"
+		})
+		return current
+	}
+	replacement := initialOpen("alice-new", "replacement")
+	pod, volume := writerFor(replacement)
+	if replacement.WorkspaceID == target.WorkspaceID || volume == original.Volume || pod == original.Instance {
+		t.Fatal("replacement reused the original Workspace, volume or writer")
+	}
+	run("exec", podName(pod), "--", "sh", "-ec", `for file in "$@"; do test ! -e "/workspace/$file"; done`,
+		"sh", files[0], files[1], files[2], files[3])
+	send("GET", defaultWorkspace, "alice-old", "", "", 401)
+	send("GET", operations+aliceExit.ID, "ops-cookie", "", "", 200)
+	read()
+
+	retained := initialOpen("carol-old", "initial")
+	oldPod, oldVolume := writerFor(retained)
+	run("exec", podName(oldPod), "--", "sh", "-ec", "printf %s retained-proof > /workspace/document")
+	carolExit := exit("carol")
+	restore("carol", carolExit.ID)
+	send("GET", defaultWorkspace, "carol-old", "", "", 401)
+	send("POST", defaultWorkspace+"/open", "carol-new", "rejoin", "", 409)
+	workers := make(chan struct{}, 2)
+	go func() { defer func() { workers <- struct{}{} }(); service.RunCloseOperations(ctx) }()
+	go func() { defer func() { workers <- struct{}{} }(); service.RunReopenOperations(ctx) }()
+	defer func() { cancel(); <-workers; <-workers }()
+	wait(func() bool {
+		data := send("GET", operations+carolExit.ID, "ops-cookie", "", "", 200)
+		return strings.Contains(data, `"writeReleased":true`)
+	})
+	send("POST", defaultWorkspace+"/open", "carol-new", "rejoin", "", 202)
+	var rejoined summary
+	wait(func() bool { rejoined = workspace("carol-new"); return rejoined.EnvironmentState == "ready" })
+	newPod, newVolume := writerFor(rejoined)
+	if rejoined.WorkspaceID != retained.WorkspaceID || newVolume != oldVolume || newPod == oldPod ||
+		run("exec", podName(newPod), "--", "cat", "/workspace/document") != "retained-proof" {
+		t.Fatal("retained reopen did not preserve Workspace, volume and file under a new writer")
+	}
+	t.Log("Explicit HTTPS restoration checked both retained and destroyed Workspaces with real PVC/PV and file reads")
+
 	t.Log("Original writer released, PVC/PV and backend path absent, HTTPS confirms online deletion then CSI reclamation, control file unchanged")
 }

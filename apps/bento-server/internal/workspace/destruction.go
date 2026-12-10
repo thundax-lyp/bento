@@ -114,7 +114,7 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
  FROM default_workspace w
  JOIN workspace_destruction_confirmation d USING (workspace_id)
  JOIN workspace_destruction_request r ON r.request_id = d.request_id
- JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id
+ JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL
  JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
  WHERE w.workspace_id = $1 AND d.confirmation_id = $2 AND d.expires_at > clock_timestamp()
  AND r.workspace_id = w.workspace_id AND r.applicant_id = w.member_id

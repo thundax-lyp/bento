@@ -18,7 +18,10 @@ const Schema = `CREATE TABLE IF NOT EXISTS default_workspace (
  template text NOT NULL, volume text, instance text, version text, target text
 );
 ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS closing boolean NOT NULL DEFAULT false,
- ADD COLUMN IF NOT EXISTS released boolean NOT NULL DEFAULT false;
+ ADD COLUMN IF NOT EXISTS released boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
+ALTER TABLE default_workspace DROP CONSTRAINT IF EXISTS default_workspace_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS default_workspace_current_member ON default_workspace(member_id) WHERE NOT archived;
 CREATE TABLE IF NOT EXISTS workspace_close_operation (
  operation_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
  workspace_id text NOT NULL REFERENCES default_workspace(workspace_id),
@@ -61,11 +64,26 @@ CREATE TABLE IF NOT EXISTS workspace_member_exit (
  close_operation_id text REFERENCES workspace_close_operation(operation_id),
  retain_until timestamptz, disconnect_requested_at timestamptz
 );
+ALTER TABLE workspace_member_exit DROP CONSTRAINT IF EXISTS workspace_member_exit_member_id_fkey,
+ DROP CONSTRAINT IF EXISTS workspace_member_exit_member_id_key,
+ ADD COLUMN IF NOT EXISTS effective_at timestamptz,
+ ADD COLUMN IF NOT EXISTS restored_at timestamptz,
+ ADD COLUMN IF NOT EXISTS restored_by text,
+ ADD COLUMN IF NOT EXISTS restore_reason text,
+ ADD COLUMN IF NOT EXISTS resumed_at timestamptz;
+UPDATE workspace_member_exit e SET effective_at = m.revoked_at FROM bento_member_revocations m
+ WHERE e.member_id = m.member_id AND e.effective_at IS NULL;
+ALTER TABLE workspace_member_exit ALTER COLUMN effective_at SET DEFAULT clock_timestamp(),
+ ALTER COLUMN effective_at SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_member_exit_replay ON workspace_member_exit(member_id, idempotency_key);
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_member_exit_current ON workspace_member_exit(member_id) WHERE restored_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_member_exit_current_workspace
+ ON workspace_member_exit(workspace_id) WHERE resumed_at IS NULL;
 WITH queued AS (
  INSERT INTO workspace_close_operation (workspace_id, idempotency_key, kind, member_id, allocation_key, template)
  SELECT w.workspace_id, 'exit:' || e.operation_id, 'stop', w.member_id, w.allocation_key, w.template
  FROM workspace_member_exit e JOIN default_workspace w USING (workspace_id)
- WHERE e.close_operation_id IS NULL AND w.closing AND NOT w.released AND w.instance IS NULL
+ WHERE e.resumed_at IS NULL AND e.close_operation_id IS NULL AND w.closing AND NOT w.released AND w.instance IS NULL
  ON CONFLICT (workspace_id, idempotency_key) DO NOTHING RETURNING workspace_id, operation_id
 )
 UPDATE workspace_member_exit e SET close_operation_id = q.operation_id
@@ -105,7 +123,7 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
 	err = s.DB.QueryRowContext(ctx, `SELECT workspace_id, operation_id, allocation_key,
  template, volume, instance, version, target, closing, released,
  EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = w.workspace_id)
- FROM default_workspace w WHERE member_id = $1`, member).
+ FROM default_workspace w WHERE member_id = $1 AND NOT archived`, member).
 		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.destructionLocked)
 	return
 }

@@ -204,7 +204,7 @@ func retrievalStillEligible(ctx context.Context, tx *sql.Tx, item queuedRetrieva
  JOIN workspace_close_operation c ON c.operation_id = r.close_operation_id
  WHERE r.operation_id = $1 AND r.volume = $2 AND c.workspace_id = w.workspace_id
  AND e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.close_operation_id = c.operation_id
- AND e.retain_until = $3 AND e.retain_until > clock_timestamp()
+ AND e.resumed_at IS NULL AND e.retain_until = $3 AND e.retain_until > clock_timestamp()
  AND w.released AND NOT w.closing AND c.status = 'succeeded'
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, r.volume)

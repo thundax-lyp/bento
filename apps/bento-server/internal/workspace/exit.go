@@ -60,7 +60,8 @@ func (s Service) exit(ctx context.Context, actor auth.Session, member, key, reas
 	}
 	var id, oldKey, oldReason, oldActor string
 	err = tx.QueryRowContext(ctx, `SELECT operation_id, idempotency_key, reason, actor_id
- FROM workspace_member_exit WHERE member_id = $1`, member).Scan(&id, &oldKey, &oldReason, &oldActor)
+ FROM workspace_member_exit WHERE member_id = $1 AND (idempotency_key = $2 OR restored_at IS NULL)
+ ORDER BY (idempotency_key = $2) DESC LIMIT 1`, member, key).Scan(&id, &oldKey, &oldReason, &oldActor)
 	if err == nil {
 		if oldKey != key || oldReason != reason || oldActor != actor.MemberID {
 			return "", errExitConflict
@@ -87,7 +88,8 @@ func (s Service) exit(ctx context.Context, actor auth.Session, member, key, reas
 		return "", err
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO workspace_member_exit
- (member_id, actor_id, reason, idempotency_key) VALUES ($1, $2, $3, $4) RETURNING operation_id`,
+  (member_id, actor_id, reason, idempotency_key, effective_at)
+ SELECT $1, $2, $3, $4, revoked_at FROM bento_member_revocations WHERE member_id = $1 RETURNING operation_id`,
 		member, actor.MemberID, reason, key).Scan(&id)
 	if err != nil {
 		return "", err
@@ -104,7 +106,9 @@ func (s Service) attachExitWorkspace(ctx context.Context, tx *sql.Tx, member, id
 	err := tx.QueryRowContext(ctx, `SELECT w.workspace_id, w.closing, w.released,
  EXISTS (SELECT 1 FROM workspace_reopen_operation r WHERE r.workspace_id = w.workspace_id
  AND r.status = 'pending_confirmation'), w.instance IS NOT NULL AND w.version IS NOT NULL AND w.volume IS NOT NULL
- FROM default_workspace w WHERE w.member_id = $1 FOR UPDATE`, member).Scan(&workspace, &closing, &released, &reopening, &bound)
+ FROM default_workspace w WHERE w.member_id = $1 AND NOT w.archived
+ AND NOT EXISTS (SELECT 1 FROM workspace_member_exit e WHERE e.workspace_id = w.workspace_id AND e.resumed_at IS NULL)
+ FOR UPDATE`, member).Scan(&workspace, &closing, &released, &reopening, &bound)
 	if missing(err) {
 		return nil
 	}
@@ -137,8 +141,7 @@ func (s Service) attachExitWorkspace(ctx context.Context, tx *sql.Tx, member, id
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE workspace_member_exit e SET workspace_id = $2, close_operation_id = $3,
- retain_until = m.revoked_at + $4 * interval '1 second' FROM bento_member_revocations m
- WHERE e.operation_id = $1 AND e.member_id = m.member_id`,
+ retain_until = e.effective_at + $4 * interval '1 second' WHERE e.operation_id = $1`,
 		id, workspace, closeID, int64(s.Retention.Seconds()))
 	return err
 }
@@ -149,19 +152,19 @@ func (s Service) getExit(ctx context.Context, id string) (exitResult, error) {
 
 func readExit(ctx context.Context, db operationReader, id string) (exitResult, error) {
 	result := exitResult{Kind: "exit", Status: "pending_confirmation", WorkspaceState: "closing", MemberState: "revoked"}
-	var hasWorkspace, retained, expired, destructionLocked, destroyed bool
-	err := db.QueryRowContext(ctx, `SELECT e.operation_id, e.member_id, m.revoked_at, e.retain_until, e.disconnect_requested_at,
- e.workspace_id IS NOT NULL, COALESCE(w.released AND NOT w.closing AND c.status = 'succeeded'
+	var hasWorkspace, retained, expired, destructionLocked, destroyed, resumed bool
+	err := db.QueryRowContext(ctx, `SELECT e.operation_id, e.member_id, e.effective_at, e.retain_until, e.disconnect_requested_at,
+ e.workspace_id IS NOT NULL, (e.resumed_at IS NOT NULL OR COALESCE(w.released AND NOT w.closing AND c.status = 'succeeded'
  AND c.workspace_id = w.workspace_id
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
-   = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume), false),
- COALESCE(e.retain_until <= now(), false), d.operation_id IS NOT NULL, d.online_deleted_at IS NOT NULL
- FROM workspace_member_exit e JOIN bento_member_revocations m USING (member_id)
+   = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume), false)),
+ COALESCE(e.retain_until <= now(), false), d.operation_id IS NOT NULL, d.online_deleted_at IS NOT NULL, e.resumed_at IS NOT NULL
+ FROM workspace_member_exit e
  LEFT JOIN default_workspace w ON w.workspace_id = e.workspace_id
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id
  LEFT JOIN workspace_destruction_operation d ON d.workspace_id = w.workspace_id
  WHERE e.operation_id = $1`, id).Scan(&result.ID, &result.MemberID, &result.EffectiveAt, &result.RetainUntil,
-		&result.DisconnectRequestedAt, &hasWorkspace, &retained, &expired, &destructionLocked, &destroyed)
+		&result.DisconnectRequestedAt, &hasWorkspace, &retained, &expired, &destructionLocked, &destroyed, &resumed)
 	if err != nil {
 		return result, err
 	}
@@ -172,6 +175,8 @@ func readExit(ctx context.Context, db operationReader, id string) (exitResult, e
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "destroyed", retained
 	case destructionLocked:
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "destruction_locked", retained
+	case resumed:
+		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "reopen_reserved", true
 	case retained:
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "retained", true
 		if expired {
@@ -223,9 +228,7 @@ func (s Service) exitHandler(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 		defer cancel()
 		if s.CloseMember != nil {
-			s.CloseMember(member)
-			if _, err := s.DB.ExecContext(ctx, `UPDATE workspace_member_exit SET disconnect_requested_at =
- COALESCE(disconnect_requested_at, now()) WHERE operation_id = $1`, id); err != nil {
+			if err := s.disconnectExit(ctx, member, id); err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
@@ -244,4 +247,28 @@ func writeExit(w http.ResponseWriter, status int, result exitResult) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (s Service) disconnectExit(ctx context.Context, member, id string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := auth.LockMember(ctx, tx, member); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE workspace_member_exit SET disconnect_requested_at = COALESCE(disconnect_requested_at, clock_timestamp())
+ WHERE operation_id = $1 AND restored_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 1 {
+		s.CloseMember(member)
+	}
+	return tx.Commit()
 }

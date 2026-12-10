@@ -47,6 +47,7 @@
 | 请求                                                                    | 权限与入参                                                                                   | 成功应答                                                                           |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `POST /api/v1/ops/members`                                              | 成员管理权限。传入 issuer、subject 和准入原因。                                              | `200` 返回已生效的成员记录及状态。准入时不分配环境。                               |
+| `POST /api/v1/ops/member-exits/{exitId}/restore`                        | 成员管理权限。传入原身份 issuer、subject 和重新批准原因。                                    | `200` 恢复原成员的登录资格。                                                       |
 | `POST /api/v1/ops/members/{memberId}/exit`                              | 成员管理权限。传入退出原因，使用 `Idempotency-Key`。                                         | `202` 返回退出操作。响应前已提交撤权与清理记录，连接及写入权回收由操作状态反映。   |
 | `GET /api/v1/ops/workspaces/{workspaceId}/disposition`                  | 可信运营会话。路径指定 Workspace ID。                                                        | `200` 返回归属、持久绑定摘要、处置状态、后端结论与原操作索引。                     |
 | `POST /api/v1/ops/workspaces/{workspaceId}/retrievals`                  | 运营会话。传入组织工单、领取人核验引用、单个授权文件相对路径和原因，使用 `Idempotency-Key`。 | `202` 持久化受理，`Location` 指向取回操作。                                        |
@@ -69,7 +70,9 @@
 - 授权或目标校验失败时不加销毁锁。确认过期、已消费、绑定改变或目标冲突时返回 `409`。同一已受理请求重投时先按幂等键查原操作，仍须校验查询权限。
 - 正常销毁提交 `confirmationId` 和 `reason`。受理前须确认成员退出和匹配原绑定的写入权回收已完成。受理响应含运营操作查询入口 `Location`，同一运营人员按原键和原请求重投返回同一操作。持久销毁操作的 Workspace 唯一关联即销毁锁。销毁与取回受理先对同一 Workspace 行加事务锁，再读取该关联，以同一个持久状态判定是否允许新取回。
 - 准入请求的 JSON 包含 `issuer`、`subject` 和 `reason`，其中 `issuer` 必须匹配 Server 配置的 OIDC 发行方。成功响应包含 `memberId`、`issuer`、`subject` 和 `memberState: "active"`。相同身份重投复用原成员 ID 和首条准入记录，已撤销身份返回 `409`。
-- 退出请求的 JSON 包含 `reason`。运营查询返回 `memberState`、`effectiveAt`、`disconnectRequestedAt`、`writeReleased`、`workspaceState` 和适用的 `retainUntil`。连接关闭时间记录本进程发出取消的时点。仅确认旧写入权回收且仍在 Workspace 保留期内时返回组织工单渠道，保留期届满后成员身份继续保持撤销。
+- 显式恢复绑定路径中的退出操作与请求中的 `issuer`、`subject`。发行方须匹配当前受信配置，既有身份绑定和 `memberId` 保持稳定。记录恢复时间、操作者与原因。相同操作者、退出操作和原因重投返回原资格结果。绑定不符、已被后续退出撤销或修改恢复原因时返回 `409`。成员须重新登录，旧会话和入口票据继续失效。
+- 恢复后通过原默认 Workspace 打开入口申请存储访问。保留期内须有匹配原卷和原绑定的写入权回收记录，还须确认取回任务清理已结束。受理重开后结束该次退出的取回窗口并清空暂存。已有销毁锁且在线删除未确认时返回 `409`。在线删除确认后，首次打开登记新的 Workspace、操作和分配键，原记录继续供运营查询。
+- 退出请求的 JSON 包含 `reason`。运营查询返回 `memberState`、`effectiveAt`、`disconnectRequestedAt`、`writeReleased`、`workspaceState` 和适用的 `retainUntil`。连接关闭时间记录本进程发出取消的时点。仅确认旧写入权回收且仍在 Workspace 保留期内时返回组织工单渠道，保留期届满停止取回。成员登录资格由显式恢复流程管理。
 - 取回受理的 JSON 包含 `ticketId`、`claimantVerificationRef`、`relativePath` 和 `reason`。每项须非空、最长 1024 字节且不得含控制字符。路径以 Workspace 根目录为基准，使用单个规范的相对文件路径。工单和核验引用由运营人员在组织渠道核验后提交。
 - 受理回执返回 `operationId`、`kind: "retrieval"`、`status: "accepted"`、`workspaceId` 和 `acceptedAt`。同一操作者对同一 Workspace 重投相同键和内容，通过当前资格复核后复用原回执。原绑定或授权内容冲突、写入权未回收、保留期已过或销毁已受理时返回 `409`。运营查询在同一操作 ID 下显示当前状态，可为 `accepted`、`running`、`cleanup_pending`、`extracted`、`failed` 或 `ineligible`，并在有相应结果时显示 `cleanup`、`finishedAt` 和 `staged`。
 - 取回限于保留期内、写入权已回收且未进入销毁流程的原 Workspace。开始取回和实际交付前均复核条件。销毁受理后禁止新取回及尚未交付的文件交付，实际删除前确认在途取回任务和写入端已退出。启用执行器需配置独立受限 Runner 的 `BENTO_RETRIEVAL_KUBECONFIG`、`BENTO_RETRIEVAL_KUBE_CONTEXT` 及 `BENTO_RETRIEVAL_IMAGE`。临时 Job 只读访问原卷，单文件暂存上限 16 MiB。确认 Job 及其 Pod 已清理并复核资格后，文件才可进入私有 PostgreSQL 暂存。查询只显示状态。保留期结束或销毁受理后，执行器清空暂存，保留摘要和执行证据。组织核准渠道负责运营领取之后的实际交接。

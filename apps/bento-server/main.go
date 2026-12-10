@@ -125,7 +125,7 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	}
 	portal := http.NewServeMux()
 	identity.Register(portal)
-	identity.RegisterAdmission(portal, cfg.operators)
+	identity.RegisterAdmission(portal, cfg.operators, spaces.RestoreMember)
 	web.RegisterPortal(portal, identity, cfg.operators)
 	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
