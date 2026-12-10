@@ -56,21 +56,43 @@ const conflict = () =>
         error: "同名文件已存在。原文件已保留，请改名后重试。",
     });
 
+function validName(name) {
+    return /^[\p{L}\p{N}][\p{L}\p{N} _.-]*\.pdf$/iu.test(name) &&
+        Buffer.byteLength(name) <= 180 && name.trim() === name;
+}
+
+async function locate(root, request) {
+    const paths = new URL(request.url).searchParams.getAll("path");
+    const prefix = root + "/";
+    const name = paths[0]?.startsWith(prefix) ? paths[0].slice(prefix.length) : paths[0] ?? "";
+    if (paths.length !== 1 || !validName(name))
+        return reply(400, { error: "请输入 PDF 文件名或 Workspace 内的完整保存路径。" });
+    if ((await realpath(root).catch(() => null)) !== root)
+        return reply(503, { error: "Workspace 挂载不可用。" });
+    const path = join(root, name);
+    try {
+        const info = await lstat(path);
+        if (info.isFile())
+            return reply(200, { path, bytes: info.size });
+    } catch (error) {
+        if (error.code !== "ENOENT")
+            return reply(503, { error: "无法查询 Workspace，请重试。" });
+    }
+    return reply(404, { error: "Workspace 中未找到该 PDF。" });
+}
+
 export function uploadTo(root) {
     // One admitted member and one DSH writer process own this Workspace.
     let inFlight = false;
     return async (request) => {
         if (request.method === "GET")
-            return reply(200, { ...limits, inFlight });
+            return new URL(request.url).pathname === endpoint + "/file"
+                ? locate(root, request)
+                : reply(200, { ...limits, inFlight });
         const params = new URL(request.url).searchParams;
         const names = params.getAll("name");
         const name = names[0] ?? "";
-        if (
-            names.length !== 1 ||
-            !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*\.pdf$/iu.test(name) ||
-            Buffer.byteLength(name) > 180 ||
-            name.trim() !== name
-        ) {
+        if (names.length !== 1 || !validName(name)) {
             return reply(400, { error: "文件名必须是单个 PDF 文件名。" });
         }
         if (
@@ -169,14 +191,16 @@ export function apply(ctx) {
             }),
         "Bento Workspace PDF import",
     );
-    ctx.effect(
-        () =>
-            ctx.connection.fetch.register({
-                path: endpoint + "/limits",
-                methods: ["GET"],
-                requestBody: "buffered",
-                fetch: handler,
-            }),
-        "Bento Workspace PDF import limits",
-    );
+    for (const resource of ["limits", "file"]) {
+        ctx.effect(
+            () =>
+                ctx.connection.fetch.register({
+                    path: endpoint + "/" + resource,
+                    methods: ["GET"],
+                    requestBody: "buffered",
+                    fetch: handler,
+                }),
+            "Bento Workspace PDF " + resource,
+        );
+    }
 }

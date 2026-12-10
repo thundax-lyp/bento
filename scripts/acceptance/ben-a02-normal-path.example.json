@@ -35,6 +35,7 @@
     },
     "lifecycle": {
         "pdf": "/absolute/path/to/source.pdf",
+        "neighborPdf": "/absolute/path/to/another-source.pdf",
         "bindingCommand": [
             "node",
             "scripts/acceptance/ben-a02-kubernetes.mjs",

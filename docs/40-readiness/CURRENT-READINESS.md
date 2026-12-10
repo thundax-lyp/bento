@@ -270,6 +270,12 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 复测会在测试 Workspace 留下 PDF 和 DSH 会话。证据文件使用新路径保存，凭据和证书私钥留在部署侧。隔离运行结束后，按部署记录清理本次创建的测试资源。
 
+### BEN-05-05 浏览器保存与查找复测
+
+在上节的双集群配置中部署含查找入口的 DSH 镜像。使用两个专用成员和两份内容不同、大小不超过 64 KiB 的 PDF。在浏览器配置中将第二份文件填入 `lifecycle.neighborPdf`，并确保节点侧观察器能为两个测试成员的关停发布回执。
+
+运行 `node scripts/acceptance/ben-a01.mjs --browser-reuse <browser.json> <new-evidence.json>`。Alice 和 Bob 都从门户打开原生 DSH Web，用文件控件导入并核对保存路径、字节数与 SHA-256。Alice 沿用原有 stop 和 release 复测，Bob 执行 stop。每次重开后，先通过界面分别按文件名和保存路径查找，核对界面返回的路径与字节数，再由新建 DSH 会话从该路径读回并比对 SHA-256。脚本沿用原 PVC/PV、旧入口失效及可信关停回执检查。运行会留下测试文件和会话，按隔离部署记录清理两位成员的测试资源。 [浏览器入口](../../scripts/acceptance/ben-a01.mjs)
+
 ### BEN-05-06 小规模导入边界取证
 
 2026-12-09，在隔离 DSH `0.2.2-rc.5` 沙盒中，Chromium 在上传前显示单文件 256 KiB、Workspace 1 MiB 和一次在途，认证接口复跑了五项边界。有效 PDF 恰好 262144 字节时保存成功，多 1 字节返回 413；暂停首个请求的请求体时第二个返回 409；同名不同内容返回 409，原件 SHA-256 不变；Workspace 剩余 1 字节时返回 507。最终共 5 个文件、1048575 字节，无新增暂存或在途。 [认证接口取证脚本](../../scripts/acceptance/ben-a02-limits.mjs) · [本地回归测试](../../deploy/images/dsh/pdf-import/host.test.mjs)

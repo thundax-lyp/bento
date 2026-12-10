@@ -3,6 +3,49 @@ window.__ModuleLoader__.load({
     factory(require) {
         const { createElement, useEffect, useRef, useState } = require("react");
 
+        function FindPdf() {
+            const [path, setPath] = useState("");
+            const [result, setResult] = useState("");
+            const [busy, setBusy] = useState(false);
+            async function find(event) {
+                event.preventDefault();
+                setBusy(true);
+                setResult("正在查找 PDF");
+                try {
+                    const query = new URLSearchParams({ path });
+                    const response = await fetch("/api/bento/workspace-pdf/file?" + query);
+                    const file = await response.json();
+                    setResult(response.ok ? `已找到 ${file.path}（${file.bytes} 字节）` : file.error);
+                } catch {
+                    setResult("查找失败，请重试。");
+                } finally {
+                    setBusy(false);
+                }
+            }
+            return createElement(
+                "span",
+                null,
+                createElement("input", {
+                    "aria-label": "PDF 文件名或保存路径",
+                    placeholder: "PDF 文件名或保存路径",
+                    value: path,
+                    disabled: busy,
+                    onKeyDown: event => {
+                        if (event.key === "Enter") {
+                            event.stopPropagation();
+                            if (path && !busy) find(event);
+                        }
+                    },
+                    onChange: event => {
+                        setPath(event.target.value);
+                        setResult("");
+                    },
+                }),
+                createElement("button", { type: "button", onClick: find, disabled: busy || !path }, "查找 PDF"),
+                createElement("span", { role: "status", "data-bento-pdf-find": "" }, result),
+            );
+        }
+
         function ImportPdf() {
             const input = useRef(null);
             const [busy, setBusy] = useState(false);
@@ -81,6 +124,7 @@ window.__ModuleLoader__.load({
                     { role: "status", "data-bento-pdf-status": "" },
                     status,
                 ),
+                createElement(FindPdf),
             );
         }
 

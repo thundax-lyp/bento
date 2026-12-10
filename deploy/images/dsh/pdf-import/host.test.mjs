@@ -179,3 +179,33 @@ test("two uploads cannot both claim the last quota bytes", async (t) => {
     assert.equal((await upload(request("second.pdf"))).status, 507);
     assert.deepEqual((await readdir(root)).sort(), ["existing", "first.pdf"]);
 });
+
+test("locates a saved PDF after recreating the Workspace handler", async (t) => {
+    const root = await workspace(t);
+    const name = "会议 记录.pdf";
+    const path = join(root, name);
+    assert.equal((await uploadTo(root)(request(name))).status, 201);
+    const reopened = uploadTo(root);
+    const find = (value) =>
+        reopened(
+            new Request(
+                "https://workspace.example/api/bento/workspace-pdf/file?" +
+                    new URLSearchParams({ path: value }),
+            ),
+        );
+
+    for (const value of [name, path]) {
+        const result = await find(value);
+        assert.equal(result.status, 200);
+        assert.deepEqual(await result.json(), { path, bytes: bytes.length });
+    }
+    await symlink(path, join(root, "alias.pdf"));
+    await mkdir(join(root, "directory.pdf"));
+    for (const value of ["missing.pdf", "alias.pdf", "directory.pdf"]) {
+        assert.equal((await find(value)).status, 404);
+    }
+    for (const value of ["../会议 记录.pdf", "/elsewhere/会议 记录.pdf"]) {
+        assert.equal((await find(value)).status, 400);
+    }
+    assert.deepEqual(await readFile(path), bytes);
+});
