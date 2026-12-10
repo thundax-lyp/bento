@@ -79,7 +79,8 @@ func TestLoginLifecycle(t *testing.T) {
 		}
 	}))
 	defer idp.Close()
-	members := map[Identity]string{{idp.URL, "alice"}: "member-a", {idp.URL, "bob"}: "member-b"}
+	aliceID, bobID := "member-a-"+rand.Text(), "member-b-"+rand.Text()
+	members := map[Identity]string{{idp.URL, "alice"}: aliceID, {idp.URL, "bob"}: bobID}
 	ctx := context.Background()
 	var revoked Session
 	service := func() *Auth {
@@ -140,7 +141,7 @@ func TestLoginLifecycle(t *testing.T) {
 	login("wrong-issuer", 401)
 	alice, bob := login("alice", 303), login("bob", 303)
 	other := service()
-	for token, member := range map[string]string{alice: "member-a", bob: "member-b"} {
+	for token, member := range map[string]string{alice: aliceID, bob: bobID} {
 		if got, ok := other.LookupSession(ctx, sessionID(token)); !ok || got.MemberID != member {
 			t.Fatalf("session unavailable from fresh service: %+v", got)
 		}
@@ -149,14 +150,14 @@ func TestLoginLifecycle(t *testing.T) {
 	if request("POST", "/logout", "https://other.example", cookie).Code != 403 || request("POST", "/logout", origin, cookie).Code != 303 {
 		t.Fatal("unexpected logout status")
 	}
-	if _, ok := other.LookupSession(ctx, sessionID(alice)); ok || revoked != (Session{"member-a", sessionID(alice)}) {
+	if _, ok := other.LookupSession(ctx, sessionID(alice)); ok || revoked != (Session{aliceID, sessionID(alice)}) {
 		t.Fatal("logout did not revoke persisted session and notify Gateway")
 	}
 	if _, ok := other.LookupSession(ctx, sessionID(bob)); !ok {
 		t.Fatal("logging out Alice revoked Bob")
 	}
 	next := login("alice", 303)
-	if got, ok := other.LookupSession(ctx, sessionID(next)); !ok || got.MemberID != "member-a" || next == alice {
+	if got, ok := other.LookupSession(ctx, sessionID(next)); !ok || got.MemberID != aliceID || next == alice {
 		t.Fatal("relogin did not preserve member with a fresh session")
 	}
 }

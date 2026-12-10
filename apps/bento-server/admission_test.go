@@ -203,7 +203,7 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type attempt struct{ subject, nonce, challenge string }
+	type attempt struct{ subject, nonce, challenge, issuerOverride string }
 	var pending sync.Map
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		issuer := "http://" + r.Host
@@ -220,7 +220,7 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 			if cookie, err := r.Cookie("test_subject"); subject == "" && err == nil {
 				subject = cookie.Value
 			}
-			pending.Store(code, attempt{subject, q.Get("nonce"), q.Get("code_challenge")})
+			pending.Store(code, attempt{subject, q.Get("nonce"), q.Get("code_challenge"), q.Get("test_issuer")})
 			callback := q.Get("redirect_uri") + "?code=" + code + "&state=" + url.QueryEscape(q.Get("state"))
 			http.Redirect(w, r, callback, http.StatusSeeOther)
 		case "/token":
@@ -230,7 +230,10 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 				return
 			}
 			a := saved.(attempt)
-			payload, _ := json.Marshal(map[string]any{"iss": issuer, "sub": a.subject, "aud": "bento", "nonce": a.nonce, "exp": time.Now().Add(time.Minute).Unix()})
+			if a.issuerOverride != "" {
+				issuer = a.issuerOverride
+			}
+			payload, _ := json.Marshal(map[string]any{"iss": issuer, "sub": a.subject, "email": "shared@example.test", "email_verified": true, "aud": "bento", "nonce": a.nonce, "exp": time.Now().Add(time.Minute).Unix()})
 			jws, err := signer.Sign(payload)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)

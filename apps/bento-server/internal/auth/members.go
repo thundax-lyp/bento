@@ -4,6 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 )
 
 var ErrMemberRevoked = errors.New("member access revoked")
@@ -42,18 +46,52 @@ func CheckActiveMember(ctx context.Context, tx *sql.Tx, id string) error {
 	return err
 }
 
+// bindDirectory reserves each configured ID before the server accepts traffic.
+// An ID can keep its existing explicit admission, but cannot change owners.
+func bindDirectory(ctx context.Context, db *sql.DB, members map[Identity]string) error {
+	if len(members) == 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	identities := slices.SortedFunc(maps.Keys(members), func(a, b Identity) int {
+		return strings.Compare(members[a], members[b])
+	})
+	for _, identity := range identities {
+		id := members[identity]
+		if _, err := tx.ExecContext(ctx, `INSERT INTO bento_member_admissions
+   (issuer, subject, member_id, reason, actor_id, directory_only)
+   VALUES ($1, $2, $3, 'preapproved member directory', '', true)
+   ON CONFLICT DO NOTHING`, identity.Issuer, identity.Subject, id); err != nil {
+			return err
+		}
+		var stored string
+		err := tx.QueryRowContext(ctx, `SELECT member_id FROM bento_member_admissions
+   WHERE issuer = $1 AND subject = $2`, identity.Issuer, identity.Subject).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && stored != id) {
+			return fmt.Errorf("preapproved member ID %q conflicts with an existing identity binding", id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 type memberQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 func (a *Auth) memberID(ctx context.Context, db memberQuery, identity Identity) (string, error) {
 	var member string
-	// A persisted binding wins. A file entry cannot sign in as an ID
-	// already bound to a different identity in the database.
-	err := db.QueryRowContext(ctx, `SELECT COALESCE(
- (SELECT member_id FROM bento_member_admissions WHERE issuer = $1 AND subject = $2),
- CASE WHEN NOT EXISTS (SELECT 1 FROM bento_member_admissions WHERE member_id = $3)
- THEN $3 ELSE '' END)`, identity.Issuer, identity.Subject, a.members[identity]).Scan(&member)
+	// Directory entries authorize login only while present in the configuration.
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((
+ SELECT member_id FROM bento_member_admissions WHERE issuer = $1 AND subject = $2
+ AND (NOT directory_only OR member_id = $3)), '')`,
+		identity.Issuer, identity.Subject, a.members[identity]).Scan(&member)
 	return member, err
 }
 
@@ -65,6 +103,6 @@ func (a *Auth) KnowsMember(ctx context.Context, tx *sql.Tx, id string) (bool, er
 	}
 	var known bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
- SELECT 1 FROM bento_member_admissions WHERE member_id = $1)`, id).Scan(&known)
+ SELECT 1 FROM bento_member_admissions WHERE member_id = $1 AND NOT directory_only)`, id).Scan(&known)
 	return known, err
 }

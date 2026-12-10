@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 var errAdmissionConflict = errors.New("member identity binding conflict")
@@ -113,7 +115,15 @@ func (a *Auth) admit(ctx context.Context, actor Session, identity Identity, reas
 		return "", err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO bento_member_admissions (issuer, subject, member_id, reason, actor_id)
- VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, identity.Issuer, identity.Subject, member, reason, actor.MemberID); err != nil {
+ VALUES ($1, $2, $3, $4, $5)
+ ON CONFLICT (issuer, subject) DO UPDATE
+ SET directory_only = false, reason = EXCLUDED.reason, actor_id = EXCLUDED.actor_id,
+ admitted_at = clock_timestamp()
+ WHERE bento_member_admissions.directory_only AND bento_member_admissions.member_id = EXCLUDED.member_id`, identity.Issuer, identity.Subject, member, reason, actor.MemberID); err != nil {
+		var pgErr *pq.Error
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return "", errAdmissionConflict
+		}
 		return "", err
 	}
 	var stored string
