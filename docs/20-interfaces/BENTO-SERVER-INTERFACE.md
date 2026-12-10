@@ -51,6 +51,9 @@
 | `GET /api/v1/operations/{operationId}`                                  | 授权运营人员或有权查询自身结果的成员。                                                    | `200` 返回处置状态和允许公开的结果。退出成员通过工单查询，撤销的会话不能继续使用。           |
 | `GET /api/v1/workspaces/{workspaceId}/destruction-requests/{requestId}` | 申请人或具备对应权限的运营人员。                                                          | `200` 返回申请及其关联处置状态，按权限裁剪内部信息。                                         |
 
+- 成员销毁申请的 JSON 入参为 `reason`，去掉首尾空白后须非空，原始原因最长 1024 字节。POST 的 `201` 响应带查询入口 `Location`，POST 和 GET 均返回 `requestId`、`workspaceId`、`reason`、`status`、`createdAt`。登记状态为 `submitted`。申请人从服务端会话取得并持久化。
+- 同一申请人对同一 Workspace 重投相同键和原因，复用原申请及 `Location`。同键更改原因返回 `409`。他人目标与不存在的目标均返回 `404`。GET 同时核对路径内的 Workspace 和申请 ID，并根据申请人或运营权限授权。
+
 - 退出结果包含撤权生效时间、连接关闭、写入权回收及保留截止时间。运营查询还返回处置阶段及 Workspace 的保留或锁定状态。已受理销毁的结果分项记录在线删除、在线容量回收和备份状态。仅在线数据目标全部确认处置后可报告在线删除完成。
 - 授权或目标校验失败时不加销毁锁。确认过期、已消费、绑定改变或目标冲突时返回 `409`。同一已受理请求重投时先按幂等键查原操作，仍须校验查询权限。
 - 退出请求的 JSON 包含 `reason`。运营查询返回 `memberState`、`effectiveAt`、`disconnectRequestedAt`、`writeReleased`、`workspaceState` 和适用的 `retainUntil`。连接关闭时间记录本进程发出取消的时点。仅确认旧写入权回收且仍在 Workspace 保留期内时返回组织工单渠道，保留期届满后成员身份继续保持撤销。
