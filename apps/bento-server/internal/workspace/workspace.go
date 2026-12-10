@@ -163,13 +163,13 @@ func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) en
 }
 
 func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {
-	binding, ready, _ := s.inspect(ctx, r)
+	binding, ready, _, _ := s.inspect(ctx, r)
 	return binding, ready
 }
 
-func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bool, environment.PreparationFailure) {
+func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bool, environment.PreparationFailure, bool) {
 	if r.closing || r.released || r.destructionLocked {
-		return environment.Binding{}, false, ""
+		return environment.Binding{}, false, "", false
 	}
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
 	if err != nil || !o.Confirms(r.Allocation) {
@@ -178,25 +178,25 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 			if stage == "" && r.initialCreateRejected {
 				stage = environment.BackendRejected
 			}
-			return environment.Binding{}, false, stage
+			return environment.Binding{}, false, stage, stage == "" && o.ConfirmsWriteBinding(r.Allocation)
 		}
-		return environment.Binding{}, false, ""
+		return environment.Binding{}, false, "", false
 	}
 	if !r.instance.Valid {
 		_, err = s.DB.ExecContext(ctx, `UPDATE default_workspace SET volume=$1, instance=$2, version=$3, target=$4
  WHERE member_id=$5 AND operation_id=$6 AND instance IS NULL AND NOT closing AND NOT released`,
 			o.Volume, o.Instance, o.Version, o.Target, r.MemberID, r.operationID)
 		if err != nil {
-			return environment.Binding{}, false, ""
+			return environment.Binding{}, false, "", false
 		}
 	}
 	// Inspect can overlap a close; use the current persisted state to authorize access.
 	r, err = s.load(ctx, r.MemberID)
 	if err != nil || r.closing || r.released || r.destructionLocked || r.Allocation != o.Allocation || r.volume.String != o.Volume || r.instance.String != o.Instance ||
 		r.version.String != o.Version || r.target.String != o.Target {
-		return environment.Binding{}, false, ""
+		return environment.Binding{}, false, "", false
 	}
-	return o.Binding, true, ""
+	return o.Binding, true, "", false
 }
 
 // Ready is called with a member already authenticated by the caller.
