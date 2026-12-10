@@ -43,7 +43,9 @@ func run() error {
 	}
 	defer db.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	defer stopWorker()
+	ctx, cancel := context.WithTimeout(workerCtx, 20*time.Second)
 	defer cancel()
 	if cfg.retriever != nil {
 		if err := cfg.retriever.VerifyRunnerIdentity(ctx); err != nil {
@@ -51,13 +53,11 @@ func run() error {
 		}
 	}
 	spaces := workspace.Service{DB: db, Provider: cfg.kubernetes, Template: cfg.kubernetes.Template, Destroyer: cfg.destroyer}
-	handler, err := serverHandler(ctx, cfg, &spaces)
+	cancel()
+	handler, err := serverHandler(workerCtx, cfg, &spaces)
 	if err != nil {
 		return err
 	}
-	cancel()
-	workerCtx, stopWorker := context.WithCancel(context.Background())
-	defer stopWorker()
 	go (gateway.PostgresStore{DB: db}).RunCleanup(workerCtx, func(err error) { log.Printf("clean up expired Gateway grants: %v", err) })
 	go spaces.RunCloseOperations(workerCtx)
 	go spaces.RunReopenOperations(workerCtx)
@@ -89,7 +89,9 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (http.Handler, error) {
+func serverHandler(lifecycle context.Context, cfg config, spaces *workspace.Service) (http.Handler, error) {
+	ctx, cancel := context.WithTimeout(lifecycle, 20*time.Second)
+	defer cancel()
 	if err := initSchema(ctx, spaces.DB); err != nil {
 		return nil, errors.New("initialize Bento PostgreSQL schema")
 	}
@@ -142,6 +144,9 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 		return s.MemberID, ok
 	})
 	portal.HandleFunc("POST /api/v1/workspaces/{workspaceId}/access", proxy.Access)
+	go proxy.RunConnectionChecks(lifecycle, spaces.DB, func(err error) {
+		log.Printf("recheck Gateway connections: %v", err)
+	})
 	return hostRouter(cfg.portalHost, cfg.kubernetes.AppDomain, portal, proxy), nil
 }
 

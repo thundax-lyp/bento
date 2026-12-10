@@ -79,7 +79,7 @@ func TestAdmissionHTTP(t *testing.T) {
 			operators: map[string]bool{operator: true}, retention: time.Hour,
 			kubernetes: environment.Kubernetes{AppDomain: "env.test"},
 		}
-		handler, err := serverHandler(context.Background(), cfg, &workspace.Service{DB: db, Provider: p, Template: "test"})
+		handler, err := serverHandler(t.Context(), cfg, &workspace.Service{DB: db, Provider: p, Template: "test"})
 		if err != nil {
 			srv.Close()
 			t.Fatal(err)

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 //go:embed schema.sql
@@ -30,6 +32,10 @@ func (a *Auth) FromRequest(r *http.Request) (Session, bool) {
 	return a.LookupSession(r.Context(), cookieSessionID(r))
 }
 
+const activeSessions = `FROM bento_login_sessions WHERE expires_at > now()
+ AND NOT EXISTS (SELECT 1 FROM bento_member_revocations
+ WHERE member_id = bento_login_sessions.member_id)`
+
 func (a *Auth) LookupSession(ctx context.Context, id string) (Session, bool) {
 	if id == "" {
 		return Session{}, false
@@ -37,13 +43,29 @@ func (a *Auth) LookupSession(ctx context.Context, id string) (Session, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var member string
-	err := a.db.QueryRowContext(ctx, `SELECT member_id FROM bento_login_sessions
-		WHERE session_id = $1 AND expires_at > now() AND NOT EXISTS (
- SELECT 1 FROM bento_member_revocations WHERE member_id = bento_login_sessions.member_id)`, id).Scan(&member)
+	err := a.db.QueryRowContext(ctx, "SELECT member_id "+activeSessions+" AND session_id = $1", id).Scan(&member)
 	if err != nil {
 		return Session{}, false
 	}
 	return Session{member, id}, true
+}
+
+// ActiveSessions reads one snapshot of the sessions currently used by a Gateway.
+func ActiveSessions(ctx context.Context, db *sql.DB, ids []string) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, "SELECT session_id, member_id "+activeSessions+" AND session_id = ANY($1)", pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	active := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, member string
+		if err := rows.Scan(&id, &member); err != nil {
+			return nil, err
+		}
+		active[id] = member
+	}
+	return active, rows.Err()
 }
 
 // replaceSession revokes the browser's previous session and optionally issues
