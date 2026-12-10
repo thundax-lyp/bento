@@ -224,3 +224,81 @@ test("a lost stop receipt keeps the key for retry while the Workspace still read
     ]);
     assert.equal(page.status.textContent, "Workspace 已停止，原文件保留");
 });
+
+for (const kind of ["stop", "release"]) {
+    test(`${kind} recovers the persisted operation after losing both receipts`, async () => {
+        const closePath = `/api/v1/workspaces/member-workspace/${kind}`;
+        const closing = {
+            ...ready,
+            environmentState: "closing",
+            closeKind: kind,
+            closeOperationId: "original",
+        };
+        const pending = {
+            path: operation,
+            body: {
+                operationId: "original",
+                kind,
+                status: "pending_confirmation",
+            },
+        };
+        const page = await portal([
+            { path: workspace, body: ready },
+            { path: closePath, loss: true },
+            { path: workspace, body: closing },
+            { path: operation, loss: true },
+            { path: workspace, body: closing },
+            pending,
+            { path: workspace, body: closing },
+            { path: operation, body: { ...pending.body, status: "succeeded" } },
+            { path: workspace, body: { ...stopped, closeKind: kind } },
+        ]);
+        await page[kind].onclick();
+        assert.match(page.status.textContent, /正在确认 Workspace/);
+        assert.equal(page.open.disabled, true);
+        assert.equal(page.refresh.hidden, false);
+        await page.refresh.onclick();
+        assert.match(page.status.textContent, /正在确认 Workspace/);
+        assert.equal(page.open.disabled, true);
+        await page.refresh.onclick();
+        assert.equal(page.open.disabled, false);
+        assert.deepEqual(
+            page.requests.filter(([method]) => method === "POST"),
+            [["POST", closePath, "generated-1"]],
+        );
+
+        const reloaded = await portal([
+            { path: workspace, body: closing },
+            pending,
+        ]);
+        assert.equal(reloaded.open.disabled, true);
+        assert.deepEqual(
+            reloaded.requests.map(([method, path]) => [method, path]),
+            [
+                ["GET", workspace],
+                ["GET", operation],
+            ],
+        );
+    });
+}
+
+test("the portal disables access until it can reconcile a lost close response", async () => {
+    const page = await portal([
+        { path: workspace, body: ready },
+        { path: stopPath, loss: true },
+        { path: workspace, loss: true },
+        { path: workspace, body: ready },
+        { path: stopPath, status: 202, location: operation, body: receipt },
+        { path: operation, body: { ...receipt, status: "succeeded" } },
+        { path: workspace, body: stopped },
+    ]);
+    await page.stop.onclick();
+    assert.equal(page.open.disabled, true);
+    assert.equal(page.refresh.hidden, false);
+    await page.refresh.onclick();
+    await page.stop.onclick();
+    assert.deepEqual(page.requests.filter(([, path]) => path === stopPath), [
+        ["POST", stopPath, "generated-1"],
+        ["POST", stopPath, "generated-1"],
+    ]);
+});

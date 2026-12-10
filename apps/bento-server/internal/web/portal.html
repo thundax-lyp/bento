@@ -72,8 +72,20 @@ function show(value) {
   showFailure(workspace.failureStage);
   controls();
 }
+async function readClose(kind, id) {
+  const result = await (await request("/api/v1/operations/" + encodeURIComponent(id))).json();
+  if (result.operationId !== id || result.kind !== kind) throw Error("关停操作回执不一致");
+  if (!["accepted", "pending_confirmation", "succeeded"].includes(result.status)) {
+    throw Error("关停操作结果异常，请刷新状态");
+  }
+  return result.status;
+}
 async function refresh() {
   show(await (await request(path)).json());
+  if (workspace.environmentState === "closing" && workspace.closeOperationId) {
+    const result = await readClose(workspace.closeKind, workspace.closeOperationId);
+    if (result === "succeeded") show(await (await request(path)).json());
+  }
 }
 async function enter() {
   const response = await request(`/api/v1/workspaces/${encodeURIComponent(ready)}/access`, { method: "POST" });
@@ -154,25 +166,22 @@ async function closeWorkspace(kind) {
         address !== "/api/v1/operations/" + encodeURIComponent(receipt.operationId)) {
       throw Error(`${label}请求缺少有效的操作回执`);
     }
-    show({ ...workspace, environmentState: "closing", closeKind: kind });
+    show({ ...workspace, environmentState: "closing", closeKind: kind, closeOperationId: receipt.operationId });
     for (let i = 0; i < 60; i++) {
-      const result = await (await request(address)).json();
-      if (result.operationId !== receipt.operationId || result.kind !== kind) {
-        throw Error(`${label}操作回执不一致`);
-      }
-      if (result.status === "succeeded") {
+      if (await readClose(kind, receipt.operationId) === "succeeded") {
         await refresh();
         return;
-      }
-      if (!["accepted", "pending_confirmation"].includes(result.status)) {
-        throw Error(`${label}操作结果异常，请刷新状态`);
       }
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
     throw Error(`${label}结果仍待确认，请刷新状态`);
   } catch (error) {
-    await refresh().catch(() => {});
-    status.textContent = error.message;
+    try {
+      await refresh();
+    } catch {
+      if (workspace?.environmentState !== "closing") workspace = ready = undefined;
+    }
+    if (!["closing", "released"].includes(workspace?.environmentState)) status.textContent = error.message;
   } finally {
     busy = false;
     controls();
@@ -187,8 +196,10 @@ refreshButton.onclick = async () => {
   try {
     await refresh();
   } catch (error) {
-    workspace = ready = undefined;
-    status.textContent = error.message;
+    if (workspace?.environmentState !== "closing") {
+      workspace = ready = undefined;
+      status.textContent = error.message;
+    }
   } finally {
     busy = false;
     controls();
