@@ -37,6 +37,7 @@ Set chromiumPath only when using an external Chromium executable.
 Set dsh.continueSelector only when the DSH preview dialog may be shown.
 Set dsh.workspaceSelector when DSH requires selecting its default Workspace
 before composing the first message.
+Set dsh.sendSelector to use the native send control instead of Enter.
 The evidence file contains check outcomes and status codes. Keep credentials,
 browser traces and target infrastructure records outside the repository.
 `;
@@ -303,8 +304,7 @@ try {
             check(bindingKeys.every(key => aliceBinding[key] !== bobBinding[key]), 'Accounts share a Workspace, volume or instance');
             return { alice: aliceBinding, bob: bobBinding };
         });
-        await step('native DSH conversation returns assistant output', async () => {
-            const page = alice.page;
+        async function converse(page, socket) {
             if (config.dsh.continueSelector) {
                 const preview = page.locator(config.dsh.continueSelector);
                 try {
@@ -318,11 +318,21 @@ try {
             if (config.dsh.workspaceSelector && !await composer.isVisible()) {
                 await page.locator(config.dsh.workspaceSelector).first().click();
             }
-            await composer.fill(`Reply with exactly this plain text and no other text: ${marker}`);
-            await composer.press('Enter');
+            await composer.pressSequentially(`Reply with exactly this plain text and no other text: ${marker}`);
+            if (config.dsh.sendSelector) {
+                await page.locator(config.dsh.sendSelector).click();
+            } else {
+                await composer.press('Enter');
+            }
             await page.locator(config.dsh.assistant).filter({ hasText: marker }).first().waitFor();
-            check(a.socket.frames > 0 && !a.socket.closed, 'Native WebSocket did not carry traffic');
-        });
+            check(socket.frames > 0 && !socket.closed, 'Native WebSocket did not carry traffic');
+        }
+        for (const [label, page, socket] of [['Alice', alice.page, a.socket], ['Bob', bob.page, b.socket]]) {
+            await step(label + ' native DSH conversation returns assistant output', async () => {
+                await converse(page, socket);
+                return { muxFrames: socket.frames };
+            });
+        }
         await step('cross-account access, operation, replay and WebSocket are rejected', async () => {
             const request = alice.context.request;
             const cross = await request.post(portal + route.access(b.workspaceId), {
