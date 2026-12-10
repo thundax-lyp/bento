@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -105,7 +106,7 @@ func TestAdvanceCloseUsesOriginalBinding(t *testing.T) {
 	run("terminal replay", "succeeded", noCall)
 
 	mux := http.NewServeMux()
-	s.Register(mux, func(*http.Request) (string, bool) { return "alice", true })
+	s.Register(mux, func(*http.Request) (auth.Session, error) { return auth.Session{MemberID: "alice"}, nil })
 	for path, field := range map[string]string{
 		"/api/v1/operations/" + accepted.ID: `"status":"succeeded"`,
 		"/api/v1/workspaces/default":        `"environmentState":"released"`,

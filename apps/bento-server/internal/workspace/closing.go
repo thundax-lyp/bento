@@ -88,12 +88,12 @@ func (s Service) lifecycleOperation(ctx context.Context, member, opID string) (o
 	return op, err
 }
 
-func (s Service) closeHandler(kind, operations string, member func(*http.Request) (string, bool)) http.HandlerFunc {
+func (s Service) closeHandler(kind, operations string, readSession func(*http.Request) (auth.Session, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		owner, ok := member(r)
-		if !ok || owner == "" {
-			w.WriteHeader(http.StatusUnauthorized)
+		session, status := workspaceSession(r, readSession)
+		if status != 0 {
+			w.WriteHeader(status)
 			return
 		}
 		key := r.Header.Get("Idempotency-Key")
@@ -101,7 +101,7 @@ func (s Service) closeHandler(kind, operations string, member func(*http.Request
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		op, err := s.close(r.Context(), owner, r.PathValue("workspaceId"), key, kind)
+		op, err := s.close(r.Context(), session.MemberID, r.PathValue("workspaceId"), key, kind)
 		switch {
 		case errors.Is(err, auth.ErrMemberRevoked):
 			w.WriteHeader(http.StatusUnauthorized)

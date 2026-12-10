@@ -21,19 +21,19 @@ type summary struct {
 	OpenOperationID  string                         `json:"openOperationId,omitempty"`
 }
 
-// Register installs the Workspace routes. member resolves a validated server-side session.
-func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string, bool)) {
+// Register installs the Workspace routes using a validated server-side session.
+func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (auth.Session, error)) {
 	const base = "/api/v1/workspaces/default"
 	const operations = "/api/v1/operations/"
 	csrf := http.NewCrossOriginProtection()
 	handle := func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		id, ok := member(req)
-		if !ok || id == "" {
-			w.WriteHeader(http.StatusUnauthorized)
+		session, status := workspaceSession(req, readSession)
+		if status != 0 {
+			w.WriteHeader(status)
 			return
 		}
-		ctx := req.Context()
+		id, ctx := session.MemberID, req.Context()
 		op := req.PathValue("operationId")
 		if op != "" {
 			if s.Operators[id] {
@@ -84,12 +84,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				return
 			}
 			var sessions []string
-			if s.ExitSession != nil {
-				session, ok := s.ExitSession(req)
-				if !ok || session.MemberID != id {
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				}
+			if session.SessionID != "" {
 				sessions = append(sessions, session.SessionID)
 			}
 			accepted, err := s.acceptOpen(ctx, id, key, sessions...)
@@ -169,6 +164,10 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 	mux.Handle("POST /api/v1/ops/workspaces/{workspaceId}/retrievals", csrf.Handler(http.HandlerFunc(s.retrievalHandler)))
 	mux.Handle("POST "+retrievalClaimsPath, csrf.Handler(http.HandlerFunc(s.claimRetrievalHandler)))
 	mux.HandleFunc("GET "+retrievalClaimsPath+"/{claimId}", s.getRetrievalClaimHandler)
+	member := func(r *http.Request) (string, bool) {
+		session, err := readSession(r)
+		return session.MemberID, err == nil
+	}
 	mux.Handle("POST "+destructionRequestsPath, csrf.Handler(s.destructionRequestHandler(member)))
 	mux.Handle("POST "+destructionPath, csrf.Handler(http.HandlerFunc(s.destructionHandler)))
 	mux.Handle("POST "+destructionConfirmationsPath, csrf.Handler(http.HandlerFunc(s.destructionConfirmationHandler)))
@@ -177,6 +176,22 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 	mux.Handle("POST "+base+"/open", csrf.Handler(http.HandlerFunc(handle)))
 	mux.HandleFunc("GET "+operations+"{operationId}", handle)
 	for _, kind := range []string{"stop", "release"} {
-		mux.Handle("POST /api/v1/workspaces/{workspaceId}/"+kind, csrf.Handler(s.closeHandler(kind, operations, member)))
+		mux.Handle("POST /api/v1/workspaces/{workspaceId}/"+kind, csrf.Handler(s.closeHandler(kind, operations, readSession)))
+	}
+}
+
+// workspaceSession maps a missing or revoked session to 401 and a failed
+// session lookup to a retryable 503, without authorizing either request.
+func workspaceSession(r *http.Request, readSession func(*http.Request) (auth.Session, error)) (auth.Session, int) {
+	session, err := readSession(r)
+	switch {
+	case missing(err):
+		return auth.Session{}, http.StatusUnauthorized
+	case err != nil:
+		return auth.Session{}, http.StatusServiceUnavailable
+	case session.MemberID == "":
+		return auth.Session{}, http.StatusUnauthorized
+	default:
+		return session, 0
 	}
 }

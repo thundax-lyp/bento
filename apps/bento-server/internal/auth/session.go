@@ -29,7 +29,13 @@ func cookieSessionID(r *http.Request) string {
 }
 
 func (a *Auth) FromRequest(r *http.Request) (Session, bool) {
-	return a.LookupSession(r.Context(), cookieSessionID(r))
+	session, err := a.ReadSession(r)
+	return session, err == nil
+}
+
+// ReadSession distinguishes a missing session from an unavailable session store.
+func (a *Auth) ReadSession(r *http.Request) (Session, error) {
+	return a.readSession(r.Context(), cookieSessionID(r))
 }
 
 const activeSessions = `FROM bento_login_sessions WHERE expires_at > now()
@@ -37,17 +43,22 @@ const activeSessions = `FROM bento_login_sessions WHERE expires_at > now()
  WHERE member_id = bento_login_sessions.member_id)`
 
 func (a *Auth) LookupSession(ctx context.Context, id string) (Session, bool) {
+	session, err := a.readSession(ctx, id)
+	return session, err == nil
+}
+
+func (a *Auth) readSession(ctx context.Context, id string) (Session, error) {
 	if id == "" {
-		return Session{}, false
+		return Session{}, sql.ErrNoRows
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var member string
 	err := a.db.QueryRowContext(ctx, "SELECT member_id "+activeSessions+" AND session_id = $1", id).Scan(&member)
 	if err != nil {
-		return Session{}, false
+		return Session{}, err
 	}
-	return Session{member, id}, true
+	return Session{member, id}, nil
 }
 
 // ActiveSessions reads one snapshot of the sessions currently used by a Gateway.

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -43,7 +44,9 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 				t.Fatalf("same key was reused for a different operation: %v", err)
 			}
 			mux := http.NewServeMux()
-			s.Register(mux, func(r *http.Request) (string, bool) { return r.Header.Get("X-Identity"), true })
+			s.Register(mux, func(r *http.Request) (auth.Session, error) {
+				return auth.Session{MemberID: r.Header.Get("X-Identity")}, nil
+			})
 			request := func(method, path, who, key string) *httptest.ResponseRecorder {
 				r := httptest.NewRequest(method, "https://portal.example"+path, nil)
 				r.Header.Set("X-Identity", who)
