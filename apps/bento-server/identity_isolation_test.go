@@ -363,6 +363,16 @@ func (p *isolationProvider) Inspect(ctx context.Context, allocation environment.
 
 func isolationDatabase(t *testing.T, dsn string) *sql.DB {
 	t.Helper()
+	db, err := sql.Open("postgres", isolationDatabaseDSN(t, dsn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func isolationDatabaseDSN(t *testing.T, dsn string) string {
+	t.Helper()
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		var err error
 		dsn, err = pq.ParseURL(dsn)
@@ -384,10 +394,5 @@ func isolationDatabase(t *testing.T, dsn string) *sql.DB {
 			t.Error(err)
 		}
 	})
-	db, err := sql.Open("postgres", dsn+" search_path="+schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	return db
+	return dsn + " search_path=" + schema
 }
