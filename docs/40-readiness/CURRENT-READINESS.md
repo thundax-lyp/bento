@@ -76,12 +76,14 @@ BEN-01-04 已在本地双 Gateway、共享 PostgreSQL 和 HTTPS 入口验证运�
 | BEN-02-01  | 首次分配               | A01      | 部分实现 | 受阻     |
 | BEN-02-02  | 并发打开及平台回执丢失 | A04      | 已实现   | 部分验收 |
 | BEN-02-03  | 后端创建结果未知       | A04      | 已实现   | 部分验收 |
-| BEN-02-04  | 准备失败               | A04      | 待实现   | 受阻     |
+| BEN-02-04  | 准备失败               | A04      | 已实现   | 部分验收 |
 | BEN-02-05  | 绑定不一致             | A04      | 待实现   | 受阻     |
 
 BEN-02-02 已在隔离 HTTPS 双副本、PostgreSQL 和真实 Kubernetes Provider 上验证。并发打开与跨副本重投复用原操作和绑定，控制成员持有独立资产。A04 核准目标部署待完整验收。[实测与复跑步骤](BEN-02-02-OPEN-RUNBOOK.md)
 
 BEN-02-03 在隔离 K3s 验证了创建请求未到达、资源已创建且回执丢失，以及持续无法观测。原操作持续可查询，绑定读回后使用同一个 PVC、Sandbox 和写入端进入环境。核准目标部署待验收。 [实测与复跑步骤](BEN-02-03-CREATE-RUNBOOK.md)
+
+BEN-02-04 在本地隔离 Chromium、HTTPS、签名 OIDC、PostgreSQL 与测试 Provider 验证四类准备失败。刷新保留操作，失败期间入口关闭，恢复后复用原分配并读回旧文件，控制 Workspace 持续可读。核准目标上的 Kubernetes、CSI 和原生 DSH 故障注入待完成。[执行记录和复跑步骤](BEN-02-04-PREPARATION-RUNBOOK.md)
 
 ### BEN-03 原生 DSH Web 访问
 

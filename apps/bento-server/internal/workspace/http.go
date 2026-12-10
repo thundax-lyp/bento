@@ -7,14 +7,16 @@ import (
 	"strings"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
 type summary struct {
-	WorkspaceID      string `json:"workspaceId,omitempty"`
-	WorkspaceState   string `json:"workspaceState"`
-	EnvironmentState string `json:"environmentState"`
-	AppURL           string `json:"appUrl,omitempty"`
-	OpenOperationID  string `json:"openOperationId,omitempty"`
+	WorkspaceID      string                         `json:"workspaceId,omitempty"`
+	WorkspaceState   string                         `json:"workspaceState"`
+	EnvironmentState string                         `json:"environmentState"`
+	AppURL           string                         `json:"appUrl,omitempty"`
+	FailureStage     environment.PreparationFailure `json:"failureStage,omitempty"`
+	OpenOperationID  string                         `json:"openOperationId,omitempty"`
 }
 
 // Register installs the Workspace routes. member resolves a validated server-side session.
@@ -114,15 +116,18 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			http.NotFound(w, req)
 			return
 		case err == nil:
-			binding, ready := s.observe(ctx, r)
+			binding, ready, stage := s.inspect(ctx, r)
 			initializing := !ready && !r.instance.Valid && !r.closing && !r.released && !r.destructionLocked
-			if op != "" && initializing {
+			if op != "" && initializing && stage == "" {
 				// Retry the original allocation after delayed binding or a lost Ensure.
-				s.ensureInitial(ctx, r.Allocation)
+				stage = s.ensureInitial(ctx, r.Allocation)
 			}
 			state := summary{WorkspaceID: r.WorkspaceID, WorkspaceState: "initializing", EnvironmentState: "provisioning"}
 			if initializing {
 				state.OpenOperationID = r.operationID
+				if stage != "" {
+					state.EnvironmentState, state.FailureStage = "preparation_failed", stage
+				}
 			}
 			if ready || r.instance.Valid {
 				state.WorkspaceState = "available"
@@ -143,7 +148,11 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				if r.instance.Valid || ready {
 					progress = "succeeded"
 				}
-				body = map[string]string{"operationId": r.operationID, "kind": "open", "status": progress}
+				result := map[string]string{"operationId": r.operationID, "kind": "open", "status": progress}
+				if state.FailureStage != "" {
+					result["status"], result["failureStage"] = "preparation_failed", string(state.FailureStage)
+				}
+				body = result
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")

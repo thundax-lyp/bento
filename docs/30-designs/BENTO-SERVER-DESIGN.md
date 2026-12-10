@@ -46,7 +46,7 @@ Bento 以 OIDC 的 `(issuer, subject)` 识别成员。邮箱相同的主体分�
 | 成员      | `active` 可登录和打开 Workspace。退出受理时在事务内转为 `revoked` 并撤销平台授权，连接立即进入关闭流程。后端清理进度通过退出操作查询。重新加入需要单独的恢复流程，并独立校验 Workspace 的保留、锁定与写入权。                                                                    |
 | Workspace | 首次打开登记为 `initializing`，核对实际 PVC 后进入 `available`。正常停止或释放计算保留此状态。成员退出确认写入权已回收后进入 `retained`。销毁受理时转为 `destruction_locked`，全部在线目标确认处置后转为 `destroyed`。销毁锁独立于成员资格。                                     |
 | 环境      | `absent` → `provisioning` → `ready`。停止或释放受理后由 `ready` 进入 `closing` 并关闭路由，核对计算和写入权后进入 `stopped` 或 `released`。MVP 若用计算释放实现停止，停止操作也以 `released` 为环境结果。重开进入 `provisioning`。结果无法确认时保留当前过渡状态并记录最近观测。 |
-| 操作      | `accepted` → `in_progress` → `succeeded` 或 `failed`。副作用未知时进入 `pending_confirmation`，核对后继续推进或提交已确认结论。部分处置时保持待确认并记录分项结果。终态不可覆盖。                                                                                                |
+| 操作      | `accepted` → `in_progress` → `succeeded` 或 `failed`。副作用未知时进入 `pending_confirmation`，核对后继续推进或提交已确认结论。部分处置时保持待确认并记录分项结果。首次打开的 `preparation_failed` 保留原分配与操作，在外部故障解除后可原地重试。终态不可覆盖。                  |
 
 - 首次打开在一个事务内登记稳定 Workspace ID、操作 ID 和分配键。停止、释放、重开、退出清理及销毁按 Workspace 串行修改资源。同一调用者和目标下复用幂等键时，比较操作类型和入参语义，一致则返回原记录。语义不一致或存在冲突操作时返回 `409`。
 - 退出受理可先撤销授权，即使此时存在打开或写入。禁止再发放入口，将在途环境纳入退出对账。首次分配尚未绑定时，关闭任务用原分配键查询 Provider，将匹配的迟到绑定写入 Workspace 与原关闭操作，再对该实例发起停止。整个过程保持入口关闭。若仍有未确认写入端，保持 Workspace 的访问限制并继续对账。保留期限从成员退出生效时计算，写入权未确认期间禁止取回和实际删除。
