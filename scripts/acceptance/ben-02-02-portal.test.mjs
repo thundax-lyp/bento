@@ -43,7 +43,7 @@ async function portal(responses, confirm = () => true) {
             assert.equal(path, next.path);
             if (next.loss) throw Error("test response lost");
             return {
-                ok: true,
+                ok: (next.status ?? 200) < 400,
                 status: next.status ?? 200,
                 headers: { get: () => next.location },
                 json: async () => next.body,
@@ -301,4 +301,27 @@ test("the portal disables access until it can reconcile a lost close response", 
         ["POST", stopPath, "generated-1"],
         ["POST", stopPath, "generated-1"],
     ]);
+});
+
+test("an open conflict reconciles the in-flight close and leaves access disabled", async () => {
+    const page = await portal([
+        { path: workspace, body: stopped },
+        { path: opening, status: 409 },
+        { path: workspace, body: { ...ready, environmentState: "closing", closeKind: "stop", closeOperationId: "original" } },
+        { path: operation, body: { ...receipt, status: "pending_confirmation" } },
+        { path: workspace, body: stopped },
+        { path: opening, status: 202, location: operation },
+        ...success(),
+    ]);
+    await page.open.onclick();
+    assert.equal(page.status.textContent, "正在确认 Workspace 停止");
+    assert.equal(page.open.disabled, true);
+    assert.deepEqual(page.navigation, []);
+    await page.refresh.onclick();
+    await page.open.onclick();
+    assert.deepEqual(page.requests.filter(([, path]) => path === opening), [
+        ["POST", opening, "generated-1"],
+        ["POST", opening, "generated-2"],
+    ]);
+    assert.equal(page.navigation.length, 1);
 });
