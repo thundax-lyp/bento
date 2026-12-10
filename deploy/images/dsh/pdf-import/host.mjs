@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
+import { constants } from "node:fs";
 import {
     link,
     lstat,
     mkdtemp,
+    open,
     readdir,
     realpath,
     rm,
-    writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -17,7 +18,35 @@ const limits = {
     maxInFlight: 1,
 };
 const stagingName = /^\.bento-pdf-[a-zA-Z0-9]{6}$/;
+const digestPattern = /^[a-f0-9]{64}$/;
 export const inject = ["connection"];
+
+function sha256(bytes) {
+    return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function readVersion(path) {
+    const entry = await lstat(path);
+    if (!entry.isFile() || entry.size > limits.maxBytes) return null;
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const info = await file.stat();
+        if (!info.isFile() || info.size > limits.maxBytes) return null;
+        const buffer = Buffer.alloc(info.size + 1);
+        let size = 0;
+        while (size < buffer.length) {
+            const { bytesRead } = await file.read(buffer, size, buffer.length - size, size);
+            if (bytesRead === 0) break;
+            size += bytesRead;
+        }
+        const after = await file.stat();
+        if (size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs)
+            return null;
+        return { path, bytes: size, sha256: sha256(buffer.subarray(0, size)) };
+    } finally {
+        await file.close();
+    }
+}
 
 function reply(status, value) {
     const body = JSON.stringify(value);
@@ -62,18 +91,29 @@ function validName(name) {
 }
 
 async function locate(root, request) {
-    const paths = new URL(request.url).searchParams.getAll("path");
+    const params = new URL(request.url).searchParams;
+    const paths = params.getAll("path");
+    const digests = params.getAll("sha256");
     const prefix = root + "/";
     const name = paths[0]?.startsWith(prefix) ? paths[0].slice(prefix.length) : paths[0] ?? "";
     if (paths.length !== 1 || !validName(name))
         return reply(400, { error: "请输入 PDF 文件名或 Workspace 内的完整保存路径。" });
+    if (digests.length && (digests.length !== 1 || !digestPattern.test(digests[0])))
+        return reply(400, { error: "文件校验值无效。" });
     if ((await realpath(root).catch(() => null)) !== root)
         return reply(503, { error: "Workspace 挂载不可用。" });
     const path = join(root, name);
     try {
         const info = await lstat(path);
-        if (info.isFile())
-            return reply(200, { path, bytes: info.size });
+        if (info.isFile()) {
+            if (!digests.length) return reply(200, { path, bytes: info.size });
+            const version = await readVersion(path);
+            if (version?.sha256 === digests[0]) return reply(200, version);
+            return reply(409, {
+                code: "version_mismatch",
+                error: "同名文件内容不同，本次选择的版本未找到。",
+            });
+        }
     } catch (error) {
         if (error.code !== "ENOENT")
             return reply(503, { error: "无法查询 Workspace，请重试。" });
@@ -84,17 +124,41 @@ async function locate(root, request) {
 export function uploadTo(root) {
     // One admitted member and one DSH writer process own this Workspace.
     let inFlight = false;
+    let cleanup;
+    function recoverStaging() {
+        cleanup ??= (async () => {
+            if ((await realpath(root)) !== root) throw new Error("Workspace root changed");
+            for (const entry of await readdir(root, { withFileTypes: true })) {
+                if (entry.isDirectory() && stagingName.test(entry.name))
+                    await rm(join(root, entry.name), { recursive: true, force: true });
+            }
+        })().catch(error => {
+            cleanup = undefined;
+            throw error;
+        });
+        return cleanup;
+    }
     return async (request) => {
-        if (request.method === "GET")
+        if (request.method === "GET") {
+            try {
+                await recoverStaging();
+            } catch {
+                return reply(503, { error: "无法恢复 Workspace 导入，请重试。" });
+            }
             return new URL(request.url).pathname === endpoint + "/file"
                 ? locate(root, request)
                 : reply(200, { ...limits, inFlight });
+        }
         const params = new URL(request.url).searchParams;
         const names = params.getAll("name");
         const name = names[0] ?? "";
+        const digests = params.getAll("sha256");
+        const digest = digests[0];
         if (names.length !== 1 || !validName(name)) {
             return reply(400, { error: "文件名必须是单个 PDF 文件名。" });
         }
+        if (digests.length && (digests.length !== 1 || !digestPattern.test(digest)))
+            return reply(400, { error: "文件校验值无效。" });
         if (
             request.headers.get("Content-Type") !== "application/pdf" ||
             !request.body
@@ -109,6 +173,7 @@ export function uploadTo(root) {
         inFlight = true;
         let stage;
         try {
+            await recoverStaging();
             const chunks = [];
             let size = 0;
             for await (const chunk of request.body) {
@@ -121,6 +186,9 @@ export function uploadTo(root) {
                 chunks.push(chunk);
             }
             const bytes = Buffer.concat(chunks, size);
+            const checksum = sha256(bytes);
+            if (digest && digest !== checksum)
+                return reply(400, { code: "incomplete_upload", error: "上传内容不完整，请重试。" });
             if (bytes.subarray(0, 5).toString() !== "%PDF-") {
                 return reply(415, { error: "文件内容缺少 PDF 签名。" });
             }
@@ -130,9 +198,13 @@ export function uploadTo(root) {
                 return reply(503, { error: "Workspace 挂载不可用。" });
             }
             const path = join(root, name);
+            async function existingFile() {
+                const version = digest && await readVersion(path);
+                return version?.sha256 === checksum ? reply(200, version) : conflict();
+            }
             try {
                 await lstat(path);
-                return conflict();
+                return await existingFile();
             } catch (error) {
                 if (error.code !== "ENOENT") throw error;
             }
@@ -147,20 +219,26 @@ export function uploadTo(root) {
             }
             stage = await mkdtemp(join(root, ".bento-pdf-"));
             const temporary = join(stage, "upload");
-            await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+            const file = await open(temporary, "wx", 0o600);
+            try {
+                await file.writeFile(bytes);
+                await file.sync();
+            } finally {
+                await file.close();
+            }
             if (request.signal.aborted)
                 return reply(400, { error: "上传已取消。" });
             // A same-filesystem hard link publishes complete bytes and never replaces an existing leaf.
             try {
                 await link(temporary, path);
             } catch (error) {
-                if (error.code === "EEXIST") return conflict();
+                if (error.code === "EEXIST") return await existingFile();
                 throw error;
             }
             return reply(201, {
                 path,
                 bytes: size,
-                sha256: createHash("sha256").update(bytes).digest("hex"),
+                sha256: checksum,
             });
         } catch (error) {
             if (error.code === "ENOSPC")
@@ -171,9 +249,9 @@ export function uploadTo(root) {
             return reply(503, { error: "保存失败，请检查 Workspace 后重试。" });
         } finally {
             if (stage)
-                await rm(stage, { recursive: true, force: true }).catch(
-                    () => {},
-                );
+                await rm(stage, { recursive: true, force: true }).catch(() => {
+                    cleanup = undefined;
+                });
             inFlight = false;
         }
     };
