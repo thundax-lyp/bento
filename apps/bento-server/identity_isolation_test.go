@@ -211,6 +211,24 @@ func TestSameEmailIdentityIsolation(t *testing.T) {
 				want.issuer, want.subject, member, actor, directoryOnly, workspace, instance, volume, err)
 		}
 	}
+
+	// An operator can explicitly admit the original identity after removing its
+	// directory entry. It must keep its original Workspace and durable member ID.
+	reloadedOps := isolationLogin(t, reloaded, oldIssuer.URL, oldOperator, "", 200)
+	if got := isolationAdmit(t, reloaded, reloadedOps, oldIssuer.URL, preseeded, 200); got != preseeded {
+		t.Fatalf("re-admission changed the original member ID to %q", got)
+	}
+	restored := isolationLogin(t, reloaded, oldIssuer.URL, preseeded, "", 200)
+	isolationSessionOwner(t, db, reloaded, restored, preseeded)
+	isolationAccess(t, reloaded, restored, legacyWorkspace, 200)
+	var directoryOnly bool
+	var actor string
+	err := db.QueryRow(`SELECT directory_only, actor_id FROM bento_member_admissions
+  WHERE issuer = $1 AND subject = $2 AND member_id = $3`, oldIssuer.URL, preseeded, preseeded).Scan(&directoryOnly, &actor)
+	if err != nil || directoryOnly || actor != oldOperator || len(provider.snapshot()) != len(expected) {
+		t.Fatalf("re-admission failed to preserve the original binding: directory-only=%t actor=%q err=%v", directoryOnly, actor, err)
+	}
+
 }
 
 func isolationRequest(t *testing.T, client *http.Client, server *httptest.Server, method, path string, body []byte, status int) []byte {

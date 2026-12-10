@@ -118,12 +118,13 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid identity token", http.StatusUnauthorized)
 		return
 	}
-	member, err := a.memberID(ctx, a.db, Identity{id.Issuer, id.Subject})
+	identity := Identity{id.Issuer, id.Subject}
+	member, directoryOnly, err := lookupMemberBinding(ctx, a.db, identity)
 	if err != nil {
 		http.Error(w, "Member lookup unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if member == "" {
+	if member == "" || (directoryOnly && a.members[identity] != member) {
 		http.Error(w, "Member access required", http.StatusForbidden)
 		return
 	}

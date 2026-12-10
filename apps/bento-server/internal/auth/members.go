@@ -85,14 +85,15 @@ type memberQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func (a *Auth) memberID(ctx context.Context, db memberQuery, identity Identity) (string, error) {
-	var member string
-	// Directory entries authorize login only while present in the configuration.
-	err := db.QueryRowContext(ctx, `SELECT COALESCE((
- SELECT member_id FROM bento_member_admissions WHERE issuer = $1 AND subject = $2
- AND (NOT directory_only OR member_id = $3)), '')`,
-		identity.Issuer, identity.Subject, a.members[identity]).Scan(&member)
-	return member, err
+// lookupMemberBinding returns the durable owner independently of current login eligibility.
+func lookupMemberBinding(ctx context.Context, db memberQuery, identity Identity) (member string, directoryOnly bool, err error) {
+	err = db.QueryRowContext(ctx, `SELECT member_id, directory_only
+ FROM bento_member_admissions WHERE issuer = $1 AND subject = $2`,
+		identity.Issuer, identity.Subject).Scan(&member, &directoryOnly)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return member, directoryOnly, err
 }
 
 func (a *Auth) KnowsMember(ctx context.Context, tx *sql.Tx, id string) (bool, error) {

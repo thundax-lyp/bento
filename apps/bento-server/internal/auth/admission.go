@@ -71,7 +71,7 @@ func (a *Auth) admit(ctx context.Context, actor Session, identity Identity, reas
 		return "", err
 	}
 	defer tx.Rollback()
-	member, err := a.memberID(ctx, tx, identity)
+	member, _, err := lookupMemberBinding(ctx, tx, identity)
 	if err != nil {
 		return "", err
 	}
