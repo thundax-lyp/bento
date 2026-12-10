@@ -216,7 +216,11 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 		case "/authorize":
 			q := r.URL.Query()
 			code := rand.Text()
-			pending.Store(code, attempt{q.Get("test_subject"), q.Get("nonce"), q.Get("code_challenge")})
+			subject := q.Get("test_subject")
+			if cookie, err := r.Cookie("test_subject"); subject == "" && err == nil {
+				subject = cookie.Value
+			}
+			pending.Store(code, attempt{subject, q.Get("nonce"), q.Get("code_challenge")})
 			callback := q.Get("redirect_uri") + "?code=" + code + "&state=" + url.QueryEscape(q.Get("state"))
 			http.Redirect(w, r, callback, http.StatusSeeOther)
 		case "/token":
