@@ -42,8 +42,6 @@ const sandboxKube = (...args) => kube(sandbox, "-n", "bento-sandbox", ...args);
 const sql = (query) => nodeExec(database, "psql", "-AtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-c", query);
 const secret = () => randomBytes(24).toString("hex");
 const members = Object.fromEntries(["ready", "ingress", "network"].map((member) => [member, secret()]));
-const relayIP = "172.29.105.3";
-const platformMgmtIP = "172.29.105.2";
 const evidence = { run: prefix, scenarios: {} };
 const cleanup = [];
 
@@ -96,6 +94,7 @@ async function buildImages(parts) {
         [
             "FROM rancher/k3s:v1.34.1-k3s1",
             "COPY bento-server /usr/local/bin/bento-server",
+            "ENV K3S_DATA_DIR=/tmp/k3s HOME=/tmp",
             "USER 10001:10001",
             'ENTRYPOINT ["/usr/local/bin/bento-server"]',
         ].join("\n"),
@@ -135,8 +134,13 @@ async function provision(dir) {
     const password = secret();
     await docker("network", "create", app);
     track(() => docker("network", "rm", app));
-    await docker("network", "create", "--subnet=172.29.105.0/24", mgmt);
+    await docker("network", "create", mgmt);
     track(() => docker("network", "rm", mgmt));
+    const gateway = await docker("network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", mgmt);
+    assert.match(gateway, /^(\d+\.){3}1$/);
+    const networkPrefix = gateway.slice(0, -1);
+    const relayIP = networkPrefix + "3";
+    const platformMgmtIP = networkPrefix + "2";
     await startContainer(database, "--network", app, "-e", "POSTGRES_PASSWORD=" + password, "postgres:17");
     const issuerSource = `
       require('node:http').createServer((req,res) => {
@@ -215,6 +219,7 @@ async function provision(dir) {
     await nodeExec(sandbox, "ip", "route", "add", "10.150.0.0/16", "via", platformIP);
     await docker("network", "connect", "--ip", platformMgmtIP, mgmt, platform);
     const relaySource = `
+      const fs = require('node:fs');
       const net = require('node:net');
       net.createServer(client => {
         const target = net.connect(6443, process.argv[1]);
@@ -223,20 +228,31 @@ async function provision(dir) {
         target.on('error', () => client.destroy());
         client.on('close', () => target.destroy());
         target.on('close', () => client.destroy());
-      }).listen(6443, '0.0.0.0');`;
-    await startContainer(
-        relay,
-        "--network",
-        mgmt,
-        "--ip",
-        relayIP,
-        "node:22-alpine",
-        "node",
-        "-e",
-        relaySource,
-        sandboxIP,
-    );
+      }).listen(6443, '0.0.0.0', () => fs.writeFileSync('/tmp/listener.pid', String(process.pid)));`;
+    await startContainer(relay, "--network", mgmt, "--ip", relayIP, "node:22-alpine", "sleep", "86400");
     await docker("network", "connect", app, relay);
+    const startListener = () => docker("exec", "-d", relay, "node", "-e", relaySource, sandboxIP);
+    const stopListener = () =>
+        nodeExec(
+            relay,
+            "node",
+            "-e",
+            "process.kill(Number(require('node:fs').readFileSync('/tmp/listener.pid', 'utf8')))",
+        );
+    const listenerUp = async () =>
+        (await nodeExec(
+            relay,
+            "node",
+            "-e",
+            `
+        const socket = require('node:net').connect(6443, '127.0.0.1');
+        socket.on('connect', () => { console.log('up'); socket.destroy(); });
+        socket.on('error', () => console.log('down'));
+        socket.setTimeout(1000, () => { console.log('down'); socket.destroy(); });
+    `,
+        )) === "up";
+    await startListener();
+    await waitFor("management listener", listenerUp);
 
     const controller = await run("kubectl", "kustomize", "deploy/kubernetes/controller");
     await writeFile(join(dir, "controller.yaml"), controller);
@@ -405,7 +421,7 @@ async function provision(dir) {
         await providerExec("auth", "whoami", "-o", "jsonpath={.status.userInfo.username}"),
         "system:serviceaccount:bento-sandbox:bento-provider",
     );
-    return providerExec;
+    return { providerExec, startListener, stopListener, listenerUp, relayIP };
 }
 
 async function startPortal(dir) {
@@ -574,7 +590,7 @@ async function bindingInventory(row, snapshot) {
     };
 }
 
-async function exercise(http, providerExec) {
+async function exercise(http, { providerExec, startListener, stopListener, listenerUp, relayIP }) {
     const open = async (member) => {
         const response = await http(member, "POST", route + "/open", 202);
         const op = JSON.parse(response.text);
@@ -649,6 +665,8 @@ async function exercise(http, providerExec) {
             "server",
             "--",
             "wget",
+            "-T",
+            "5",
             "-S",
             "-O",
             "-",
@@ -659,14 +677,20 @@ async function exercise(http, providerExec) {
         assert.match(response, /BEN-02-03 fixture/);
     };
     const api = () => providerExec("get", "--raw=/version");
-    const relayRunning = () => docker("inspect", "--format", "{{.State.Running}}", relay);
 
     for (const [member, interrupt, restore] of [
-        ["ingress", () => docker("stop", "--time=1", relay), () => docker("start", relay)],
+        [
+            "ingress",
+            async () => {
+                await stopListener();
+                await waitFor("management listener stopped", async () => !(await listenerUp()));
+            },
+            startListener,
+        ],
         [
             "network",
-            () => docker("network", "disconnect", mgmt, platform),
-            () => docker("network", "connect", "--ip", platformMgmtIP, mgmt, platform),
+            () => nodeExec(platform, "ip", "route", "add", "unreachable", relayIP + "/32"),
+            () => nodeExec(platform, "ip", "route", "del", "unreachable", relayIP + "/32"),
         ],
     ]) {
         await api();
@@ -697,7 +721,7 @@ async function exercise(http, providerExec) {
         await interrupt();
         const interruptedAt = Date.now();
         try {
-            assert.equal(await relayRunning(), member === "ingress" ? "false" : "true");
+            assert.equal(await listenerUp(), member === "network");
             await assert.rejects(api);
             operation = existing ?? (await open(member));
             assert.equal(operation.status, "pending_confirmation");

@@ -4,10 +4,10 @@
 
 ## 隔离复跑
 
-1. 在仓库根目录运行 `node scripts/acceptance/ben-06-05-management-outage.mjs <仓库外的新证据文件.json>`。需要本地 Docker Desktop、Go、Node.js、OpenSSL、kubectl 和访问镜像仓库。脚本从当前代码构建 Bento Server 与验收应用，创建带独立随机前缀的双 K3s、PostgreSQL 和临时网络。管理网使用 `172.29.105.0/24`，如与现有网络冲突，Docker 创建会失败。
+1. 在仓库根目录运行 `node scripts/acceptance/ben-06-05-management-outage.mjs <仓库外的新证据文件.json>`。需要本地 Docker Desktop、Go、Node.js、OpenSSL、kubectl 和访问镜像仓库。脚本从当前代码构建 Bento Server 与验收应用，创建带独立随机前缀的双 K3s、PostgreSQL 和临时网络。管理网和应用网各由 Docker 分配独立子网。
 2. 平台用 #64 的 Deployment、Service、配置和 Secret 装配，隔离环境缩至单副本。临时 HTTPS 代理将请求送到 Bento Service。测试向 PostgreSQL 写入三个短期 Bento 登录会话，从正常门户路由访问，使用本地 OIDC 发现端点和 #60 的应用替身。
 3. 沙盒使用 Agent Sandbox、真实 Kubernetes API 与短期 Provider 身份。管理入口是独立容器内的 TCP 监听进程，透传到沙盒 API 并保留 API 证书校验。独立的应用网直接路由到沙盒 Pod IP。独立观察走沙盒节点自身的 API，故障期间仍可检查 PV、PVC、Sandbox、Pod 和 API 审计。
-4. 先完成一位用户的原操作与 Gateway 授权，建立认证事件流，并在其挂载卷写入标记。停止管理入口进程时，让第二位用户发起分配。恢复原监听进程后查询原 `Location` 完成。第三位用户的资源先落入沙盒集群，平台尚未确认绑定时，断开平台节点的管理网接口，保持监听进程运行。重新接网后查询原 `Location`，核对原资源和原挂载数据。
+4. 先完成一位用户的原操作与 Gateway 授权，建立认证事件流，并在其挂载卷写入标记。停止管理入口进程时，让第二位用户发起分配。恢复原监听进程后查询原 `Location` 完成。第三位用户的资源先落入沙盒集群，平台尚未确认绑定时，将平台节点到管理端点的路由置为不可达，保持监听进程运行。移除故障路由后查询原 `Location`，核对原资源和原挂载数据。
 5. 故障期间验证受信 Provider API 调用失败、操作可查且仍待确认、同键重投复用、未确认 Workspace 无入口。核对数据库预留、独立观察到的资源 UID 和 Provider 创建审计。在故障开始至少 11 秒后，核对故障前建立的同一 Gateway 事件流是否仍收到新事件。恢复后核对数据库绑定、资源总数、UID、文件标记、同键回执和 Gateway 应用响应。脚本写出场景证据及清理结果。
 
 ## 证据边界
