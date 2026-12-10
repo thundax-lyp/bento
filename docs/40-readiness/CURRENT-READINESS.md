@@ -104,7 +104,7 @@ BEN-01-02 已通过隔离 PostgreSQL 和真实 Bento HTTPS 路由验证。四类
 | BEN-05-02  | 卷不可用或挂错     | A04                                 | 待实现   | 受阻     |
 | BEN-05-03  | 写入失败           | A04                                 | 待实现   | 受阻     |
 | BEN-05-04  | 节点失联时的写入权 | A04                                 | 待实现   | 受阻     |
-| BEN-05-05  | 浏览器导入并复用   | A02                                 | 部分实现 | 受阻     |
+| BEN-05-05  | 浏览器导入并复用   | A02                                 | 已实现   | 受阻     |
 | BEN-05-06  | 超限与重名         | A02（基本限额与重名） / A04（其余） | 部分实现 | 受阻     |
 | BEN-05-07  | 导入中断或回执丢失 | A04                                 | 待实现   | 受阻     |
 | BEN-05-08  | 路径与归属限制     | A04                                 | 待实现   | 受阻     |
@@ -276,7 +276,9 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 ### BEN-05-05 浏览器保存与查找复测
 
-在上节的双集群配置中部署含查找入口的 DSH 镜像。使用两个专用成员和两份内容不同、大小不超过 64 KiB 的 PDF。在浏览器配置中将第二份文件填入 `lifecycle.neighborPdf`，并确保节点侧观察器能为两个测试成员的关停发布回执。
+2026-12-10，使用从干净 PR HEAD `8fe26d4` 构建的 Server、DSH 镜像和节点观察器，在本线隔离双集群上完成 29 项 Chromium 检查。Alice 和 Bob 各从 HTTPS 门户登录原生 DSH Web，导入不同的 327 字节 PDF，界面可见保存回执和路径。Alice 停止和释放后各重开一次，Bob 停止后重开一次。三次都在新入口按文件名和完整保存路径定位文件，再用新 DSH 会话读回，SHA-256 与各自上传回执一致。两位成员各自的 Workspace 和 PVC/PV UID 保持，重开获新 Pod UID。三次关停均在重开前取得原 Pod 的 CRI 停止和 CSI 卸载回执，PostgreSQL 回读与浏览器证据吻合。核准目标的入口、OIDC、网络和 CSI 仍待全量验收。 [隔离复测证据及镜像摘要](evidence/BEN-05-05-2026-12-10.json) · [实现 PR #50](https://github.com/thundax-lyp/bento/pull/50)
+
+在上节的双集群配置中部署含查找入口的 DSH 镜像。使用两个专用成员和两份内容不同、大小不超过 64 KiB 的 PDF。在浏览器配置中将第二份文件填入 `lifecycle.neighborPdf`，并确保节点侧观察器能为两个测试成员的关停发布回执。隔离 HostPath 节点观察器须部署 [原卷和节点观察权限](../../deploy/kubernetes/fence/hostpath-isolated.yaml)。
 
 运行 `node scripts/acceptance/ben-a01.mjs --browser-reuse <browser.json> <new-evidence.json>`。Alice 和 Bob 都从门户打开原生 DSH Web，用文件控件导入并核对保存路径、字节数与 SHA-256。Alice 沿用原有 stop 和 release 复测，Bob 执行 stop。每次重开后，先通过界面分别按文件名和保存路径查找，核对界面返回的路径与字节数，再由新建 DSH 会话从该路径读回并比对 SHA-256。脚本沿用原 PVC/PV、旧入口失效及可信关停回执检查。运行会留下测试文件和会话，按隔离部署记录清理两位成员的测试资源。 [浏览器入口](../../scripts/acceptance/ben-a01.mjs)
 
