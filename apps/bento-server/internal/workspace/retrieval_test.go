@@ -214,6 +214,22 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 			return environment.RetrievalResult{JobUID: "reader-1", Cleanup: "confirmed"}, nil
 		},
 	}
+	assertDrained := func(want bool) {
+		t.Helper()
+		tx, err := db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		var workspace string
+		if err := tx.QueryRowContext(t.Context(), "SELECT workspace_id FROM default_workspace WHERE workspace_id = 'workspace' FOR UPDATE").Scan(&workspace); err != nil {
+			t.Fatal(err)
+		}
+		got, err := retrievalsDrained(t.Context(), tx, workspace)
+		if err != nil || got != want {
+			t.Fatalf("destruction sees retrievals drained = %t, want %t (%v)", got, want, err)
+		}
+	}
 	advance := func() {
 		t.Helper()
 		if err := service.advanceRetrieval(t.Context()); err != nil {
@@ -232,6 +248,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	}
 	advance()
 	readResult(location, "extracted", "confirmed", true)
+	assertDrained(false)
 	var contents []byte
 	var digest, job string
 	var size int
@@ -247,6 +264,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	interruptedLocation, _ := post("interrupted", payload, 202)
 	advance()
 	readResult(interruptedLocation, "cleanup_pending", "pending_confirmation", false)
+	assertDrained(false)
 	exec("UPDATE workspace_retrieval_operation SET retry_after = clock_timestamp() WHERE execution_status = 'cleanup_pending'")
 	advance()
 	readResult(interruptedLocation, "failed", "confirmed", false)
@@ -299,6 +317,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	}
 	advance()
 	readResult(lockedLocation, "ineligible", "confirmed", false)
+	assertDrained(true)
 	if reads != 4 {
 		t.Fatal("destruction-locked request started extraction")
 	}
