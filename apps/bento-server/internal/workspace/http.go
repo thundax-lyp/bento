@@ -41,6 +41,15 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 					}
 					return
 				}
+				retrieval, err := s.getRetrieval(ctx, op)
+				if !missing(err) {
+					if err != nil {
+						w.WriteHeader(http.StatusServiceUnavailable)
+					} else {
+						writeRetrieval(w, http.StatusOK, retrieval)
+					}
+					return
+				}
 			}
 			closed, err := s.lifecycleOperation(ctx, id, op)
 			if err == nil {
@@ -115,6 +124,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	mux.Handle("POST /api/v1/ops/members/{memberId}/exit", csrf.Handler(http.HandlerFunc(s.exitHandler)))
+	mux.Handle("POST /api/v1/ops/workspaces/{workspaceId}/retrievals", csrf.Handler(http.HandlerFunc(s.retrievalHandler)))
 	mux.Handle("POST "+destructionRequestsPath, csrf.Handler(s.destructionRequestHandler(member)))
 	mux.Handle("POST "+destructionConfirmationsPath, csrf.Handler(http.HandlerFunc(s.destructionConfirmationHandler)))
 	mux.Handle("GET "+destructionRequestsPath+"/{requestId}", s.destructionRequestHandler(member))
