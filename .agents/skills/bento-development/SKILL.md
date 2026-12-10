@@ -1,6 +1,6 @@
 ---
 name: bento-development
-description: 初始化 Bento 独立 checkout、核对本地环境并执行仓库基础检查。
+description: 核对 Bento 项目 checkout 和本地环境，执行仓库基础检查。
 ---
 
 # Bento 开发
