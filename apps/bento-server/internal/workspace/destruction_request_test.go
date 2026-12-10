@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
@@ -45,7 +46,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	}
 
 	binding := environment.Binding{Instance: "pod", Version: "version", Target: "http://pod", AppURL: "https://alice.example"}
-	service := Service{DB: db, Operators: map[string]bool{"operator": true}, Provider: &exitInitialProvider{
+	service := Service{DB: db, ExitSession: identity.FromRequest, Operators: map[string]bool{"operator": true}, Provider: &exitInitialProvider{
 		observation: environment.Observation{
 			Allocation: environment.Allocation{WorkspaceID: "alice-work", MemberID: "alice", Key: "alice-key", Template: "v1"},
 			Binding:    binding, Volume: "original", MountedVolume: "original", DSHReady: true,
@@ -113,9 +114,44 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("GET", location, "", "", "", "", 401)
 	send("POST", "/api/v1/ops/workspaces/alice-work/destroy", "alice", portal.URL, "key", reason, 404)
 
+	const confirmations = "/api/v1/ops/workspaces/alice-work/destruction-confirmations"
+	input := fmt.Sprintf(`{"requestId":%q,"memberId":"alice","scope":"workspace_and_dsh","backupPolicy":"retain_separately"}`, stored.ID)
+	send("POST", confirmations, "", portal.URL, "", input, 401)
+	send("POST", confirmations, "alice", portal.URL, "", input, 403)
+	send("POST", confirmations, "operator", "https://foreign.example", "", input, 403)
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, "retain_separately", "delete", 1), 400)
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, "workspace_and_dsh", "workspace_only", 1), 400)
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, "alice", "bob", 1), 404)
+	send("POST", strings.Replace(confirmations, "alice-work", "bob-work", 1), "operator", portal.URL, "", input, 404)
+	bobLocation, _ := send("POST", "/api/v1/workspaces/bob-work/destruction-requests", "bob", portal.URL, "bob-key", reason, 201)
+	bobRequest := bobLocation[strings.LastIndex(bobLocation, "/")+1:]
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, stored.ID, bobRequest, 1), 404)
+	bobInput := strings.Replace(strings.Replace(input, stored.ID, bobRequest, 1), "alice", "bob", 1)
+	send("POST", strings.Replace(confirmations, "alice-work", "bob-work", 1), "operator", portal.URL, "", bobInput, 409)
+	_, confirmationBody := send("POST", confirmations, "operator", portal.URL, "", input, 201)
+	var confirmation destructionConfirmation
+	if err := json.Unmarshal([]byte(confirmationBody), &confirmation); err != nil || confirmation.ID == "" ||
+		!confirmation.ExpiresAt.After(time.Now()) || strings.Contains(confirmationBody, "original") {
+		t.Fatalf("unexpected confirmation: %s (%v)", confirmationBody, err)
+	}
+	var persisted bool
+	if err := db.QueryRow(`SELECT count(*) = 1 AND bool_and(confirmation_id = $1 AND request_id = $2
+ AND workspace_id = 'alice-work' AND member_id = 'alice' AND actor_id = 'operator'
+ AND allocation_key = 'alice-key' AND template = 'v1' AND instance = 'pod'
+ AND binding_version = 'version' AND volume = 'original'
+ AND scope = 'workspace_and_dsh' AND backup_policy = 'retain_separately'
+ AND expires_at = $3 AND expires_at = created_at + interval '5 minutes')
+ FROM workspace_destruction_confirmation`, confirmation.ID, stored.ID, confirmation.ExpiresAt).Scan(&persisted); err != nil || !persisted {
+		t.Fatalf("unexpected persisted confirmation: matches=%v err=%v", persisted, err)
+	}
+	if _, err := db.Exec(`INSERT INTO bento_member_revocations (member_id, revoked_at) VALUES ('operator', now())`); err != nil {
+		t.Fatal(err)
+	}
+	send("POST", confirmations, "operator", portal.URL, "", input, 401)
+
 	var records int
 	var applicant, storedReason string
-	if err := db.QueryRow(`SELECT count(*), min(applicant_id), min(reason) FROM workspace_destruction_request`).
+	if err := db.QueryRow(`SELECT count(*), min(applicant_id), min(reason) FROM workspace_destruction_request WHERE workspace_id = 'alice-work'`).
 		Scan(&records, &applicant, &storedReason); err != nil || records != 1 || applicant != "alice" || storedReason != stored.Reason {
 		t.Fatalf("unexpected persisted requests: %d %q %q (%v)", records, applicant, storedReason, err)
 	}
