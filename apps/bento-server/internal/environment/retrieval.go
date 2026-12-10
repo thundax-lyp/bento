@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const retrievalLabel = "bento-retrieval"
+const (
+	retrievalLabel          = "bento-retrieval"
+	retrievalOperationLabel = "bento-retrieval-operation"
+)
 
 var ErrRetainedVolumeUnverified = errors.New("original retained volume or release is unverified")
 
@@ -32,6 +35,19 @@ type RetrievalResult struct {
 type KubernetesRetrier struct {
 	Provider, Runner Kubernetes
 	Image            string
+}
+
+// VerifyRunnerIdentity catches deployment with the Provider or user credentials.
+func (r KubernetesRetrier) VerifyRunnerIdentity(ctx context.Context) error {
+	data, err := r.Runner.run(ctx, nil, "auth", "whoami", "-o", "json")
+	var identity struct {
+		Status struct{ UserInfo struct{ Username string } }
+	}
+	if err != nil || json.Unmarshal(data, &identity) != nil ||
+		identity.Status.UserInfo.Username != "system:serviceaccount:"+r.Runner.Namespace+":bento-retrieval" {
+		return errors.New("retrieval requires the bento-retrieval service account")
+	}
+	return nil
 }
 
 func (r RetrievalTarget) valid(now time.Time) bool {
@@ -60,9 +76,9 @@ func (r KubernetesRetrier) Retrieve(ctx context.Context, target RetrievalTarget,
 	if err != nil {
 		return result, err
 	}
-	name := "retrieve-" + bindingDigest([]byte(target.OperationID))[:32]
+	name := retrievalJobName(target.OperationID)
 	digest := bindingDigest(raw)[:48]
-	labels := map[string]string{retrievalLabel: digest}
+	labels := map[string]string{retrievalLabel: digest, retrievalOperationLabel: name}
 	result.Cleanup = string(StopPending)
 	deadline, _ := ctx.Deadline()
 	seconds := int(time.Until(deadline).Seconds()) + 1
@@ -79,7 +95,8 @@ func (r KubernetesRetrier) Retrieve(ctx context.Context, target RetrievalTarget,
 	if lookupErr != nil {
 		return result, errors.Join(createErr, lookupErr)
 	}
-	if job.Metadata.UID == "" || job.Metadata.Labels[retrievalLabel] != digest {
+	if job.Metadata.UID == "" || job.Metadata.Labels[retrievalLabel] != digest ||
+		job.Metadata.Labels[retrievalOperationLabel] != name {
 		return result, errors.New("retrieval job belongs to another request")
 	}
 	result.JobUID = job.Metadata.UID
@@ -117,6 +134,34 @@ exec cat -- "$file"`
 	}
 	_, err = r.verifyRetrieval(ctx, target)
 	return result, err
+}
+
+func retrievalJobName(operationID string) string {
+	return "retrieve-" + bindingDigest([]byte(operationID))[:32]
+}
+
+// CleanRetrieval reconciles an interrupted Job before another attempt may
+// mount the original volume, even when the original retention window expired.
+func (r KubernetesRetrier) CleanRetrieval(ctx context.Context, target RetrievalTarget) (string, error) {
+	name := retrievalJobName(target.OperationID)
+	data, err := r.Runner.run(ctx, nil, "get", "job", name, "--ignore-not-found", "-o", "json")
+	if err != nil {
+		return "", err
+	}
+	if len(data) != 0 {
+		var job fields
+		if json.Unmarshal(data, &job) != nil || job.Metadata.UID == "" ||
+			job.Metadata.Labels[retrievalOperationLabel] != name {
+			return "", errors.New("retrieval cleanup could not verify job ownership")
+		}
+		return job.Metadata.UID, r.Runner.cleanRetrieval(ctx, name, job.Metadata.UID)
+	}
+	data, err = r.Runner.run(ctx, nil, "get", "pods", "-l", retrievalOperationLabel+"="+name, "-o", "json")
+	var pods struct{ Items []fields }
+	if err != nil || json.Unmarshal(data, &pods) != nil || len(pods.Items) != 0 {
+		return "", errors.New("retrieval cleanup could not confirm absence of reader pods")
+	}
+	return "", nil
 }
 
 func retrievalJob(claim, image string, labels map[string]string, seconds int) object {
