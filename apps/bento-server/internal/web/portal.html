@@ -134,6 +134,18 @@ open.onclick = async () => {
     }
     throw Error(phase === "checking_runtime" ? preparationMessage(phase) + "，点击继续查询" : "Workspace 创建结果仍待确认，点击继续查询");
   } catch (error) {
+    if (error.status === 409) {
+      key = undefined;
+      try {
+        await refresh();
+        if (workspace.environmentState === "closing") return;
+      } catch {
+        if (workspace?.environmentState === "closing") return;
+        workspace = ready = undefined;
+      }
+      status.textContent = "Workspace 状态已变更，请确认当前状态后重试";
+      return;
+    }
     if (error.status === 404) {
       operation = undefined;
       failure = false;
