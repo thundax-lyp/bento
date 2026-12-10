@@ -37,10 +37,10 @@ async function inspect() {
         pv.spec.csi?.driver && pv.spec.csi?.volumeHandle, 'CSI PV does not match the bound Workspace claim');
     const volume = { pvcUid: claim.metadata.uid, pvUid: pv.metadata.uid };
 
+    const { items: namespacePods } = await get(namespace, 'pods');
+    const pods = namespacePods.filter(pod => pod.spec?.volumes?.some(item =>
+        item.persistentVolumeClaim?.claimName === name && !item.persistentVolumeClaim.readOnly));
     if (mode === 'binding') {
-        const { items } = await get(namespace, 'pods');
-        const pods = items.filter(pod => pod.spec?.volumes?.some(item =>
-            item.persistentVolumeClaim?.claimName === name && !item.persistentVolumeClaim.readOnly));
         requireEvidence(pods.length === 1, 'Expected exactly one Pod with the write-capable Workspace claim');
         const [pod] = pods;
         const dsh = pod.spec.containers?.find(container => container.name === 'dsh');
@@ -57,6 +57,7 @@ async function inspect() {
         };
     }
 
+    requireEvidence(pods.length === 0, 'A Pod still references the original claim for writing before reopen');
     requireEvidence(fenceNamespace && operationId && instanceId && pvcUid === volume.pvcUid && pvUid === volume.pvUid,
         'Missing stop binding or original PVC/PV changed during closure');
     const { items } = await get(fenceNamespace, 'configmaps');
@@ -75,7 +76,7 @@ async function inspect() {
     return {
         workspaceId, operationId, instanceId, ...volume, driver: target.Driver,
         volumeHandle: target.VolumeHandle, source: receipt.Source, nodeUid: target.NodeUID,
-        runtimeStopped: receipt.RuntimeStopped, storageFenced: receipt.StorageFenced,
+        writeCapablePods: pods.length, runtimeStopped: receipt.RuntimeStopped, storageFenced: receipt.StorageFenced,
         requestedAt: target.RequestedAt, storageObservedAt: receipt.StorageObservedAt, observedAt: receipt.ObservedAt,
     };
 }
