@@ -33,9 +33,15 @@ func TestPortalLoginFailures(t *testing.T) {
 	var exchanges atomic.Int64
 	var disconnect atomic.Bool
 	var keysDown atomic.Bool
+	var keysTruncated atomic.Bool
 	idp, expireCode := admissionIssuerWithFaults(t, func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/keys" && keysDown.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		if r.URL.Path == "/keys" && keysTruncated.Load() {
+			w.Header().Set("Content-Length", "120")
+			_, _ = io.WriteString(w, `{"keys":[`)
 			return true
 		}
 		if r.URL.Path != "/token" {
@@ -79,6 +85,15 @@ func TestPortalLoginFailures(t *testing.T) {
 		before := captureLoginEffects(t, db, provider)
 		keysDown.Store(true)
 		t.Cleanup(func() { keysDown.Store(false) })
+		attempt := beginPortalLogin(t, portal, idp.URL, subject)
+		assertPortalFailure(t, attempt, http.StatusServiceUnavailable, "Identity service unavailable. Start a new login and try again.")
+		assertLoginEffects(t, db, provider, before)
+	})
+
+	t.Run("SigningKeysResponseInterrupted", func(t *testing.T) {
+		before := captureLoginEffects(t, db, provider)
+		keysTruncated.Store(true)
+		t.Cleanup(func() { keysTruncated.Store(false) })
 		attempt := beginPortalLogin(t, portal, idp.URL, subject)
 		assertPortalFailure(t, attempt, http.StatusServiceUnavailable, "Identity service unavailable. Start a new login and try again.")
 		assertLoginEffects(t, db, provider, before)

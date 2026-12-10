@@ -1,6 +1,6 @@
 # BEN-01-02 登录失败验证
 
-2026-12-10 在独立 Bento checkout `/Volumes/storage/workspace/bento` 执行。起点为合并 #47 的 `50ea0c4`。实现提交为 `1859915`。验收阶段为 BEN-A01 准入拒绝与 BEN-A04 登录异常的本地实现回归。
+2026-12-10 在独立 Bento checkout `/Volumes/storage/workspace/bento` 执行。起点为合并 #47 的 `50ea0c4`。初始实现提交为 `1859915`，后续修复了签名密钥响应体中断的错误判定。验收阶段为 BEN-A01 准入拒绝与 BEN-A04 登录异常的本地实现回归。
 
 ## 拓扑与执行
 
@@ -13,7 +13,7 @@ BENTO_AUTH_TEST_DATABASE_URL='<isolated PostgreSQL DSN>' \
   go -C apps/bento-server test -race -count=2 -v -run '^TestPortalLoginFailures$' .
 ```
 
-日志应列出各子用例及 `PASS`。缺少数据库连接串时测试跳过，跳过不计为验证。此次执行使用独立临时 PostgreSQL 17 实例，两轮各七个子用例通过。`npm run check` 通过。以 `timezone=UTC` 连接同一数据库后，`go -C apps/bento-server test -race -count=1 ./...` 全包通过。数据库沿用本机时区时，已有处置测试的 UTC 字符串断言失败。
+日志应列出各子用例及 `PASS`。缺少数据库连接串时测试跳过，跳过不计为验证。此次执行使用独立临时 PostgreSQL 17 实例，两轮各八个子用例通过。`npm run check` 通过。以 `timezone=UTC` 连接同一数据库后，`go -C apps/bento-server test -race -count=1 ./...` 全包通过。数据库沿用本机时区时，已有处置测试的 UTC 字符串断言失败。
 
 ## 断言与结果
 
@@ -24,6 +24,7 @@ BENTO_AUTH_TEST_DATABASE_URL='<isolated PostgreSQL DSN>' \
 | 回调重放         | 首次合法回调返回 `303`。原客户端再次访问回调返回 `400`；带原登录 Cookie 的独立客户端同样得到 `400`，均未再访问令牌端点。             |
 | 身份服务断连     | 令牌端点关闭真实 HTTP 连接，门户返回 `503` 并提示重新登录。恢复后旧 state 仍被拒绝，新登录签发正确成员的会话，并可访问原 Workspace。 |
 | 签名密钥不可用   | 冷缓存验签时签名密钥端点返回 `503`，门户返回服务不可用。                                                                             |
+| 签名密钥响应中断 | 签名密钥端点写出成功响应头后截断正文，门户返回 `503`。                                                                               |
 | 身份服务错误回调 | 带有效 state 的 `temporarily_unavailable` 回调返回 `503`，不兑换授权码，原 state 已消费。                                            |
 | state 不匹配     | 在原授权码和 Cookie 下提交不同 state，返回 `400`，不访问令牌端点。                                                                   |
 
