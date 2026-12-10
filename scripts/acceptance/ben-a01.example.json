@@ -33,7 +33,8 @@
     },
     "dsh": {
         "assistant": "[data-chat-flow-kind=assistant-step]",
-        "continueSelector": "button:has-text(\"Continue\")"
+        "continueSelector": "button:has-text(\"Continue\")",
+        "workspaceSelector": "text=\"Default workspace\""
     },
     "lifecycle": {
         "pdf": "/absolute/path/to/source.pdf",

@@ -35,6 +35,8 @@ Portal and environment origins must share an HTTPS site for the DSH session cook
 Use a fresh Bob Workspace or supply bobOperationPath for an owned operation.
 Set chromiumPath only when using an external Chromium executable.
 Set dsh.continueSelector only when the DSH preview dialog may be shown.
+Set dsh.workspaceSelector when DSH requires selecting its default Workspace
+before composing the first message.
 The evidence file contains check outcomes and status codes. Keep credentials,
 browser traces and target infrastructure records outside the repository.
 `;
@@ -313,6 +315,9 @@ try {
             }
             const marker = `BENTO_A01_${randomUUID()}`;
             const composer = page.locator(config.dsh.composer ?? '[data-composer-input][contenteditable="true"]').first();
+            if (config.dsh.workspaceSelector && !await composer.isVisible()) {
+                await page.locator(config.dsh.workspaceSelector).first().click();
+            }
             await composer.fill(`Reply with exactly this plain text and no other text: ${marker}`);
             await composer.press('Enter');
             await page.locator(config.dsh.assistant).filter({ hasText: marker }).first().waitFor();
