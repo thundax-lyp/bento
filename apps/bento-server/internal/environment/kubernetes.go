@@ -101,6 +101,17 @@ func (k Kubernetes) get(ctx context.Context, resource, name string) (fields, err
 	return f, err
 }
 
+// lookup returns absent only when the Kubernetes API confirms NotFound.
+func (k Kubernetes) lookup(ctx context.Context, resource, name string) (fields, bool, error) {
+	var f fields
+	data, err := k.run(ctx, nil, "get", resource, name, "--ignore-not-found", "-o", "json")
+	if err != nil || len(data) == 0 {
+		return f, false, err
+	}
+	err = json.Unmarshal(data, &f)
+	return f, true, err
+}
+
 func (k Kubernetes) create(ctx context.Context, api, kind, name string, labels map[string]string, spec object) error {
 	data, err := json.Marshal(object{"apiVersion": api, "kind": kind, "spec": spec,
 		"metadata": object{"name": name, "namespace": k.Namespace, "labels": labels}})
@@ -158,14 +169,23 @@ func (k Kubernetes) Ensure(ctx context.Context, a Allocation) error {
 	if mode != "ReadWriteOncePod" && mode != "ReadWriteOnce" {
 		return errors.New("workspace requires a single writer access mode")
 	}
-	createErr := k.create(ctx, "v1", "PersistentVolumeClaim", claim, labels, object{
-		"storageClassName": k.StorageClass, "accessModes": []string{mode},
-		"resources": object{"requests": object{"storage": k.Capacity}},
-	})
-	if createErr != nil {
-		existing, err := k.get(ctx, "pvc", claim)
-		if err != nil || existing.Metadata.Labels["bento-owner"] != owner {
-			return createErr
+	_, claimExists, err := k.lookup(ctx, "pvc", claim)
+	if err != nil {
+		return err
+	}
+	existing, sandboxExists, err := k.lookup(ctx, sandboxResource, sandbox)
+	if err != nil {
+		return err
+	}
+	if !claimExists {
+		if sandboxExists {
+			return errors.New("existing Sandbox has no original PVC")
+		}
+		if err := k.create(ctx, "v1", "PersistentVolumeClaim", claim, labels, object{
+			"storageClassName": k.StorageClass, "accessModes": []string{mode},
+			"resources": object{"requests": object{"storage": k.Capacity}},
+		}); err != nil {
+			return err
 		}
 	}
 	claimUID, volumeUID, err := k.volume(ctx, claim, owner)
@@ -173,6 +193,12 @@ func (k Kubernetes) Ensure(ctx context.Context, a Allocation) error {
 		return err
 	}
 
+	if sandboxExists {
+		if !matches(existing, owner, claimUID, volumeUID) {
+			return errors.New("existing Sandbox does not match the allocation")
+		}
+		return nil
+	}
 	labels["bento-pvc"] = claimUID
 	labels["bento-pv"] = volumeUID
 	mount := object{"name": "workspace", "mountPath": "/workspace"}
@@ -196,13 +222,7 @@ func (k Kubernetes) Ensure(ctx context.Context, a Allocation) error {
 		pod["runtimeClassName"] = k.RuntimeClass
 	}
 	spec := object{"podTemplate": object{"spec": pod}}
-	if err := k.create(ctx, "agents.x-k8s.io/v1beta1", "Sandbox", sandbox, labels, spec); err != nil {
-		existing, readErr := k.get(ctx, sandboxResource, sandbox)
-		if readErr != nil || !matches(existing, owner, claimUID, volumeUID) {
-			return err
-		}
-	}
-	return nil
+	return k.create(ctx, "agents.x-k8s.io/v1beta1", "Sandbox", sandbox, labels, spec)
 }
 
 func matches(f fields, owner, claimUID, volumeUID string) bool {

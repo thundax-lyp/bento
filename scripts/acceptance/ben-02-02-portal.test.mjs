@@ -31,6 +31,7 @@ async function portal(responses) {
         },
         location: { assign: (address) => navigation.push(address) },
         URL,
+        setTimeout: (callback) => queueMicrotask(callback),
         fetch: async (path, { method = "GET", headers } = {}) => {
             requests.push([method, path, headers?.["Idempotency-Key"]]);
             const next = responses.shift();
@@ -89,6 +90,7 @@ test("a refreshed portal queries the persisted operation and enters the original
         },
         ...success(),
     ]);
+    assert.equal(page.status.textContent, "Workspace 创建结果待确认");
     await page.open.onclick();
     assert.deepEqual(page.requests, [
         ["GET", workspace, undefined],
@@ -96,6 +98,27 @@ test("a refreshed portal queries the persisted operation and enters the original
         ["GET", workspace, undefined],
         ["POST", access, undefined],
     ]);
+    assert.deepEqual(page.navigation, [
+        "https://member-workspace.example.test/",
+    ]);
+});
+
+test("the portal keeps querying the accepted operation after Kubernetes stays unknown", async () => {
+    const page = await portal([
+        { path: workspace, body: { environmentState: "absent" } },
+        { path: opening, status: 202, location: operation },
+        ...Array.from({ length: 60 }, () => ({
+            path: operation,
+            body: { status: "pending_confirmation" },
+        })),
+        ...success(),
+    ]);
+    await page.open.onclick();
+    assert.equal(page.status.textContent, "Workspace 创建结果仍待确认，点击继续查询");
+    assert.equal(page.open.textContent, "继续查询");
+    assert.deepEqual(page.navigation, []);
+    await page.open.onclick();
+    assert.equal(page.requests.filter(([, path]) => path === opening).length, 1);
     assert.deepEqual(page.navigation, [
         "https://member-workspace.example.test/",
     ]);
