@@ -55,6 +55,9 @@ func New(ctx context.Context, issuer, clientID, secret, origin string, members m
 	if err != nil {
 		return nil, err
 	}
+	if err := bindDirectory(ctx, db, members); err != nil {
+		return nil, err
+	}
 	return &Auth{
 		oauth:  oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: provider.Endpoint(), RedirectURL: origin + "/auth/callback", Scopes: []string{oidc.ScopeOpenID}},
 		verify: provider.Verifier(&oidc.Config{ClientID: clientID}),
@@ -111,16 +114,17 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := token.Extra("id_token").(string)
 	id, err := a.verify.Verify(ctx, raw)
-	if err != nil || id.Subject == "" || id.Nonce != attempt.nonce {
+	if err != nil || id.Issuer != a.issuer || id.Subject == "" || id.Nonce != attempt.nonce {
 		http.Error(w, "Invalid identity token", http.StatusUnauthorized)
 		return
 	}
-	member, err := a.memberID(ctx, a.db, Identity{id.Issuer, id.Subject})
+	identity := Identity{id.Issuer, id.Subject}
+	member, directoryOnly, err := lookupMemberBinding(ctx, a.db, identity)
 	if err != nil {
 		http.Error(w, "Member lookup unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if member == "" {
+	if member == "" || (directoryOnly && a.members[identity] != member) {
 		http.Error(w, "Member access required", http.StatusForbidden)
 		return
 	}

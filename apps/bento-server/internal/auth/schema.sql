@@ -18,3 +18,6 @@ CREATE TABLE IF NOT EXISTS bento_member_admissions (
     admitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (issuer, subject)
 );
+
+ALTER TABLE bento_member_admissions
+    ADD COLUMN IF NOT EXISTS directory_only boolean NOT NULL DEFAULT false;
