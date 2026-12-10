@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -19,30 +21,14 @@ type Identity struct{ MemberID, SessionID string }
 // Binding identifies the current ready environment and its trusted DSH endpoint.
 type Binding struct{ Host, InstanceID, Version, BackendURL, LaunchToken string }
 
-type grant struct {
-	user      Identity
-	workspace string
-	binding   Binding
-	backend   *url.URL
-	expires   time.Time
-}
-
 type Gateway struct {
-	PortalOrigin      string
-	Identity          func(*http.Request) (Identity, bool)
-	Active            func(context.Context, Identity) bool
-	Ready             func(ctx context.Context, memberID, workspaceID string) (Binding, bool)
-	Transport         http.RoundTripper
-	tickets, sessions sync.Map
-	connections       sync.Map
-}
-
-func remember(store *sync.Map, value grant, ttl time.Duration) string {
-	key := rand.Text()
-	value.expires = time.Now().Add(ttl)
-	store.Store(key, value)
-	time.AfterFunc(ttl, func() { store.Delete(key) })
-	return key
+	PortalOrigin string
+	Identity     func(*http.Request) (Identity, bool)
+	Active       func(context.Context, Identity) bool
+	Ready        func(ctx context.Context, memberID, workspaceID string) (Binding, bool)
+	Transport    http.RoundTripper
+	Store        grantStore
+	connections  sync.Map
 }
 
 type connection struct {
@@ -77,12 +63,19 @@ func (g *Gateway) closeConnections(matches func(*connection) bool) {
 	})
 }
 
-func (g *Gateway) current(r *http.Request, value grant) bool {
+func (g *Gateway) current(r *http.Request, value grant) (Binding, bool) {
 	if !time.Now().Before(value.expires) {
-		return false
+		return Binding{}, false
 	}
 	binding, ready := g.Ready(r.Context(), value.user.MemberID, value.workspace)
-	return ready && binding == value.binding && g.Active(r.Context(), value.user)
+	return binding, ready && bytes.Equal(bindingHash(binding), value.binding) && g.Active(r.Context(), value.user)
+}
+
+func backendURL(binding Binding) (*url.URL, bool) {
+	backend, err := url.Parse(binding.BackendURL)
+	return backend, err == nil && backend.Host != "" && backend.User == nil &&
+		(backend.Path == "" || backend.Path == "/") && backend.RawQuery == "" &&
+		(backend.Scheme == "http" || backend.Scheme == "https")
 }
 
 // Access serves POST /api/v1/workspaces/{workspaceId}/access on the portal.
@@ -103,12 +96,15 @@ func (g *Gateway) Access(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	backend, err := url.Parse(binding.BackendURL)
-	if err != nil || backend.Host == "" || backend.User != nil || (backend.Path != "" && backend.Path != "/") || backend.RawQuery != "" || (backend.Scheme != "http" && backend.Scheme != "https") {
+	if _, ok := backendURL(binding); !ok {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	ticket := remember(&g.tickets, grant{user: user, workspace: workspace, binding: binding, backend: backend}, time.Minute)
+	ticket, err := g.Store.put(r.Context(), true, binding.Host, grant{user: user, workspace: workspace, binding: bindingHash(binding)}, time.Minute)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	entry := url.URL{Scheme: "https", Host: binding.Host, Path: "/_bento/entry", RawQuery: "ticket=" + ticket}
 	json.NewEncoder(w).Encode(map[string]string{"entryUrl": entry.String()})
@@ -124,9 +120,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	raw, ok := g.sessions.Load(cookie.Value)
-	if !ok || raw.(grant).binding.Host != r.Host {
+	value, err := g.Store.get(r.Context(), false, r.Host, cookie.Value)
+	if errors.Is(err, sql.ErrNoRows) {
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	origin := r.Header.Get("Origin")
@@ -136,7 +136,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	value := raw.(grant)
 	ctx, cancel := context.WithDeadline(r.Context(), value.expires)
 	defer cancel()
 	conn := &connection{user: value.user, workspace: value.workspace, cancel: cancel}
@@ -145,12 +144,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Recheck after registration so concurrent logout either sees this request
 	// or invalidates it before it reaches the backend.
 	r = r.WithContext(ctx)
-	if !g.current(r, value) {
+	binding, current := g.current(r, value)
+	if !current {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	backend, ok := backendURL(binding)
+	if !ok {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	proxy := httputil.ReverseProxy{Transport: g.Transport, Rewrite: func(p *httputil.ProxyRequest) {
-		p.SetURL(value.backend)
+		p.SetURL(backend)
 		p.Out.Host = r.Host
 		p.Out.Header.Del("Cookie")
 		for _, cookie := range r.Cookies() {
@@ -166,19 +171,32 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	key := r.URL.Query().Get("ticket")
-	raw, ok := g.tickets.Load(key)
-	if r.Method != http.MethodGet || !ok || raw.(grant).binding.Host != r.Host || !g.tickets.CompareAndDelete(key, raw) {
+	if r.Method != http.MethodGet || key == "" {
 		http.NotFound(w, r)
 		return
 	}
-	value := raw.(grant)
-	if !g.current(r, value) {
+	value, err := g.Store.get(r.Context(), true, r.Host, key)
+	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	binding, current := g.current(r, value)
+	if !current {
+		http.NotFound(w, r)
+		return
+	}
+	backend, ok := backendURL(binding)
+	if !ok {
+		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	launch := url.URL{Scheme: value.backend.Scheme, Host: value.backend.Host, Path: "/", RawQuery: url.Values{"token": {value.binding.LaunchToken}}.Encode()}
+	launch := url.URL{Scheme: backend.Scheme, Host: backend.Host, Path: "/", RawQuery: url.Values{"token": {binding.LaunchToken}}.Encode()}
 	req := (&http.Request{Method: http.MethodGet, URL: &launch, Header: make(http.Header)}).WithContext(ctx)
 	req.Host = r.Host
 	client := http.Client{Transport: g.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -189,10 +207,18 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 	}
 	defer res.Body.Close()
 	for _, cookie := range res.Cookies() {
-		if res.StatusCode == http.StatusSeeOther && res.Header.Get("Location") == "./" && strings.HasPrefix(cookie.Name, "dsh-auth-") && cookie.Value != "" && g.current(r, value) {
+		if res.StatusCode == http.StatusSeeOther && res.Header.Get("Location") == "./" && strings.HasPrefix(cookie.Name, "dsh-auth-") && cookie.Value != "" {
+			if _, current := g.current(req, value); !current {
+				break
+			}
+			key, err := g.Store.put(ctx, false, r.Host, value, 8*time.Hour)
+			if err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			cookie.Domain, cookie.Path, cookie.Secure = "", "/", true
 			http.SetCookie(w, cookie)
-			http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: remember(&g.sessions, value, 8*time.Hour), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+			http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: key, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}

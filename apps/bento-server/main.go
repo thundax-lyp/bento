@@ -58,6 +58,7 @@ func run() error {
 	cancel()
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
+	go (gateway.PostgresStore{DB: db}).RunCleanup(workerCtx, func(err error) { log.Printf("clean up expired Gateway grants: %v", err) })
 	go spaces.RunCloseOperations(workerCtx)
 	go spaces.RunReopenOperations(workerCtx)
 	go spaces.RunRetrievalOperations(workerCtx)
@@ -80,7 +81,7 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(385087427)"); err != nil {
 		return err
 	}
-	for _, schema := range []string{auth.Schema, workspace.Schema} {
+	for _, schema := range []string{auth.Schema, workspace.Schema, gateway.Schema} {
 		if _, err := tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
@@ -94,7 +95,7 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil // Sandbox targets are reached directly over the private network.
-	proxy := &gateway.Gateway{PortalOrigin: cfg.origin, Transport: transport}
+	proxy := &gateway.Gateway{PortalOrigin: cfg.origin, Transport: transport, Store: gateway.PostgresStore{DB: spaces.DB}}
 	identity, err := auth.New(ctx, cfg.issuer, cfg.clientID, cfg.clientSecret, cfg.origin, cfg.members, spaces.DB, func(s auth.Session) {
 		proxy.CloseSession(gateway.Identity(s))
 	})
