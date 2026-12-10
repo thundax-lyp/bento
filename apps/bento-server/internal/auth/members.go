@@ -27,11 +27,29 @@ func RequireActiveMember(ctx context.Context, tx *sql.Tx, id string) error {
 	return err
 }
 
-func (a *Auth) KnowsMember(id string) bool {
+type memberQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (a *Auth) memberID(ctx context.Context, db memberQuery, identity Identity) (string, error) {
+	var member string
+	// A persisted binding wins. A file entry cannot sign in as an ID
+	// already bound to a different identity in the database.
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(
+ (SELECT member_id FROM bento_member_admissions WHERE issuer = $1 AND subject = $2),
+ CASE WHEN NOT EXISTS (SELECT 1 FROM bento_member_admissions WHERE member_id = $3)
+ THEN $3 ELSE '' END)`, identity.Issuer, identity.Subject, a.members[identity]).Scan(&member)
+	return member, err
+}
+
+func (a *Auth) KnowsMember(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	for _, member := range a.members {
 		if member == id {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	var known bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM bento_member_admissions WHERE member_id = $1)`, id).Scan(&known)
+	return known, err
 }

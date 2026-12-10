@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -35,7 +36,9 @@ func TestExitRevokesImmediatelyAndRetainsAfterRelease(t *testing.T) {
 	known := true
 	service := Service{
 		DB: db, Retention: 30 * time.Minute, Operators: map[string]bool{"operator": true},
-		KnownMember: func(member string) bool { return (known && member == "member") || member == "operator" },
+		KnownMember: func(_ context.Context, _ *sql.Tx, member string) (bool, error) {
+			return (known && member == "member") || member == "operator", nil
+		},
 		ExitSession: func(r *http.Request) (auth.Session, bool) {
 			id := r.Header.Get("X-Test-Session")
 			s := auth.Session{SessionID: id}
@@ -153,7 +156,7 @@ func TestExitDoesNotTreatPendingReopenAsRetained(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	s := Service{DB: db, Retention: time.Hour, KnownMember: func(id string) bool { return id == "member" }}
+	s := Service{DB: db, Retention: time.Hour, KnownMember: func(_ context.Context, _ *sql.Tx, id string) (bool, error) { return id == "member", nil }}
 	if _, err := s.close(ctx, "member", "workspace", "stop", "stop"); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +198,7 @@ func TestExitReconcilesLateInitialBindingBeforeStop(t *testing.T) {
 	ctx := context.Background()
 	a := environment.Allocation{MemberID: "member", WorkspaceID: "workspace", Key: "alloc", Template: "dsh"}
 	p := &exitInitialProvider{}
-	s := Service{DB: db, Provider: p, Retention: time.Hour, KnownMember: func(id string) bool { return id == "member" }}
+	s := Service{DB: db, Provider: p, Retention: time.Hour, KnownMember: func(_ context.Context, _ *sql.Tx, id string) (bool, error) { return id == "member", nil }}
 	id, err := s.exit(ctx, auth.Session{MemberID: "operator", SessionID: "operator-session"}, "member", "exit", "departed")
 	if err != nil {
 		t.Fatal(err)
