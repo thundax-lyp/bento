@@ -808,6 +808,11 @@ async function exercise(http, { providerExec, startListener, stopListener, liste
     evidence.ready = { operationId: readyOperation.operationId, ...readyIds };
 }
 
+function reportFailure(error) {
+    // execFile's fallback message includes the full command line.
+    console.error(error.cmd ? error.stderr?.trim() || "Local command failed (" + error.code + ")" : error.message);
+}
+
 const output = process.argv[2];
 if (!output || process.argv.length !== 3)
     throw new Error("Usage: node scripts/acceptance/ben-06-05-management-outage.mjs <new-evidence.json>");
@@ -821,9 +826,8 @@ try {
     await exercise(await startPortal(dir), provider);
 } catch (error) {
     process.exitCode = 1;
-    // Command arguments can contain generated credentials.
-    console.error(error.stderr?.trim() || error.message.split("\n")[0]);
-    if (error.cause) console.error(error.cause.stderr?.trim() || error.cause.message.split("\n")[0]);
+    reportFailure(error);
+    if (error.cause) reportFailure(error.cause);
 } finally {
     const failed = [];
     for (const action of cleanup) {
