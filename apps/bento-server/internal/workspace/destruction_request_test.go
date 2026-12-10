@@ -281,6 +281,21 @@ func TestDestructionRequestHTTP(t *testing.T) {
 		t.Fatal("changed binding reached the destroyer")
 	}
 	exec("UPDATE default_workspace SET version = 'version' WHERE workspace_id = 'alice-work'")
+	retrievalTx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer retrievalTx.Rollback()
+	if _, err := retrievalTx.Exec(`SELECT 1 FROM default_workspace WHERE workspace_id = 'alice-work' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	tick()
+	if probe.prepares != 0 {
+		t.Fatal("destruction advanced while the retrieval Workspace lock was held")
+	}
+	if err := retrievalTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	tick()
 	if probe.prepares != 1 || probe.attempts != 0 {
 		t.Fatal("deletion started before committing the original CSI target")
