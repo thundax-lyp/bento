@@ -36,7 +36,7 @@
 - 幂等键按调用者和操作目标归属。同一请求重投返回原操作。同一成员的多个首次打开请求（包括不同幂等键）复用当前 Workspace 和打开操作。浏览器未收到回执时，可使用原键重投，也可从 Workspace 摘要取得操作 ID 后查询。键复用但操作语义不同，或出现冲突操作时返回 `409`。后端创建响应未知时继续查询原操作。Kubernetes Provider 读回同一分配键对应的 PVC 和 Sandbox，只有确认对象不存在且原绑定允许创建时才提交原身份。读取失败、对象归属不明或原绑定不符时，打开操作保持 `pending_confirmation`，门户保留查询入口且暂不授予环境访问。
 - Provider 观测与原分配的归属或持久绑定矛盾时，摘要返回 `environmentState: binding_pending_confirmation` 和原 `openOperationId`，省略 `appUrl`。原打开操作返回 `pending_confirmation` 和 `preparationPhase: checking_binding`。系统拒绝环境访问及新的停止、释放和销毁确认，保留原归属与绑定。重新观测到可信的原绑定且应用就绪时恢复访问。普通读取失败期间也不发布入口。
 - 首次打开有明确准备故障证据时，操作状态和 Workspace 摘要的环境状态均为 `preparation_failed`，附带 `failureStage`。允许公开的阶段为 `backend_rejected`、`insufficient_capacity`、`volume_mount_failed` 和 `dsh_startup_failed`。门户分别提示解除后端拒绝、补足容量、恢复原卷挂载或恢复 DSH。此状态保留原操作 ID，环境入口保持关闭。故障解除后，同一成员从原入口再次提交 `open`，平台沿用同一分配键和资源归属校验。只有观测到原卷绑定、写入实例与 DSH 就绪后才发布入口。Kubernetes 事件正文和 API 错误详情仅供后端诊断。
-- 使用 `401` 表示没有有效会话，`403` 表示当前角色无权执行某类操作。按 ID 查询他人资源与查询不存在资源采用相同响应。输入无效时返回 `400`，暂时无法受理时返回可重试的 `503`。
+- 使用 `401` 表示没有有效会话，`403` 表示当前角色无权执行某类操作。按 ID 查询他人资源与查询不存在资源采用相同响应。输入无效时返回 `400`，暂时无法受理时返回可重试的 `503`。 默认 Workspace 摘要、操作查询、打开及关停请求无法读取会话存储时返回 `503`，保留原会话及原幂等键用于重试。
 
 ## DSH Web 导入边界
 

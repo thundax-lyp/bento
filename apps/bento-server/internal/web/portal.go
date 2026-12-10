@@ -2,8 +2,10 @@ package web
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"html/template"
 	"net/http"
 
@@ -24,9 +26,13 @@ var (
 func RegisterPortal(mux *http.ServeMux, identity *auth.Auth, operators map[string]bool) {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		session, ok := identity.FromRequest(r)
-		if !ok {
+		session, err := identity.ReadSession(r)
+		if errors.Is(err, sql.ErrNoRows) {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Session unavailable. Try again.", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

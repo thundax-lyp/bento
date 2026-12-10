@@ -56,9 +56,9 @@ func TestExitRevokesImmediatelyAndRetainsAfterRelease(t *testing.T) {
 		},
 	}
 	mux := http.NewServeMux()
-	service.Register(mux, func(r *http.Request) (string, bool) {
-		session, ok := service.ExitSession(r)
-		return session.MemberID, ok
+	service.Register(mux, func(r *http.Request) (auth.Session, error) {
+		session, _ := service.ExitSession(r)
+		return session, nil
 	})
 	send := func(method, path, session, origin, key, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "https://portal.example"+path, strings.NewReader(body))

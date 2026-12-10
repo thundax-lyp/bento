@@ -171,10 +171,7 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		KnownMember: identity.KnowsMember, Operators: map[string]bool{"operator": true}, ExitSession: identity.FromRequest}
 	mux := http.NewServeMux()
 	identity.RegisterAdmission(mux, service.Operators, service.RestoreMember)
-	service.Register(mux, func(r *http.Request) (string, bool) {
-		s, ok := identity.FromRequest(r)
-		return s.MemberID, ok
-	})
+	service.Register(mux, identity.ReadSession)
 	portal.Config.Handler = mux
 	portal.StartTLS()
 	send := func(method, path, token, key, body string, want int) string {

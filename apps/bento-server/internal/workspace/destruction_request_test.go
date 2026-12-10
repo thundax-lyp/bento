@@ -59,10 +59,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	service.KnownMember = func(_ context.Context, _ *sql.Tx, member string) (bool, error) {
 		return member == "alice", nil
 	}
-	service.Register(mux, func(r *http.Request) (string, bool) {
-		session, ok := identity.FromRequest(r)
-		return session.MemberID, ok
-	})
+	service.Register(mux, identity.ReadSession)
 
 	send := func(method, path, member, origin, key, reason string, want int) (string, string) {
 		t.Helper()

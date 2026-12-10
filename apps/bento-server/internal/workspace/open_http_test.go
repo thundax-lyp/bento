@@ -111,10 +111,7 @@ func verifyOpenHTTP(t *testing.T, provider environment.Provider, allowReady func
 		}
 		local.ExitSession = identity.FromRequest
 		mux := http.NewServeMux()
-		local.Register(mux, func(r *http.Request) (string, bool) {
-			session, ok := identity.FromRequest(r)
-			return session.MemberID, ok
-		})
+		local.Register(mux, identity.ReadSession)
 		replica.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("X-Test-Concurrent") == "1" {
 				arrivals <- struct{}{}

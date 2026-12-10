@@ -92,10 +92,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 			return nil
 		},
 	}
-	service.Register(mux, func(r *http.Request) (string, bool) {
-		session, ok := identity.FromRequest(r)
-		return session.MemberID, ok
-	})
+	service.Register(mux, identity.ReadSession)
 	client := portal.Client()
 	client.Timeout = 15 * time.Second
 	send := func(method, path, member, origin, key, payload string, want int) (string, string) {

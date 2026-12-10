@@ -139,10 +139,7 @@ func serverHandler(lifecycle context.Context, cfg config, spaces *workspace.Serv
 		spaces.Retrier = cfg.retriever
 	}
 	identity.RegisterAdmission(portal, cfg.operators, spaces.RestoreMember)
-	spaces.Register(portal, func(r *http.Request) (string, bool) {
-		s, ok := identity.FromRequest(r)
-		return s.MemberID, ok
-	})
+	spaces.Register(portal, identity.ReadSession)
 	portal.HandleFunc("POST /api/v1/workspaces/{workspaceId}/access", proxy.Access)
 	go proxy.RunConnectionChecks(lifecycle, spaces.DB, func(err error) {
 		log.Printf("recheck Gateway connections: %v", err)
