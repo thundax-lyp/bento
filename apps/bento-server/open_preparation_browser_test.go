@@ -17,11 +17,12 @@ import (
 )
 
 type preparationFixture struct {
-	mu       sync.Mutex
-	volumes  map[environment.Allocation]bool
-	writers  map[environment.Allocation]bool
-	repaired map[string]bool
-	target   string
+	mu         sync.Mutex
+	volumes    map[environment.Allocation]bool
+	writers    map[environment.Allocation]bool
+	repaired   map[string]bool
+	firstPhase string
+	target     string
 }
 
 func (p *preparationFixture) Ensure(_ context.Context, a environment.Allocation) error {
@@ -41,6 +42,21 @@ func (p *preparationFixture) Ensure(_ context.Context, a environment.Allocation)
 func (p *preparationFixture) Inspect(_ context.Context, a environment.Allocation) (environment.Observation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if a.MemberID == "first" && p.volumes[a] {
+		mounted := "wrong-volume"
+		if p.firstPhase != "" {
+			mounted = "volume-" + a.Key
+		}
+		ready := p.firstPhase == "ready"
+		if ready {
+			p.writers[a] = true
+		}
+		return environment.Observation{
+			Allocation: a, Volume: "volume-" + a.Key, MountedVolume: mounted, DSHReady: p.firstPhase != "starting",
+			Binding: environment.Binding{Instance: "writer-" + a.Key, Version: a.Key,
+				AppURL: "https://" + a.WorkspaceID + ".env.test", Target: p.target, LaunchToken: "fixture"},
+		}, nil
+	}
 	if p.writers[a] {
 		return environment.Observation{
 			Allocation: a, Volume: "volume-" + a.Key, MountedVolume: "volume-" + a.Key, DSHReady: true,
@@ -74,7 +90,7 @@ func TestPortalOpenPreparationBrowser(t *testing.T) {
 	defer idp.Close()
 	dir := t.TempDir()
 	members := make(map[auth.Identity]string)
-	for _, name := range []string{"control", string(environment.BackendRejected), string(environment.InsufficientCapacity),
+	for _, name := range []string{"control", "first", string(environment.BackendRejected), string(environment.InsufficientCapacity),
 		string(environment.VolumeMountFailed), string(environment.DSHStartupFailed)} {
 		members[auth.Identity{Issuer: idp.URL, Subject: name}] = name
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("original "+name+"\n"), 0600); err != nil {
@@ -83,6 +99,15 @@ func TestPortalOpenPreparationBrowser(t *testing.T) {
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/first-ready":
+			provider.mu.Lock()
+			if provider.firstPhase == "" {
+				provider.firstPhase = "starting"
+			} else {
+				provider.firstPhase = "ready"
+			}
+			provider.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && r.URL.Path == "/repair":
 			provider.mu.Lock()
 			provider.repaired[r.URL.Query().Get("member")] = true

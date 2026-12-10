@@ -332,7 +332,8 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 				return Observation{}, stage
 			}
 		}
-		return Observation{}, errors.New("sandbox readiness not confirmed")
+		// Report that the expected writer is visible while readiness is pending.
+		return observation, errors.New("sandbox readiness not confirmed")
 	}
 	_, name, _ := names(a)
 	token, err := k.run(ctx, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
