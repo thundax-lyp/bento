@@ -65,9 +65,16 @@ type fields struct {
 		}
 	}
 	Status struct {
-		Phase, PodIP string
-		NodeInfo     struct{ BootID string }
-		Conditions   []struct {
+		Phase, PodIP      string
+		NodeInfo          struct{ BootID string }
+		ContainerStatuses []struct {
+			Name    string
+			Started *bool
+			State   struct {
+				Waiting, Terminated struct{ Reason string }
+			}
+		}
+		Conditions []struct {
 			Type, Status, Reason string
 			ObservedGeneration   int64
 		}
@@ -119,7 +126,7 @@ func (k Kubernetes) create(ctx context.Context, api, kind, name string, labels m
 		return err
 	}
 	_, err = k.run(ctx, data, "create", "-f", "-")
-	return err
+	return createFailure(err)
 }
 
 func names(a Allocation) (claim, sandbox, owner string) {
@@ -138,6 +145,10 @@ func (k Kubernetes) boundVolume(ctx context.Context, claimName, owner string) (s
 	claim, err := k.get(ctx, "pvc", claimName)
 	if err != nil {
 		return "", fields{}, err
+	}
+	if claim.Metadata.Labels["bento-owner"] == owner && claim.Metadata.UID != "" &&
+		claim.Metadata.DeletionTimestamp == nil && claim.Status.Phase == "Pending" {
+		return "", fields{}, pendingClaim{uid: claim.Metadata.UID}
 	}
 	if claim.Metadata.Labels["bento-owner"] != owner || claim.Metadata.UID == "" ||
 		claim.Metadata.DeletionTimestamp != nil || claim.Status.Phase != "Bound" || claim.Spec.VolumeName == "" {
@@ -306,19 +317,33 @@ func (k Kubernetes) inspectWriter(ctx context.Context, a Allocation) (Observatio
 func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, error) {
 	observation, sandbox, pod, err := k.inspectWriter(ctx, a)
 	if err != nil {
+		var pending pendingClaim
+		if errors.As(err, &pending) {
+			if stage := k.pendingVolume(ctx, pending.uid); stage != "" {
+				return Observation{}, stage
+			}
+		}
 		return Observation{}, err
 	}
 	if !sandbox.ready(sandbox.Metadata.Generation) || pod.Status.Phase != "Running" ||
 		!pod.ready(0) || net.ParseIP(pod.Status.PodIP) == nil {
+		if !pod.ready(0) {
+			if stage := k.podPreparation(ctx, pod); stage != "" {
+				return Observation{}, stage
+			}
+		}
 		return Observation{}, errors.New("sandbox readiness not confirmed")
 	}
 	_, name, _ := names(a)
 	token, err := k.run(ctx, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
 	launchToken := strings.TrimSpace(string(token))
 	current, readErr := k.get(ctx, "pod", name)
-	if err != nil || launchToken == "" || readErr != nil || current.Metadata.UID != pod.Metadata.UID ||
+	if err != nil || readErr != nil || current.Metadata.UID != pod.Metadata.UID ||
 		current.Metadata.DeletionTimestamp != nil || current.Status.PodIP != pod.Status.PodIP || !current.ready(0) {
 		return Observation{}, errors.New("DSH launch token is unavailable")
+	}
+	if launchToken == "" {
+		return Observation{}, DSHStartupFailed
 	}
 	observation.DSHReady = true
 	observation.Target = "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(k.Port))

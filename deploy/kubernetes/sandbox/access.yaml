@@ -24,6 +24,9 @@ rules:
     - apiGroups: [""]
       resources: [pods]
       verbs: [get]
+    - apiGroups: [""]
+      resources: [events]
+      verbs: [list]
     # kubectl exec uses GET for WebSockets and POST for SPDY or secondary authorization.
     - apiGroups: [""]
       resources: [pods/exec]

@@ -13,7 +13,7 @@
 
 - 门户脚本与 PDF 扩展和辅助脚本共 25 项通过。真实 Chromium 加载当前门户，以本地 HTTP 替身分别验证释放和停止的确认、取消、回执查询、完成文案和重开控件。
 - 在本线独立 PostgreSQL 17 配置 `BENTO_WORKSPACE_TEST_DATABASE_URL`，运行 `go -C apps/bento-server test -race -count=3 ./...` 通过。实际 Workspace HTTP handler 分别受理 stop 和 release，回读同一操作，确认关停期间拒绝重开，工作区保留且无应用地址，确认后重开仅发布原卷的新绑定。测试使用 Provider 替身。
-- 本线独立 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上运行 `go -C apps/bento-server test ./internal/environment -run '^TestKubernetesStopWithLocalCSI$' -count=1 -v`。共享关停 Provider 实际核对旧写入端的 CRI 停止与 CSI 卸载，重开后原 PVC/PV 与文件 SHA-256 一致，Pod UID 和绑定版本更新。该段从 Provider 直接调用，使用实际挂载与容器运行时。 [Provider 集成测试](../../apps/bento-server/internal/environment/stop_integration_test.go)
+- 合入 #63 之前的本线候选在独立 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上运行 `go -C apps/bento-server test ./internal/environment -run '^TestKubernetesStopWithLocalCSI$' -count=1 -v`。共享关停 Provider 实际核对旧写入端的 CRI 停止与 CSI 卸载，重开后原 PVC/PV 与文件 SHA-256 一致，Pod UID 和绑定版本更新。该段从 Provider 直接调用，使用实际挂载与容器运行时。 [Provider 集成测试](../../apps/bento-server/internal/environment/stop_integration_test.go)
 - 通用检查使用 `npm run check`。门户与 PDF 回归使用 `node --test scripts/acceptance/ben-02-02-portal.test.mjs scripts/acceptance/ben-a02-pdf.test.mjs deploy/images/dsh/pdf-import/host.test.mjs`。
 
 ## 核准目标复跑
