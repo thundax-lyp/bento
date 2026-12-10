@@ -1,5 +1,7 @@
 # PR 规则
 
+本规则适用于 Bento 的 GitHub PR，规定分支交付、验证、审阅和合并。仓库级授权见 [AGENTS.md](../../AGENTS.md)，本地提交见 [提交规则](COMMIT-RULES.md)。
+
 ## 交付与主分支
 
 - 开发改动通过分支与 PR 进入 `main`。一个 PR 描述一个可验收的交付目标，可包含多个符合 [提交规则](COMMIT-RULES.md) 的提交。

@@ -1,6 +1,6 @@
 # 首批 Kubernetes 生产验收清单
 
-适用于首批 Kubernetes 双集群配置。依据 [生产负载与服务目标](../10-requirements/BENTO-REQUIREMENTS.md#首批-kubernetes-生产负载与服务目标)、[生产评审建议](../10-requirements/BENTO-REQUIREMENTS.md#首批-kubernetes-生产评审建议)和 [建议部署配置](../30-designs/BENTO-DESIGN.md#首批-kubernetes-建议部署配置)。本文是验收方案，尚未执行。A01–A03 仍须独立通过，E2B 与 OpenShell 分别准入。
+适用于首批 Kubernetes 双集群配置。依据 [生产负载与服务目标](../10-requirements/BENTO-REQUIREMENTS.md#首批-kubernetes-生产负载与服务目标)、[生产评审建议](../10-requirements/BENTO-REQUIREMENTS.md#首批-kubernetes-生产评审建议)和 [建议部署配置](../30-designs/BENTO-DESIGN.md#首批-kubernetes-建议部署配置)。本文维护执行步骤和通过条件。各项实测结果及缺口见 [当前 Readiness](CURRENT-READINESS.md#按批次查看--首批-kubernetes-生产)。A01–A03 仍须独立通过，E2B 与 OpenShell 分别准入。
 
 ## 共用前置与记录
 
@@ -72,7 +72,7 @@
 
 ### 实际环境待填写项
 
-每项填写实际值、配置引用、责任人和核准结论。机密只记录引用及管理责任。
+每项在核准的环境配置中记录实际值、配置引用、责任人和核准结论。配置位置见 [环境文件填写指引](../../ENVIRONMENTS-GUIDE.md)。本清单保留待核对的字段，验收证据引用配置版本及影响判定的条件。
 
 | 配置项     | 必须由目标环境填写                                                                                                                                                                                              |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -156,7 +156,7 @@
 
 ## 上线判定
 
-将每项独立记录为通过、失败、受阻、待验证或不适用。按下表关联需求组，并在证据中注明具体 BEN 场景编号。清单结果应与 A01–A03 证据一同归档。任何必测项缺证据或未通过时，首批 Kubernetes 部署保持未准入。
+将每项独立记录为通过、失败、受阻、待验证或不适用。按下列关系注明具体 BEN 场景编号，并在 [当前 Readiness](CURRENT-READINESS.md#按批次查看--首批-kubernetes-生产) 更新结果和缺口。实测记录经 [证据索引](evidence/INDEX.md) 与 A01–A03 证据共同追溯。任何必测项缺证据或未通过时，首批 Kubernetes 部署保持未准入。
 
 - BEN-A04：K8S-P01、P03 至 P07 的异常断言。
 - BEN-P01：K8S-P01、P03 至 P05、P07。

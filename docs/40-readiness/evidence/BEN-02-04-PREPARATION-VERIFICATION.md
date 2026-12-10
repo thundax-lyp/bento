@@ -1,13 +1,17 @@
 # BEN-02-04 准备失败
 
-BEN-A04 场景。任务 checkout 为 `/Volumes/storage/workspace/bento-a`，基点为 `eaf4749`（#60）。本线故障注入在本地运行，包含真实 Chromium、Bento HTTPS 门户与 Gateway、签名 OIDC、PostgreSQL 17，以及可控 Provider 和私有文件后端。Kubernetes 适配器通过隔离命令替身核对拒绝与事件分类。
+验收阶段为 BEN-A04，变更基线为 `eaf4749`（#60）。隔离实验使用真实 Chromium、Bento HTTPS 门户与 Gateway、签名测试 OIDC、PostgreSQL 17、可控 Provider 及私有文件后端。Kubernetes 命令替身用于核对拒绝与事件分类。
 
-## 复跑
+## 版本与验证条件
 
-使用本线专用 PostgreSQL 和本地 Chromium。测试创建并清理自己的 schema、浏览器上下文、回环监听器和文件目录。
+保存记录的 [PR #63](https://github.com/thundax-lyp/bento/pull/63) 最终候选为 [`c4a19488c6d1`](https://github.com/thundax-lyp/bento/commit/c4a19488c6d198aacba4066fa37a40cee87efb78)。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
+
+## 实验步骤与复跑入口
+
+使用本次实验专用 PostgreSQL 和本地 Chromium。测试创建并清理自己的 schema、浏览器上下文、回环监听器和文件目录。
 
 ```sh
-BENTO_AUTH_TEST_DATABASE_URL='<本线测试数据库 DSN>' \
+BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
 BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
   go -C apps/bento-server test -race . -run '^TestPortalOpenPreparationBrowser$' -count=1 -v
@@ -15,7 +19,7 @@ BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
 go -C apps/bento-server test ./internal/environment \
   -run '^TestKubernetes(CreatePreparationClassification|PreparationEvents)$' -count=1 -v
 
-BENTO_WORKSPACE_TEST_DATABASE_URL='<本线测试数据库 DSN>' \
+BENTO_WORKSPACE_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
   go -C apps/bento-server test ./internal/workspace -run '^TestConcurrentDefaultOpenHTTP$' -count=1 -v
 ```
 
@@ -32,4 +36,4 @@ BENTO_WORKSPACE_TEST_DATABASE_URL='<本线测试数据库 DSN>' \
 
 核准目标待复核平台 Provider 身份的命名空间 Event 读取权限，并逐项注入 API 拒绝、实际调度或 CSI 容量不足、原卷挂载失败及原生 DSH 启动失败。使用核准环境的门户、Ingress、PVC/PV 和 Pod UID 复核同一操作、独占写入权与原文件。控制 Workspace 同时维持访问。完全通过 A04 前，验收保持「部分验收」。
 
-本线未建立目标集群连接。#60 的剩余远端资源仍由原线保留清理缺口，须通过已验证的受保护连接核对归属后处理。
+本次实验未建立目标集群连接。

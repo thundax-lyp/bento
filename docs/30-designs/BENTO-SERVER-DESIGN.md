@@ -1,6 +1,6 @@
 # Bento Server 设计
 
-状态为 MVP 设计草案。服务源码位于 `apps/bento-server/`，当前只有 Go 启动骨架。产品行为以 [Bento 整体需求](../10-requirements/BENTO-REQUIREMENTS.md) 为准。跨集群拓扑、后端准入和完整生产恢复见 [Bento 整体设计](BENTO-DESIGN.md)。请求与返回定义见 [Bento Server 接口](../20-interfaces/BENTO-SERVER-INTERFACE.md)。
+服务入口为 [main.go](../../apps/bento-server/main.go)。当前 Kubernetes 实现包含 OIDC 门户、Workspace 生命周期、原生 DSH Gateway 和运营处置。部署与验收证据见 [当前 Readiness](../40-readiness/CURRENT-READINESS.md)。产品行为以 [Bento 整体需求](../10-requirements/BENTO-REQUIREMENTS.md) 为准。跨集群拓扑、后端准入和完整生产恢复见 [Bento 整体设计](BENTO-DESIGN.md)。请求与返回定义见 [Bento Server 接口](../20-interfaces/BENTO-SERVER-INTERFACE.md)。
 
 ## 交付边界
 
@@ -10,19 +10,17 @@ Bento Server 管理登录会话、成员准入、Workspace 归属、环境访问
 
 ## 内部分工
 
-以下是实现时的包边界。各包随职责落地创建。
+当前 Go 包按以下职责划分。
 
-| 包                     | 职责                                                           |
-| ---------------------- | -------------------------------------------------------------- |
-| `internal/web`         | 门户、运营页面及平台 HTTP 入口，调用身份和业务服务。           |
-| `internal/auth`        | OIDC 登录、会话、成员和角色授权。                              |
-| `internal/gateway`     | 解析已授权环境，代理原生 DSH Web 请求和长连接。                |
-| `internal/environment` | 持久化环境操作，推进分配、停止、重开与释放，核对后端结果。     |
-| `internal/workspace`   | 管理 Workspace 的归属、存储绑定、取回和销毁锁定。              |
-| `internal/provider`    | 定义生命周期与连接接口，在首批实现 Kubernetes adapter。        |
-| `internal/store`       | 保存平台会话、成员、环境、Workspace 与操作记录，提供事务边界。 |
+| 包                     | 职责                                                                   |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `internal/web`         | 门户、运营页面及平台 HTTP 入口，调用身份和业务服务。                   |
+| `internal/auth`        | OIDC 登录、会话、成员和角色授权。                                      |
+| `internal/gateway`     | 解析已授权环境，代理原生 DSH Web 请求和长连接。                        |
+| `internal/environment` | 定义 Provider 契约，执行 Kubernetes 生命周期操作并核对后端绑定和回执。 |
+| `internal/workspace`   | 管理归属、存储绑定和持久操作，推进分配、关停、重开、取回和销毁。       |
 
-启动入口装配依赖。生命周期服务和 Gateway 通过 Provider 接口访问后端。环境与 Workspace 服务分别维护计算与数据边界，共用事务约束同一 Workspace 的冲突操作。数据库保存归属、存储引用和操作记录，文件及 DSH 持久数据由 Workspace 对应存储承载。
+启动入口装配 PostgreSQL、Kubernetes Provider 和各后台工作器。身份、Gateway 和 Workspace 各自持久化所负责的状态，Workspace 在事务中约束同一资产的冲突操作。文件与 DSH 持久数据由同一 Workspace PVC 承载，挂载于 `/workspace`，运行时的 `DSH_HOME` 为 `/workspace/.dsh`。
 
 ## MVP 主流程
 
@@ -54,7 +52,7 @@ Bento 以 OIDC 的 `(issuer, subject)` 识别成员。邮箱相同的主体分�
 - 在线删除确认后，在下次打开事务中退役旧默认绑定并登记新默认 Workspace。原行继续保存所属成员、存储绑定和处置外键。成员最多有一个当前默认 Workspace，容量回收工作仍追踪原销毁操作。
 - 状态提交检查原操作、执行版本和目标绑定。晚到结果若不匹配当前操作或绑定，只进入对账，不能改写现态。结果明确失败时保留资源绑定、失败阶段及可执行的下一步。失败后能否新建操作取决于原副作用和写入权是否已核实。
 - Gateway 开放入口须同时满足成员有效、环境 `ready`、绑定匹配且 Workspace 可访问。退出、停止、释放或销毁在受理时先禁止新访问并启动关闭已有连接。再次开放前按当前授权和实际挂载重新校验。
-- 待定案：状态数据库及事务实现。选定后至少验证提交前后回执丢失、并发打开、撤权与打开竞争、晚到结果，以及没有第二个写入端。多副本接手与故障注入按生产验收执行。
+- 当前状态存储使用 PostgreSQL。打开或关停无法持久化时返回可重试的 `503`，恢复后可用原幂等键回查。提交前失效与 WAL 已持久化后回执丢失已有隔离主备证据，目标数据库仲裁、旧主隔离和读写入口按 [BEN-06-03](../40-readiness/evidence/BEN-06-03-STATE-STORE-FAILOVER-VERIFICATION.md) 复验。
 
 ## Kubernetes PVC 绑定
 

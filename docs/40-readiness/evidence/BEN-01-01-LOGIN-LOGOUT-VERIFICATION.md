@@ -1,19 +1,23 @@
 # BEN-01-01 正常登录与登出
 
-场景归属 BEN-A01。独立 checkout 为 `/Volumes/storage/workspace/bento`，起点为 `22024e0`（#51）。本线使用独立 PostgreSQL 17、隔离签名 OIDC、真实 Chromium、Bento HTTPS 门户和 Gateway。两个独立 Bento Server 测试进程分别连接 PostgreSQL，入口按请求轮询，登录路径与回调使用相同分流规则。Workspace Provider 使用测试替身，文件由私有后端从临时目录提供，经实际 Gateway 读回。
+场景归属 BEN-A01。变更基线为 `22024e0`（#51）。隔离 PostgreSQL 17、签名测试 OIDC、真实 Chromium、Bento HTTPS 门户和 Gateway 参与验证。两个服务副本共用 PostgreSQL，入口按请求轮询。Workspace Provider 使用替身，文件经实际 Gateway 从受控私有后端读回。
+
+## 版本与验证条件
+
+保存记录的 [PR #56](https://github.com/thundax-lyp/bento/pull/56) 最终候选为 `b58ee736d391`。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
 
 ## 复测
 
-准备本线独立数据库和 Chromium。测试创建并清理自己的 PostgreSQL schema、监听器和文件目录。以下变量指向测试资源。
+准备本次实验独立数据库和 Chromium。测试创建并清理自己的 PostgreSQL schema、监听器和文件目录。以下变量指向测试资源。
 
 ```sh
-BENTO_AUTH_TEST_DATABASE_URL='<本线测试数据库 DSN>' \
+BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
 BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
   go -C apps/bento-server test -race . -run '^TestPortalLoginLogoutAcrossReplicasBrowser$' -count=2 -v
 
-BENTO_AUTH_TEST_DATABASE_URL='<本线测试数据库 DSN>' \
-BENTO_GATEWAY_TEST_DATABASE_URL='<本线测试数据库 DSN>' \
+BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
+BENTO_GATEWAY_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
   go -C apps/bento-server test -race . ./internal/auth ./internal/gateway \
     -run 'Test(PortalLoginFailures|SameEmailIdentityIsolation|LoginLifecycle|Gateway(Postgres)?)$' -count=1 -v
 ```

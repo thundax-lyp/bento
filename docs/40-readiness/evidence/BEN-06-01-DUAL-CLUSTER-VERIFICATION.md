@@ -1,13 +1,17 @@
 # BEN-06-01 双集群正常路径
 
-本线从 `4ee928e` 开始，使用独立 checkout `/Volumes/storage/workspace/bento`。验收限 BEN-A01 的正常登录、首次分配和原生访问。以下部署步骤供核准的独立双集群复跑。本轮仅执行本地验证和 GitHub 门禁。
+场景归属 BEN-A01，变更基线为 `4ee928e`。本轮执行装配、构建与仓库检查。真实双集群浏览器和 Provider 路径来自下文各自的历史验证。
+
+## 版本与验证条件
+
+保存记录的 [PR #64](https://github.com/thundax-lyp/bento/pull/64) 最终候选为 `3ae3a47889bf`。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
 
 ## 装配平台与沙盒
 
-1. 在沙盒集群安装 [Agent Sandbox](../../deploy/kubernetes/controller/kustomization.yaml) 和支持 RWOP 的 CSI。部署 [Provider RBAC 和 NetworkPolicy](../../deploy/kubernetes/sandbox/kustomization.yaml) 与 [只读观察身份](../../deploy/kubernetes/acceptance/binding-reader.yaml)。使用显式 kubeconfig/context，并独立确认两个集群的 `kube-system` Namespace UID 不同。
-2. 以仓库根为构建上下文运行 `docker build -f deploy/images/bento-server/Dockerfile -t <server-image> .`。让平台集群能拉取或预加载该候选镜像。使用 [DSH 镜像](../../deploy/images/dsh/Dockerfile) 让沙盒集群能启动 DSH。两端记录实际镜像 digest。隔离证据使用 K3s v1.34.1、Traefik 3.3.6、Keycloak 26.8.2、PostgreSQL 17、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 DSH 0.2.2-rc.5。
-3. 为 [平台资源](../../deploy/kubernetes/platform/kustomization.yaml) 创建环境 overlay。替换 Server 镜像、IngressClass、门户与通配环境域、TLS Secret。门户与环境域需位于同一 HTTPS 站点，代理保留原始 Host，支持 HTTP 升级和流式响应。为 OIDC 注册门户的 `/auth/callback`，并准备可初始化表的 PostgreSQL。
-4. 用环境的 Secret 管理方式创建下表资源。先建平台命名空间，再写资源并部署 overlay。运行配置的完整键见 [.env.example](../../.env.example)。
+1. 在沙盒集群安装 [Agent Sandbox](../../../deploy/kubernetes/controller/kustomization.yaml) 和支持 RWOP 的 CSI。部署 [Provider RBAC 和 NetworkPolicy](../../../deploy/kubernetes/sandbox/kustomization.yaml) 与 [只读观察身份](../../../deploy/kubernetes/acceptance/binding-reader.yaml)。使用显式 kubeconfig/context，并独立确认两个集群的 `kube-system` Namespace UID 不同。
+2. 以仓库根为构建上下文运行 `docker build -f deploy/images/bento-server/Dockerfile -t <server-image> .`。让平台集群能拉取或预加载该候选镜像。使用 [DSH 镜像](../../../deploy/images/dsh/Dockerfile) 让沙盒集群能启动 DSH。两端记录实际镜像 digest。隔离证据使用 K3s v1.34.1、Traefik 3.3.6、Keycloak 26.8.2、PostgreSQL 17、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 DSH 0.2.2-rc.5。
+3. 为 [平台资源](../../../deploy/kubernetes/platform/kustomization.yaml) 创建环境 overlay。替换 Server 镜像、IngressClass、门户与通配环境域、TLS Secret。门户与环境域需位于同一 HTTPS 站点，代理保留原始 Host，支持 HTTP 升级和流式响应。为 OIDC 注册门户的 `/auth/callback`，并准备可初始化表的 PostgreSQL。
+4. 用环境的 Secret 管理方式创建下表资源。先建平台命名空间，再写资源并部署 overlay。运行配置的完整键见 [.env.example](../../../.env.example)。
 
 | 平台资源                           | 填写内容                                                                                                                                   |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -23,17 +27,17 @@
 
 ### 从 HTTPS 入口验收
 
-1. 使用独立的 [Kubernetes 观察配置](../../scripts/acceptance/ben-a02-kubernetes.example.json) 和 [浏览器配置](../../scripts/acceptance/ben-a01.example.json)。isolated 只用于隔离环境。使用两个新准入账号和一个可登录 OIDC 的未准入账号。
+1. 使用独立的 [Kubernetes 观察配置](../../../scripts/acceptance/ben-a02-kubernetes.example.json) 和 [浏览器配置](../../../scripts/acceptance/ben-a01.example.json)。isolated 只用于隔离环境。使用两个新准入账号和一个可登录 OIDC 的未准入账号。
 2. 运行 `node scripts/acceptance/ben-a01.mjs <browser.json> <new-evidence.json>`。检查两位账号分别登录、首次分配、获得原生 WebSocket 101 并各完成一轮原生消息。未准入账号被拒绝，不能产生 Bento 会话和沙盒。重登读回原绑定。
 3. 将证据中的 Workspace ID、PVC UID、PV UID 和 Pod UID 与平台持久绑定、沙盒 Pod 就绪记录和 API 审计对应。按 Pod UID 取 Pod IP 与声明的 DSH 端口，和浏览器消息时间窗内的私网流记录对应。对两个账号分别保留同一证据链。浏览器 JSON、集群记录和流日志保存在仓库外的受控位置。
 4. 目标通过条件包括受信 HTTPS/OIDC、同一候选镜像的首次分配、两个独立绑定、管理身份及证书、两个实际 DSH Pod 的应用流和原生操作。版本与隔离基线的差异随证据记录。
 
 ## 取证边界
 
-[#40](https://github.com/thundax-lyp/bento/pull/40) 记录双 K3s 上两账号首次各分配 RWOP PVC 与 Pod，HTTPS 浏览器复验 WebSocket 101、原生消息和重登原绑定。独立观察的 PVC、PV、Pod UID 与 PostgreSQL 持久绑定一致。同期的 [Provider 隔离验收](CURRENT-READINESS.md#ben-05-workspace-文件连续性) 分别验证短期身份经受信 TLS 查询沙盒 API、平台 Pod 可访问沙盒 Pod 私网端口。两次隔离取证覆盖不同运行记录。
+[#40](https://github.com/thundax-lyp/bento/pull/40) 记录双 K3s 上两账号首次各分配 RWOP PVC 与 Pod，HTTPS 浏览器复验 WebSocket 101、原生消息和重登原绑定。独立观察的 PVC、PV、Pod UID 与 PostgreSQL 持久绑定一致。同期的 [Provider 隔离验收](../CURRENT-READINESS.md#ben-05-workspace-文件连续性) 分别验证短期身份经受信 TLS 查询沙盒 API、平台 Pod 可访问沙盒 Pod 私网端口。两次隔离取证覆盖不同运行记录。
 
 [#62](https://github.com/thundax-lyp/bento/pull/62) 主干包含 [#61](https://github.com/thundax-lyp/bento/pull/61) 的已就绪 Workspace 原生浏览器验证。原生 DSH 在真实容器运行，使用本地 HTTPS 和固定模型响应。它核对门户入口、原生资源、跨副本 WebSocket 和原生消息。
 
-本线补齐平台运行镜像、Deployment、Service 和管理路径取证命令。既有证据的 Provider 和 Gateway 目标解析继续沿用。按本线装配复跑的目标 Server Pod 身份与受信 API、两个首次分配的持久绑定及对应私网流记录仍缺，核准目标的验收状态保持受阻。
+本次实验补齐平台运行镜像、Deployment、Service 和管理路径取证命令。既有证据的 Provider 和 Gateway 目标解析继续沿用。按本次实验装配复跑的目标 Server Pod 身份与受信 API、两个首次分配的持久绑定及对应私网流记录仍缺，核准目标的验收状态保持受阻。
 
 本地验证覆盖 `npm run check`、平台与沙盒 Kustomize 渲染、管理脚本语法和参数校验。Go 1.25.3 交叉构建的 Linux ARM64 Server 在缓存的 K3s 运行镜像中以 UID 10001 执行到启动配置校验。同条件下 `kubectl version --client` 返回 v1.34.1+k3s1。候选镜像的完整构建和装配后的运行结果仍待验证。

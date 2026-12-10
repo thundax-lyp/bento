@@ -1,6 +1,6 @@
 # Bento 仓库协作约定
 
-- 各任务使用独立的 Git clone。使用用户指定且已核实的 checkout，避免复用旧 Bento 的执行或部署目录。
+- 各任务在所属项目的 checkout 中操作。用户指定 checkout 时，先核实路径与仓库，再开展工作。
 - 机器专属信息见本地 `ENVIRONMENTS.md`（如存在），填写方式见 [环境文件填写指引](ENVIRONMENTS-GUIDE.md)。运行环境变量见 `.env.example`，工具版本和开发命令见环境文件填写指引所链接的仓库配置。
 - 仓库自有的开发、检查、部署和 Agent hook 脚本统一使用 Node.js ESM（`.mjs`），按功能放在 `scripts/<用途>/`，如 `scripts/checks/` 和 `scripts/hooks/`。
 - 仓库协作技能位于 `.agents/skills/`。

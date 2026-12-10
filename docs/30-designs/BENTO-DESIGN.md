@@ -1,6 +1,6 @@
 # Bento 整体设计
 
-状态为设计草案。产品承诺与验收以 [Bento 平台需求](../10-requirements/BENTO-REQUIREMENTS.md) 为准。当前仓库已具备 Go 启动骨架和基础 CI，本文描述待验证的 MVP 与生产部署方案。
+产品承诺与验收以 [Bento 平台需求](../10-requirements/BENTO-REQUIREMENTS.md) 为准。首批 Kubernetes 的平台服务与部署交付物已落地，当前实现见 [Bento Server 设计](BENTO-SERVER-DESIGN.md)，隔离证据与核准目标的验收状态见 [当前 Readiness](../40-readiness/CURRENT-READINESS.md)。
 
 ## 目标与范围
 
@@ -143,7 +143,7 @@ flowchart LR
         Control["环境与 Workspace 控制面"]
         Reconcile["生命周期对账"]
         Repo["状态仓储接口"]
-        Contract["SandboxProvider 接口"]
+        Contract["Provider 与生命周期接口"]
         K8s["Kubernetes adapter"]
         E2B["E2B adapter"]
         OS["OpenShell adapter"]
@@ -151,11 +151,10 @@ flowchart LR
         Portal --> Control
         Proxy --> Auth
         Proxy --> Control
-        Proxy -->|"DialService"| Contract
         Control --> Repo
         Auth --> Repo
         Reconcile --> Repo
-        Reconcile -->|"Ensure / Inspect / Release"| Contract
+        Reconcile -->|"Ensure / Inspect / Stop / Reopen"| Contract
         Contract -.-> K8s
         Contract -.-> E2B
         Contract -.-> OS
@@ -227,7 +226,7 @@ Provider 将平台的环境操作和应用连接映射到各后端。[Bento Serv
 
 生产后端必须支持释放计算后重开同一 Workspace，并保留原文件与 DSH 持久数据。停止可按后端能力实现为保留数据并释放计算。挂起和原进程恢复属于可选能力，由 adapter 声明并经验证后展示。环境释放与 Workspace 销毁分别授权。
 
-Kubernetes adapter 的候选方案是通过 SandboxClaim 绑定实例，通过集群内 Service 连接 DSH Web。先验证环境、Service 与存储之间的归属，以及重启后原卷是否仍可用。E2B adapter 使用模板、实例引用和后端服务连接机制，并用实测补齐停止、恢复和保留能力。各后端按实测报告各自的保留语义。
+[Kubernetes adapter](../../apps/bento-server/internal/environment/kubernetes.go) 按稳定分配键创建 Agent Sandbox 和独立 Workspace PVC。Gateway 在复核 Sandbox、Pod 和原 PVC/PV 绑定及就绪状态后，经私网连接对应的 Pod IP 和 DSH 端口。重开复核并挂载原卷，核对旧写入权后才发布新绑定。E2B 的设计采用模板、实例引用和后端服务连接机制，停止、恢复及保留能力按独立部署实测。
 
 ### OpenShell adapter
 
@@ -307,7 +306,7 @@ sequenceDiagram
     C->>S: 保存实际 PVC 绑定
     S-->>C: 事务提交成功
     C->>P: Ensure 原分配键与实际 PVC 绑定
-    P-->>C: 返回已受理与实例引用
+    P-->>C: 返回调用结果，实例绑定待观测
     C->>P: Inspect 实例与应用就绪状态
     P-->>C: 返回绑定、挂载及应用状态
     C->>S: 提交已验证的实例绑定与完成状态
@@ -329,9 +328,7 @@ sequenceDiagram
     U->>G: 访问 DSH Web
     G->>S: 校验权限与环境绑定
     S-->>G: 返回已授权绑定
-    G->>P: DialService
-    P-->>G: 返回到已绑定服务的连接
-    G->>D: 经该连接转发 HTTP 请求
+    G->>D: 经已核对的私网目标转发 HTTP 请求
     D-->>G: 返回 HTTP 响应或长连接握手
     G-->>U: 转发响应，握手成功后转发应用事件
 ```
@@ -464,10 +461,10 @@ MVP 使用 Kubernetes 双集群，按 [MVP 验收](../10-requirements/BENTO-REQU
 | E2B        | 在选定部署配置中验证释放实例后可取得原 Workspace 和 DSH 持久数据，并由新实例加载。单独验证托管管理入口、应用连接和创建超时对账。 |
 | OpenShell  | 验证删除沙盒后原数据可供新沙盒挂载。验证 OpenShell Gateway 及其状态存储的故障切换、私有转发重建和撤权后的连接关闭。              |
 
-## 设计落地时确认
+## 待确认事项
 
 - Kubernetes 验证环境、Agent Sandbox 版本、最小 RBAC、入口和持久卷配置。
 - 门户及环境域名、TLS 终止位置、OIDC 提供方和 DSH Web 登录衔接。
-- DSH Web 导入模块及持久数据路径、平台数据库和备份实现。E2B 和 OpenShell 的持久化接法以准入实测为准。
+- 核准环境的 PostgreSQL 切换、备份与恢复方案，以及 DSH 持久数据联合验收。E2B 和 OpenShell 的持久化接法以准入实测为准。
 
 设计讨论见 [DSH 与 Kubernetes Sandbox 对比会话](codex://threads/01a253ff-8658-7491-8152-77bbefed3711)。
