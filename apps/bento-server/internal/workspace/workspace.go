@@ -19,7 +19,8 @@ const Schema = `CREATE TABLE IF NOT EXISTS default_workspace (
 );
 ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS closing boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS released boolean NOT NULL DEFAULT false,
- ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
+ ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS initial_create_rejected boolean NOT NULL DEFAULT false;
 ALTER TABLE default_workspace DROP CONSTRAINT IF EXISTS default_workspace_pkey;
 CREATE UNIQUE INDEX IF NOT EXISTS default_workspace_current_member ON default_workspace(member_id) WHERE NOT archived;
 CREATE TABLE IF NOT EXISTS workspace_close_operation (
@@ -114,6 +115,7 @@ type Service struct {
 type record struct {
 	environment.Allocation
 	operationID, closeKind               string
+	initialCreateRejected                bool
 	closing, released, destructionLocked bool
 	volume, instance, version, target    sql.NullString
 }
@@ -121,61 +123,80 @@ type record struct {
 func (s Service) load(ctx context.Context, member string) (r record, err error) {
 	r.MemberID = member
 	err = s.DB.QueryRowContext(ctx, `SELECT workspace_id, operation_id, allocation_key,
- template, volume, instance, version, target, closing, released,
+ template, volume, instance, version, target, closing, released, initial_create_rejected,
  EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = w.workspace_id),
  COALESCE((SELECT c.kind FROM workspace_close_operation c WHERE c.workspace_id = w.workspace_id
  AND ((w.closing AND c.status IN ('accepted', 'pending_confirmation')) OR (w.released AND c.status = 'succeeded'))
  ORDER BY c.created_at DESC LIMIT 1), '')
  FROM default_workspace w WHERE member_id = $1 AND NOT archived`, member).
-		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.destructionLocked, &r.closeKind)
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.initialCreateRejected, &r.destructionLocked, &r.closeKind)
 	return
 }
 
 // Serialize initial provisioning with revocation and close acceptance.
-func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) {
+func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) environment.PreparationFailure {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return
+		return ""
 	}
 	defer tx.Rollback()
 	if auth.RequireActiveMember(ctx, tx, a.MemberID) != nil {
-		return
+		return ""
 	}
 	var eligible bool
 	err = tx.QueryRowContext(ctx, `SELECT true FROM default_workspace
  WHERE member_id = $1 AND workspace_id = $2 AND allocation_key = $3 AND template = $4
- AND instance IS NULL AND NOT closing AND NOT released
+ AND instance IS NULL AND NOT closing AND NOT released AND NOT archived
+ AND NOT EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = default_workspace.workspace_id)
  FOR UPDATE`, a.MemberID, a.WorkspaceID, a.Key, a.Template).Scan(&eligible)
-	if err == nil {
-		_ = s.Provider.Ensure(ctx, a)
+	if err != nil {
+		return ""
 	}
+	stage := environment.PreparationStage(s.Provider.Ensure(ctx, a))
+	if _, err := tx.ExecContext(ctx, `UPDATE default_workspace SET initial_create_rejected = $2 WHERE workspace_id = $1`,
+		a.WorkspaceID, stage == environment.BackendRejected); err != nil || tx.Commit() != nil {
+		return ""
+	}
+	return stage
 }
 
 func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {
+	binding, ready, _ := s.inspect(ctx, r)
+	return binding, ready
+}
+
+func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bool, environment.PreparationFailure) {
 	if r.closing || r.released || r.destructionLocked {
-		return environment.Binding{}, false
+		return environment.Binding{}, false, ""
 	}
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
 	if err != nil || !o.Confirms(r.Allocation) {
-		return environment.Binding{}, false
+		if !r.instance.Valid {
+			stage := environment.PreparationStage(err)
+			if stage == "" && r.initialCreateRejected {
+				stage = environment.BackendRejected
+			}
+			return environment.Binding{}, false, stage
+		}
+		return environment.Binding{}, false, ""
 	}
 	if !r.instance.Valid {
 		_, err = s.DB.ExecContext(ctx, `UPDATE default_workspace SET volume=$1, instance=$2, version=$3, target=$4
  WHERE member_id=$5 AND operation_id=$6 AND instance IS NULL AND NOT closing AND NOT released`,
 			o.Volume, o.Instance, o.Version, o.Target, r.MemberID, r.operationID)
 		if err != nil {
-			return environment.Binding{}, false
+			return environment.Binding{}, false, ""
 		}
 	}
 	// Inspect can overlap a close; use the current persisted state to authorize access.
 	r, err = s.load(ctx, r.MemberID)
 	if err != nil || r.closing || r.released || r.destructionLocked || r.Allocation != o.Allocation || r.volume.String != o.Volume || r.instance.String != o.Instance ||
 		r.version.String != o.Version || r.target.String != o.Target {
-		return environment.Binding{}, false
+		return environment.Binding{}, false, ""
 	}
-	return o.Binding, true
+	return o.Binding, true, ""
 }
 
 // Ready is called with a member already authenticated by the caller.

@@ -18,7 +18,17 @@ const status = document.querySelector("#status");
 const open = document.querySelector("#open");
 const stop = document.querySelector("#stop");
 const refreshButton = document.querySelector("#refresh");
-let key, stopKey, ready, operation, workspace, busy;
+let key, stopKey, ready, operation, workspace, busy, failure;
+const recovery = {
+  backend_rejected: "后端拒绝请求。请联系管理员解除拒绝后重试。",
+  insufficient_capacity: "环境容量不足。请等待管理员补足计算或存储容量后重试。",
+  volume_mount_failed: "工作区卷挂载失败。请联系管理员恢复原卷的挂载后重试。",
+  dsh_startup_failed: "DSH 启动失败。请联系管理员恢复 DSH 服务后重试。",
+};
+function showFailure(stage) {
+  failure = Object.hasOwn(recovery, stage) && recovery[stage];
+  if (failure) status.textContent = failure;
+}
 function controls() {
   const locked = !workspace || workspace.workspaceState === "destruction_locked";
   open.disabled = !!busy || locked || workspace.environmentState === "closing";
@@ -26,7 +36,7 @@ function controls() {
   stop.disabled = !!busy || stop.hidden;
   refreshButton.hidden = !locked && workspace.environmentState !== "closing";
   refreshButton.disabled = !!busy;
-  open.textContent = ready ? "进入 DSH" : operation ? "继续查询" : "打开 Workspace";
+  open.textContent = ready ? "进入 DSH" : failure ? "重试准备" : operation ? "继续查询" : "打开 Workspace";
 }
 async function request(url, options) {
   const response = await fetch(url, { ...options, redirect: "error", cache: "no-store" });
@@ -42,10 +52,11 @@ function show(value) {
   const closing = workspace.environmentState === "closing";
   const closed = workspace.environmentState === "released";
   if (!ready) stopKey = undefined;
-  controls();
   status.textContent = closing ? `正在确认 Workspace ${action}` :
     closed ? `Workspace 已${action}，原文件保留` : operation ? "Workspace 创建结果待确认" : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
+  showFailure(workspace.failureStage);
+  controls();
 }
 async function refresh() {
   show(await (await request(path)).json());
@@ -62,7 +73,7 @@ open.onclick = async () => {
   try {
     if (ready) return await enter();
     let address = operation;
-    if (!address) {
+    if (!address || failure) {
       key ??= crypto.randomUUID();
       const response = await request(path + "/open", { method: "POST", headers: { "Idempotency-Key": key } });
       if (response.status !== 202) {
@@ -75,8 +86,13 @@ open.onclick = async () => {
       if (!address?.startsWith("/api/v1/operations/")) throw Error("打开请求缺少操作地址");
     }
     operation = address;
+    failure = false;
     for (let i = 0; i < 60; i++) {
       const result = await (await request(address)).json();
+      if (result.status === "preparation_failed") {
+        showFailure(result.failureStage);
+        return;
+      }
       if (result.status === "failed") {
         key = operation = undefined;
         throw Error("打开 Workspace 失败");
@@ -92,7 +108,10 @@ open.onclick = async () => {
     }
     throw Error("Workspace 创建结果仍待确认，点击继续查询");
   } catch (error) {
-    if (error.status === 404) operation = undefined;
+    if (error.status === 404) {
+      operation = undefined;
+      failure = false;
+    }
     status.textContent = error.message;
   } finally {
     busy = false;

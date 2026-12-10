@@ -44,14 +44,10 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 		return op, err
 	}
 	a := environment.Allocation{MemberID: member, Template: s.Template}
-	result, err := tx.ExecContext(ctx, `INSERT INTO default_workspace
+	_, err = tx.ExecContext(ctx, `INSERT INTO default_workspace
  (member_id, workspace_id, operation_id, allocation_key, template)
  VALUES ($1, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $2)
  ON CONFLICT (member_id) WHERE NOT archived DO NOTHING`, member, s.Template)
-	if err != nil {
-		return op, err
-	}
-	created, err := result.RowsAffected()
 	if err != nil {
 		return op, err
 	}
@@ -119,7 +115,7 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 	}
 	switch {
 	case initialReplay:
-		return initial, nil
+		op = initial
 	case closing || keyUsedForClose:
 		return op, errReopenConflict
 	case released:
@@ -144,7 +140,7 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 	if err != nil {
 		return op, err
 	}
-	if exitID.Valid {
+	if exitID.Valid && !initialReplay {
 		if _, err := tx.ExecContext(ctx, `UPDATE workspace_member_exit SET resumed_at = clock_timestamp()
  WHERE operation_id = $1`, exitID); err != nil {
 			return op, err
@@ -153,7 +149,7 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 	if err := tx.Commit(); err != nil {
 		return op, err
 	}
-	if created == 1 {
+	if op.ID == initialID && !initialReady && !closing && !released {
 		// Operation polling can confirm or retry the same allocation after loss of the reply.
 		s.ensureInitial(ctx, a)
 	}
