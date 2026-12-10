@@ -1,0 +1,170 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+)
+
+const destructionPath = "/api/v1/ops/workspaces/{workspaceId}/destroy"
+
+const destructionSchema = `
+CREATE TABLE IF NOT EXISTS workspace_destruction_operation (
+ operation_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+ workspace_id text NOT NULL UNIQUE REFERENCES default_workspace(workspace_id),
+ confirmation_id text NOT NULL UNIQUE REFERENCES workspace_destruction_confirmation(confirmation_id),
+ actor_id text NOT NULL, idempotency_key text NOT NULL, reason text NOT NULL,
+ accepted_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);`
+
+var errDestructionConflict = errors.New("workspace or confirmation is ineligible for destruction")
+
+type destructionInput struct {
+	ConfirmationID string `json:"confirmationId"`
+	Reason         string `json:"reason"`
+}
+
+type destructionResult struct {
+	operation
+	WorkspaceState     string `json:"workspaceState"`
+	OnlineDeletion     string `json:"onlineDeletion"`
+	StorageReclamation string `json:"storageReclamation"`
+	BackupState        string `json:"backupState"`
+}
+
+func lockedDestruction() destructionResult {
+	return destructionResult{
+		operation:      operation{Kind: "destroy", Status: "accepted"},
+		WorkspaceState: "destruction_locked", OnlineDeletion: "pending_confirmation",
+		StorageReclamation: "pending_confirmation", BackupState: "pending_confirmation",
+	}
+}
+
+func (s Service) getDestruction(ctx context.Context, id string) (destructionResult, error) {
+	result := lockedDestruction()
+	err := s.DB.QueryRowContext(ctx, `SELECT operation_id FROM workspace_destruction_operation
+ WHERE operation_id = $1`, id).Scan(&result.ID)
+	return result, err
+}
+
+func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, workspace, key string, input destructionInput) (destructionResult, error) {
+	result := lockedDestruction()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	if err := lockOperatorSession(ctx, tx, actor); err != nil {
+		return result, err
+	}
+
+	// Open and retrieval admission serialize on this same row. Read related
+	// records in a subsequent statement so commits made while waiting are visible.
+	var lockedID string
+	err = tx.QueryRowContext(ctx, `SELECT workspace_id FROM default_workspace
+ WHERE workspace_id = $1 FOR UPDATE`, workspace).Scan(&lockedID)
+	if err != nil {
+		return result, err
+	}
+	var oldActor, oldKey, oldConfirmation, oldReason string
+	err = tx.QueryRowContext(ctx, `SELECT operation_id, actor_id, idempotency_key, confirmation_id, reason
+ FROM workspace_destruction_operation WHERE workspace_id = $1`, lockedID).
+		Scan(&result.ID, &oldActor, &oldKey, &oldConfirmation, &oldReason)
+	if err == nil {
+		if oldActor != actor.MemberID || oldKey != key || oldConfirmation != input.ConfirmationID || oldReason != input.Reason {
+			return result, errDestructionConflict
+		}
+		return result, nil
+	}
+	if !missing(err) {
+		return result, err
+	}
+
+	// The unique confirmation reference consumes the confirmation. The unique
+	// Workspace reference is the persistent lock used by lifecycle entry points.
+	err = tx.QueryRowContext(ctx, `INSERT INTO workspace_destruction_operation
+ (workspace_id, confirmation_id, actor_id, idempotency_key, reason)
+ SELECT w.workspace_id, d.confirmation_id, $3, $4, $5
+ FROM default_workspace w
+ JOIN workspace_destruction_confirmation d USING (workspace_id)
+ JOIN workspace_destruction_request r ON r.request_id = d.request_id
+ JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id
+ JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
+ WHERE w.workspace_id = $1 AND d.confirmation_id = $2 AND d.expires_at > clock_timestamp()
+ AND r.workspace_id = w.workspace_id AND r.applicant_id = w.member_id
+ AND d.scope = $6 AND d.backup_policy = $7
+ AND w.released AND NOT w.closing AND c.status = 'succeeded'
+ AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
+   = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume)
+ AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
+   = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
+ AND NOT EXISTS (SELECT 1 FROM workspace_reopen_operation p WHERE p.workspace_id = w.workspace_id
+ AND p.status = 'pending_confirmation')
+ RETURNING operation_id`, lockedID, input.ConfirmationID, actor.MemberID, key, input.Reason,
+		destructionOnlineScope, destructionBackupPolicy).Scan(&result.ID)
+	if missing(err) {
+		return result, errDestructionConflict
+	}
+	if err != nil {
+		return result, err
+	}
+	return result, tx.Commit()
+}
+
+func (s Service) destructionHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.ExitSession == nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	actor, ok := s.ExitSession(r)
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if !s.Operators[actor.MemberID] {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	var input destructionInput
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	workspace := r.PathValue("workspaceId")
+	if len(r.Header.Values("Idempotency-Key")) != 1 || key == "" || len(key) > 255 ||
+		decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF ||
+		strings.TrimSpace(input.ConfirmationID) == "" || strings.TrimSpace(input.Reason) == "" ||
+		len(input.Reason) > 1024 || strings.ContainsRune(workspace+input.ConfirmationID+input.Reason, 0) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	input.Reason = strings.TrimSpace(input.Reason)
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	result, err := s.acceptDestruction(ctx, actor, workspace, key, input)
+	switch {
+	case errors.Is(err, auth.ErrMemberRevoked):
+		w.WriteHeader(http.StatusUnauthorized)
+	case errors.Is(err, errDestructionConflict):
+		w.WriteHeader(http.StatusConflict)
+	case missing(err):
+		http.NotFound(w, r)
+	case err != nil:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	default:
+		w.Header().Set("Location", "/api/v1/operations/"+result.ID)
+		writeDestruction(w, http.StatusAccepted, result)
+	}
+}
+
+func writeDestruction(w http.ResponseWriter, status int, result destructionResult) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(result)
+}

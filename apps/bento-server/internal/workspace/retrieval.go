@@ -174,14 +174,8 @@ func (s Service) acceptRetrieval(ctx context.Context, actor auth.Session, worksp
 
 // The caller holds the default_workspace row lock shared with destruction acceptance.
 func workspaceDestructionLocked(ctx context.Context, tx *sql.Tx, workspace string) (bool, error) {
-	// Earlier schemas support applications and confirmations only.
-	var available bool
-	err := tx.QueryRowContext(ctx, "SELECT to_regclass('workspace_destruction_operation') IS NOT NULL").Scan(&available)
-	if err != nil || !available {
-		return false, err
-	}
 	var locked bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_destruction_operation WHERE workspace_id = $1)`,
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_destruction_operation WHERE workspace_id = $1)`,
 		workspace).Scan(&locked)
 	return locked, err
 }

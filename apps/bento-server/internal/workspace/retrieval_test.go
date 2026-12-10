@@ -36,8 +36,8 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
  INSERT INTO workspace_member_exit
  (operation_id, member_id, actor_id, reason, idempotency_key, workspace_id, close_operation_id, retain_until)
  VALUES ('exit','exited','operator','departed','exit','workspace','close',now() + interval '1 hour');
- INSERT INTO workspace_destruction_request (workspace_id, applicant_id, reason, idempotency_key)
- VALUES ('workspace','exited','previous application','destroy');`)
+ INSERT INTO workspace_destruction_request (request_id, workspace_id, applicant_id, reason, idempotency_key)
+ VALUES ('workspace-destruction-request','workspace','exited','previous application','destroy');`)
 	for _, member := range []string{"operator", "member", "exited"} {
 		if _, err := db.Exec(`INSERT INTO bento_login_sessions VALUES ($1,$2,now() + interval '1 hour')`,
 			fmt.Sprintf("%x", sha256.Sum256([]byte(member+"-token"))), member); err != nil {
@@ -151,20 +151,26 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	post("key", strings.Replace(payload, "report.pdf", "other.pdf", 1), 409)
 	send("GET", location, "member", "", "", "", 404)
 
-	// The destruction migration is optional until the destroy route is deployed.
-	exec(`CREATE TABLE workspace_destruction_operation (workspace_id text PRIMARY KEY);
- INSERT INTO workspace_destruction_operation VALUES ('workspace');`)
+	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() - interval '1 second'")
+	post("expired", payload, 409)
+	post("key", payload, 409)
+	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() + interval '1 hour'")
+
+	const opsWorkspace = "/api/v1/ops/workspaces/workspace"
+	_, confirmed := send("POST", opsWorkspace+"/destruction-confirmations", "operator", portal.URL, "",
+		`{"requestId":"workspace-destruction-request","memberId":"exited","scope":"workspace_and_dsh","backupPolicy":"retain_separately"}`, 201)
+	var confirmation destructionConfirmation
+	if err := json.Unmarshal([]byte(confirmed), &confirmation); err != nil || confirmation.ID == "" {
+		t.Fatalf("invalid destruction confirmation: %s (%v)", confirmed, err)
+	}
+	send("POST", opsWorkspace+"/destroy", "operator", portal.URL, "destroy",
+		fmt.Sprintf(`{"confirmationId":%q,"reason":"retire retained workspace"}`, confirmation.ID), 202)
 	before := checks.Load()
 	post("destroying", payload, 409)
 	post("key", payload, 409)
 	if checks.Load() != before {
 		t.Fatal("destruction-locked requests reached the provider")
 	}
-	exec("DELETE FROM workspace_destruction_operation WHERE workspace_id = 'workspace'")
-
-	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() - interval '1 second'")
-	post("expired", payload, 409)
-	post("key", payload, 409)
 	if _, read := send("GET", location, "operator", "", "", "", 200); read != body {
 		t.Fatalf("GET changed the persisted receipt: %s", read)
 	}

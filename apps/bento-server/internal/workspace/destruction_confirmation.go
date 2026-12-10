@@ -46,6 +46,21 @@ type destructionConfirmation struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
+func lockOperatorSession(ctx context.Context, tx *sql.Tx, actor auth.Session) error {
+	if err := auth.LockMember(ctx, tx, actor.MemberID); err != nil {
+		return err
+	}
+	var authorized bool
+	err := tx.QueryRowContext(ctx, `SELECT true FROM bento_login_sessions s
+ WHERE s.session_id = $1 AND s.member_id = $2 AND s.expires_at > clock_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM bento_member_revocations WHERE member_id = s.member_id)
+ FOR SHARE`, actor.SessionID, actor.MemberID).Scan(&authorized)
+	if missing(err) {
+		return auth.ErrMemberRevoked
+	}
+	return err
+}
+
 func (s Service) confirmDestruction(ctx context.Context, actor auth.Session, workspace string, input destructionConfirmationInput) (destructionConfirmation, error) {
 	var result destructionConfirmation
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -53,18 +68,7 @@ func (s Service) confirmDestruction(ctx context.Context, actor auth.Session, wor
 		return result, err
 	}
 	defer tx.Rollback()
-	if err := auth.LockMember(ctx, tx, actor.MemberID); err != nil {
-		return result, err
-	}
-	var authorized bool
-	err = tx.QueryRowContext(ctx, `SELECT true FROM bento_login_sessions s
- WHERE s.session_id = $1 AND s.member_id = $2 AND s.expires_at > clock_timestamp()
- AND NOT EXISTS (SELECT 1 FROM bento_member_revocations WHERE member_id = s.member_id)
- FOR SHARE`, actor.SessionID, actor.MemberID).Scan(&authorized)
-	if missing(err) {
-		return result, auth.ErrMemberRevoked
-	}
-	if err != nil {
+	if err := lockOperatorSession(ctx, tx, actor); err != nil {
 		return result, err
 	}
 
