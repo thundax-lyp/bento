@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,7 +166,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	post("key", strings.Replace(payload, "report.pdf", "other.pdf", 1), 409)
 	send("GET", location, "member", "", "", "", 404)
 
-	const content = "private test report bytes"
+	const content = "BEN-A03 isolated synthetic report\x00\xff"
 	var cleanupAttempts, reads int
 	var interrupted, loseVolume, revokeActor, cannotStart bool
 	service.Retrier = testRetrievalRunner{
@@ -255,6 +256,96 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	advance()
 	readResult(location, "extracted", "confirmed", true)
 	assertDrained(false)
+	claimPath := "/api/v1/ops/retrievals/" + receipt.ID + "/claims"
+	_, operation := send("GET", location, "operator", "", "", "", 200)
+	if !strings.Contains(operation, claimPath) {
+		t.Fatal("missing claim entry on extracted operation")
+	}
+	const claimPayload = `{"ticketId":"ORG-42","claimantVerificationRef":"verification-7"}`
+	claim := func(key, payload string, want int) (string, string) {
+		t.Helper()
+		return send("POST", claimPath, "operator", portal.URL, key, payload, want)
+	}
+	checkAudit := func(auditPath, outcome string, authorized bool) {
+		t.Helper()
+		var audit struct {
+			ActorID, OperationID, Outcome, ExternalHandoff string
+			AuthorizedAt                                   *time.Time
+		}
+		_, data := send("GET", auditPath, "operator", "", "", "", 200)
+		if err := json.Unmarshal([]byte(data), &audit); err != nil || audit.OperationID != receipt.ID ||
+			audit.ActorID != "operator" || audit.Outcome != outcome || audit.ExternalHandoff != "unconfirmed" ||
+			(audit.AuthorizedAt != nil) != authorized || strings.Contains(data, "ORG-42") ||
+			strings.Contains(data, "verification-7") || strings.Contains(data, "docs/report.pdf") ||
+			strings.Contains(data, "synthetic report") {
+			t.Fatalf("unexpected claim audit: %+v (%v)", audit, err)
+		}
+	}
+	send("POST", claimPath, "member", portal.URL, "claim", claimPayload, 403)
+	send("POST", claimPath, "exited", portal.URL, "claim", claimPayload, 401)
+	send("POST", claimPath, "operator", "https://foreign.example", "claim", claimPayload, 403)
+	for _, wrong := range []string{"ORG-42", "verification-7"} {
+		auditPath, _ := claim(wrong, strings.Replace(claimPayload, wrong, "other", 1), 409)
+		checkAudit(auditPath, "eligibility_denied", false)
+	}
+	auditPath, claimed := claim("claim", claimPayload, 200)
+	if claimed != content {
+		t.Fatal("claimed bytes differ from isolated fixture")
+	}
+	checkAudit(auditPath, "server_write_completed", true)
+	send("GET", auditPath, "member", "", "", "", 403)
+	if replayPath, replay := claim("claim", claimPayload, 409); replayPath != auditPath || replay != "" {
+		t.Fatal("replay changed the audit location or resent file bytes")
+	}
+	// Hold a simulated interrupted write open while retrying over HTTPS.
+	var interruptedID, operatorSession string
+	if err := db.QueryRow(`INSERT INTO workspace_retrieval_claim (operation_id, actor_id, idempotency_key)
+ VALUES ($1, 'operator', 'interrupted-claim') RETURNING claim_id`, receipt.ID).Scan(&interruptedID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT session_id FROM bento_login_sessions WHERE member_id = 'operator'").Scan(&operatorSession); err != nil {
+		t.Fatal(err)
+	}
+	requestCtx, cancelRequest := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelRequest()
+	writer := interruptedClaimWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		started:          make(chan struct{}),
+		release:          make(chan struct{}),
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- service.sendRetrievalClaim(requestCtx, writer, auth.Session{MemberID: "operator", SessionID: operatorSession},
+			receipt.ID, interruptedID, retrievalClaimInput{"ORG-42", "verification-7"})
+	}()
+	select {
+	case <-writer.started:
+	case err := <-done:
+		t.Fatalf("send stopped before writing: %v", err)
+	case <-requestCtx.Done():
+		t.Fatal(requestCtx.Err())
+	}
+	interruptedAudit := claimPath + "/" + interruptedID
+	func() {
+		defer close(writer.release)
+		checkAudit(interruptedAudit, "unconfirmed", false)
+		if replayPath, replay := claim("interrupted-claim", claimPayload, 409); replayPath != interruptedAudit || replay != "" {
+			t.Fatal("in-flight replay changed the audit location or attempted a new send")
+		}
+		var unused string
+		err := db.QueryRow(`SELECT workspace_id FROM default_workspace WHERE workspace_id = 'workspace'
+ FOR UPDATE SKIP LOCKED`).Scan(&unused)
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("workspace was available for destruction while the write was in flight: %v", err)
+		}
+	}()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	checkAudit(interruptedAudit, "write_interrupted", true)
+	if _, retried := claim("retry-after-interruption", claimPayload, 200); retried != content {
+		t.Fatal("explicit retry did not return the original file")
+	}
 	var contents []byte
 	var digest, job string
 	var size int
@@ -302,6 +393,8 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	revokeActor = false
 	lockedLocation, _ := post("before-destruction", payload, 202)
 	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() - interval '1 second'")
+	expiredAudit, _ := claim("expired", claimPayload, 409)
+	checkAudit(expiredAudit, "eligibility_denied", false)
 	post("expired", payload, 409)
 	post("key", payload, 409)
 	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() + interval '1 hour'")
@@ -316,6 +409,8 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	send("POST", opsWorkspace+"/destroy", "operator", portal.URL, "destroy",
 		fmt.Sprintf(`{"confirmationId":%q,"reason":"retire retained workspace"}`, confirmation.ID), 202)
 	before := checks.Load()
+	lockedAudit, _ := claim("destroying", claimPayload, 409)
+	checkAudit(lockedAudit, "eligibility_denied", false)
 	post("destroying", payload, 409)
 	post("key", payload, 409)
 	if checks.Load() != before {
@@ -360,4 +455,19 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 		t.Fatalf("unexpected audit record: %q %q %q %q %q %q %q %+v %s (%v)",
 			id, workspace, exit, closeID, volume, actor, key, input, acceptedAt, err)
 	}
+}
+
+// interruptedClaimWriter simulates a response stream failing after a partial write.
+type interruptedClaimWriter struct {
+	*httptest.ResponseRecorder
+	started, release chan struct{}
+}
+
+func (w interruptedClaimWriter) SetWriteDeadline(time.Time) error { return nil }
+
+func (w interruptedClaimWriter) Write(data []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	n, _ := w.ResponseRecorder.Write(data[:1])
+	return n, io.ErrClosedPipe
 }

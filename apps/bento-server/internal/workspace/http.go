@@ -138,6 +138,8 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 	mux.HandleFunc("GET /api/v1/ops/workspaces/{workspaceId}/disposition", s.dispositionHandler)
 	mux.Handle("POST /api/v1/ops/members/{memberId}/exit", csrf.Handler(http.HandlerFunc(s.exitHandler)))
 	mux.Handle("POST /api/v1/ops/workspaces/{workspaceId}/retrievals", csrf.Handler(http.HandlerFunc(s.retrievalHandler)))
+	mux.Handle("POST "+retrievalClaimsPath, csrf.Handler(http.HandlerFunc(s.claimRetrievalHandler)))
+	mux.HandleFunc("GET "+retrievalClaimsPath+"/{claimId}", s.getRetrievalClaimHandler)
 	mux.Handle("POST "+destructionRequestsPath, csrf.Handler(s.destructionRequestHandler(member)))
 	mux.Handle("POST "+destructionPath, csrf.Handler(http.HandlerFunc(s.destructionHandler)))
 	mux.Handle("POST "+destructionConfirmationsPath, csrf.Handler(http.HandlerFunc(s.destructionConfirmationHandler)))
