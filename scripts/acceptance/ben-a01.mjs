@@ -35,6 +35,9 @@ Portal and environment origins must share an HTTPS site for the DSH session cook
 Use a fresh Bob Workspace or supply bobOperationPath for an owned operation.
 Set chromiumPath only when using an external Chromium executable.
 Set dsh.continueSelector only when the DSH preview dialog may be shown.
+Set dsh.workspaceSelector when DSH requires selecting its default Workspace
+before composing the first message.
+Set dsh.sendSelector to use the native send control instead of Enter.
 The evidence file contains check outcomes and status codes. Keep credentials,
 browser traces and target infrastructure records outside the repository.
 `;
@@ -108,7 +111,11 @@ async function observeMux(page) {
         if (code && sockets.has(requestId)) sockets.get(requestId).status ??= Number(code[1]);
     });
     cdp.on('Network.webSocketClosed', ({ requestId }) => {
-        if (sockets.has(requestId)) sockets.get(requestId).closed = true;
+        const socket = sockets.get(requestId);
+        if (socket) {
+            socket.closed = true;
+            socket.closedAt = performance.now();
+        }
     });
     return sockets;
 }
@@ -297,8 +304,7 @@ try {
             check(bindingKeys.every(key => aliceBinding[key] !== bobBinding[key]), 'Accounts share a Workspace, volume or instance');
             return { alice: aliceBinding, bob: bobBinding };
         });
-        await step('native DSH conversation returns assistant output', async () => {
-            const page = alice.page;
+        async function converse(page, socket) {
             if (config.dsh.continueSelector) {
                 const preview = page.locator(config.dsh.continueSelector);
                 try {
@@ -309,11 +315,24 @@ try {
             }
             const marker = `BENTO_A01_${randomUUID()}`;
             const composer = page.locator(config.dsh.composer ?? '[data-composer-input][contenteditable="true"]').first();
-            await composer.fill(`Reply with exactly this plain text and no other text: ${marker}`);
-            await composer.press('Enter');
+            if (config.dsh.workspaceSelector && !await composer.isVisible()) {
+                await page.locator(config.dsh.workspaceSelector).first().click();
+            }
+            await composer.pressSequentially(`Reply with exactly this plain text and no other text: ${marker}`);
+            if (config.dsh.sendSelector) {
+                await page.locator(config.dsh.sendSelector).click();
+            } else {
+                await composer.press('Enter');
+            }
             await page.locator(config.dsh.assistant).filter({ hasText: marker }).first().waitFor();
-            check(a.socket.frames > 0 && !a.socket.closed, 'Native WebSocket did not carry traffic');
-        });
+            check(socket.frames > 0 && !socket.closed, 'Native WebSocket did not carry traffic');
+        }
+        for (const [label, page, socket] of [['Alice', alice.page, a.socket], ['Bob', bob.page, b.socket]]) {
+            await step(label + ' native DSH conversation returns assistant output', async () => {
+                await converse(page, socket);
+                return { muxFrames: socket.frames };
+            });
+        }
         await step('cross-account access, operation, replay and WebSocket are rejected', async () => {
             const request = alice.context.request;
             const cross = await request.post(portal + route.access(b.workspaceId), {
@@ -358,18 +377,27 @@ try {
             check(!a.socket.closed && !b.socket.closed, 'Expected active browser connections before logout');
             const observed = portalPage.waitForResponse(response => matches(response, portal, '/logout', 'POST'), { timeout });
             observed.catch(() => {});
+            const logoutStarted = performance.now();
             await portalPage.locator('form[action="/logout"] button').click();
-            status((await observed).status(), [303]);
+            const logoutStatus = (await observed).status();
+            status(logoutStatus, [303]);
             const request = alice.context.request;
-            status((await request.get(portal + route.summary, {
+            const oldSessionStatus = (await request.get(portal + route.summary, {
                 headers: { Cookie: previousCookie }, maxRedirects: 0,
-            })).status(), [401, 403]);
-            status((await request.get(pending.href, { maxRedirects: 0, timeout: 10_000 })).status(), [404]);
+            })).status();
+            status(oldSessionStatus, [401, 403]);
+            const pendingEntryStatus = (await request.get(pending.href, { maxRedirects: 0, timeout: 10_000 })).status();
+            status(pendingEntryStatus, [404]);
             check(Date.now() - pendingStarted < 45_000, 'Pending entry denial could be due to expiry');
-            await until(() => a.socket.closed, timeout, 'Logout did not close the active DSH WebSocket');
-            status((await request.get(a.entry.origin + '/', { maxRedirects: 0 })).status(), [401, 403, 404]);
-            status((await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status(), [200]);
+            await until(() => a.socket.closed, Math.min(timeout, 30_000), 'Logout did not close the active DSH WebSocket');
+            const disconnectMs = Math.ceil(a.socket.closedAt - logoutStarted);
+            check(disconnectMs <= 30_000, 'Logout took more than 30 seconds to disconnect DSH');
+            const aliceDshStatus = (await request.get(a.entry.origin + '/', { maxRedirects: 0 })).status();
+            const bobDshStatus = (await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status();
+            status(aliceDshStatus, [401, 403, 404]);
+            status(bobDshStatus, [200]);
             check(!b.socket.closed, 'Logout also closed the other account WebSocket');
+            return { logoutStatus, oldSessionStatus, pendingEntryStatus, disconnectMs, aliceDshStatus, bobDshStatus };
         });
         await step('fresh login reuses the same Workspace and DSH environment', async () => {
             const repeated = await login('alice', true);

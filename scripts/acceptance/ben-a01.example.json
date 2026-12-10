@@ -33,7 +33,9 @@
     },
     "dsh": {
         "assistant": "[data-chat-flow-kind=assistant-step]",
-        "continueSelector": "button:has-text(\"Continue\")"
+        "continueSelector": "button:has-text(\"Continue\")",
+        "workspaceSelector": "text=\"Default workspace\"",
+        "sendSelector": "[aria-label=\"Send message\"]"
     },
     "lifecycle": {
         "pdf": "/absolute/path/to/source.pdf",
