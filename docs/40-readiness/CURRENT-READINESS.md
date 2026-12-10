@@ -83,7 +83,7 @@ BEN-01-02 已通过隔离 PostgreSQL 和真实 Bento HTTPS 路由验证。四类
 | BEN-03-02  | 连接中断             | A04      | 已实现   | 受阻     |
 | BEN-03-03  | 非法路由或后端不可达 | A04      | 待实现   | 受阻     |
 
-BEN-03-02 已在隔离 PostgreSQL 上验证跨副本一次性兑换、环境会话复用及过期、旧绑定和撤权拒绝。核准环境仍需使用同一 HTTPS 入口，在活跃原生 DSH 连接中验证浏览器断网和代理副本退出，记录重连后的 Workspace、Pod、PVC 与实际实例数。跨副本主动取消已建立的流继续由 BEN-01-04 跟踪。[复跑步骤与证据范围](BEN-03-02-RECONNECT-RUNBOOK.md)
+BEN-03-02 已在本线隔离 HTTPS 入口、两个 Gateway、共享 PostgreSQL 和原生 DSH Kubernetes 环境中验证。浏览器断网和实际代理进程退出后，健康副本重新授权并建立原生 WebSocket。Workspace、Pod、PVC/PV 标识一致，Sandbox 和 Pod 各一个，关闭操作为零。跨副本一次性兑换和环境会话复用已实测，核准目标部署尚待验收。跨副本主动取消已建立的流继续由 BEN-01-04 跟踪。[实测及复跑步骤](BEN-03-02-RECONNECT-RUNBOOK.md)
 
 ### BEN-04 停止、重开与释放计算资源
 
