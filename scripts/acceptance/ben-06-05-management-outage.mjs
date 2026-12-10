@@ -445,6 +445,7 @@ async function startPortal(dir) {
             },
         );
         upstream.on("error", () => outgoing.destroy());
+        outgoing.on("close", () => upstream.destroy());
         incoming.pipe(upstream);
     });
     await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
@@ -454,7 +455,7 @@ async function startPortal(dir) {
         method,
         path,
         status,
-        { host = portal, cookies = ["__Host-bento-session=" + members[member]] } = {},
+        { host = portal, cookies = ["__Host-bento-session=" + members[member]], stream = false } = {},
     ) =>
         new Promise((resolve, reject) => {
             const req = request(
@@ -473,29 +474,32 @@ async function startPortal(dir) {
                     },
                 },
                 (response) => {
-                    let data = "";
+                    if (response.statusCode !== status) {
+                        response.resume();
+                        reject(
+                            new Error(
+                                `${method} ${path.split("?")[0]} returned ${response.statusCode}, expected ${status}`,
+                            ),
+                        );
+                        return;
+                    }
                     response.setEncoding("utf8");
+                    response.on("error", reject);
+                    if (stream) {
+                        if (response.headers["content-type"] !== "text/event-stream") {
+                            response.destroy();
+                            reject(new Error("Gateway did not return the authenticated event stream"));
+                            return;
+                        }
+                        track(() => req.destroy());
+                        resolve(response[Symbol.asyncIterator]());
+                        return;
+                    }
+                    let data = "";
                     response.on("data", (chunk) => {
                         data += chunk;
                     });
-                    response.on("error", reject);
-                    response.on("end", () => {
-                        if (response.statusCode !== status) {
-                            reject(
-                                new Error(
-                                    method +
-                                        " " +
-                                        path.split("?")[0] +
-                                        " returned " +
-                                        response.statusCode +
-                                        ", expected " +
-                                        status,
-                                ),
-                            );
-                            return;
-                        }
-                        resolve({ text: data, headers: response.headers });
-                    });
+                    response.on("end", () => resolve({ text: data, headers: response.headers }));
                 },
             );
             req.on("error", reject);
@@ -607,6 +611,23 @@ async function exercise(http, providerExec) {
     const ready = await allocation("ready");
     const readyIds = await bindingInventory(ready, await inventory());
     const readyEndpoint = await launch("ready", ready.workspace_id);
+    const stream = await http("ready", "GET", "/stream", 200, { ...readyEndpoint, stream: true });
+    let eventBuffer = "";
+    async function readEventAfter(since) {
+        for (;;) {
+            const end = eventBuffer.indexOf("\n\n");
+            if (end !== -1) {
+                const timestamp = Number(eventBuffer.slice(0, end).match(/^data: (\d+)$/)?.[1]);
+                eventBuffer = eventBuffer.slice(end + 2);
+                if (timestamp >= since) return timestamp;
+                continue;
+            }
+            const event = await stream.next();
+            assert.ok(!event.done, "authenticated Gateway event stream closed");
+            eventBuffer += event.value;
+        }
+    }
+    await readEventAfter(0);
     const marker = "original-" + prefix;
     await sandboxKube(
         "exec",
@@ -674,6 +695,7 @@ async function exercise(http, providerExec) {
         let operation;
         let reservation;
         await interrupt();
+        const interruptedAt = Date.now();
         try {
             assert.equal(await relayRunning(), member === "ingress" ? "false" : "true");
             await assert.rejects(api);
@@ -702,6 +724,8 @@ async function exercise(http, providerExec) {
             assert.equal(await getOperation("ready", readyOperation), "succeeded");
             await http("ready", "POST", "/api/v1/workspaces/" + ready.workspace_id + "/access", 404);
             await http("ready", "GET", "/", 401, readyEndpoint);
+            const eventAt = await readEventAfter(interruptedAt + 11_000);
+            await assert.rejects(api);
             evidence.scenarios[member] = {
                 before,
                 pending: {
@@ -713,6 +737,7 @@ async function exercise(http, providerExec) {
                 confirmedOperationRetained: true,
                 readyGatewayAccess: 404,
                 readyGatewayRequest: 401,
+                existingStreamMillisecondsIntoOutage: eventAt - interruptedAt,
             };
         } finally {
             await restore();
