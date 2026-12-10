@@ -4,11 +4,12 @@
 
 ## 本地复验
 
-为 `BENTO_AUTH_TEST_DATABASE_URL` 提供专用本地 PostgreSQL 管理库连接。测试创建并删除独立数据库，通过正常登录、门户 API、Gateway 应用入口和运营 API 回读结果。
+为 `BENTO_AUTH_TEST_DATABASE_URL` 和 `BENTO_WORKSPACE_TEST_DATABASE_URL` 提供专用本地 PostgreSQL 管理库连接。测试创建并删除独立数据库，通过正常登录、门户 API、Gateway 应用入口和运营 API 回读结果。
 
 ```sh
 go -C apps/bento-server test -race -count=1 -run '^TestPortalBindingMismatch$' -v .
 go -C apps/bento-server test -count=1 -run '^TestKubernetesBindingMismatchLeavesSameNameClaimUntouched$' -v ./internal/environment
+go -C apps/bento-server test -race -count=1 -run '^TestAdvanceCloseUsesOriginalBinding$' -v ./internal/workspace
 npm run check
 ```
 
@@ -18,6 +19,8 @@ npm run check
 | 停止、释放、销毁确认及使用已有确认申请销毁                                                  | 请求冲突，Provider 停止、销毁准备和删除调用计数为零。                                                                                       |
 | 原绑定重新就绪、对照成员继续访问                                                            | 恢复同一个打开操作和原应用内容。另一 Workspace 的既有会话和原应用内容始终可用。                                                             |
 | 原卷的名称被其他归属或不同 UID 的 PVC/PV 占用                                               | Kubernetes Provider 识别归属异常或拒绝原停止目标，销毁适配器拒绝固定或删除替换卷。替身记录的命令均为读操作，同名替换卷的 fixture 内容未变。 |
+
+对于已受理的关停，队列先提交原写入绑定核对，再在后续尝试调用停止。回归验证停止回执丢失且原写入实例已不可见时，原关停操作仍可继续对账。
 
 ## A04 余项
 

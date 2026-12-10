@@ -86,10 +86,12 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 		probe, cancel := context.WithTimeout(ctx, timeout/2)
 		o, err := inspectCloseBinding(probe, s.Provider, target.Allocation)
 		cancel()
-		bound = err == nil && o.Instance == target.Instance && o.Version == target.BindingVersion && o.Volume == target.Volume
-		if bound {
+		if err == nil && o.Instance == target.Instance && o.Version == target.BindingVersion && o.Volume == target.Volume {
 			result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET binding_mismatch_at = NULL
- WHERE workspace_id = $1 AND binding_mismatch_at = $2`, target.WorkspaceID, mismatchAt)
+ WHERE workspace_id = $1 AND closing AND NOT released AND binding_mismatch_at = $2
+ AND (member_id, allocation_key, template, instance, version, volume) = ($3, $4, $5, $6, $7, $8)`,
+				target.WorkspaceID, mismatchAt, target.MemberID, target.Key, target.Template,
+				target.Instance, target.BindingVersion, target.Volume)
 			if err != nil {
 				return err
 			}
@@ -97,8 +99,13 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 			if err != nil {
 				return err
 			}
-			bound = rows == 1
+			if rows == 1 {
+				// A later attempt can verify a stop checkpoint even if suspension
+				// succeeds but its operation progress fails to commit.
+				return tx.Commit()
+			}
 		}
+		bound = false
 	}
 	if bound && target.Instance != "" && target.BindingVersion != "" && target.Volume != "" {
 		if s.CloseWorkspace != nil {
