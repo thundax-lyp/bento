@@ -1,0 +1,238 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
+	"golang.org/x/oauth2"
+)
+
+type admissionProvider struct {
+	mu          sync.Mutex
+	allocations []environment.Allocation
+}
+
+func (p *admissionProvider) Ensure(_ context.Context, a environment.Allocation) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.allocations = append(p.allocations, a)
+	return nil
+}
+
+func (p *admissionProvider) snapshot() []environment.Allocation {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]environment.Allocation(nil), p.allocations...)
+}
+
+func (p *admissionProvider) Inspect(_ context.Context, a environment.Allocation) (environment.Observation, error) {
+	return environment.Observation{
+		Allocation: a, Volume: "test-volume", MountedVolume: "test-volume", DSHReady: true,
+		Binding: environment.Binding{Instance: "test-instance", Version: "1", Target: "http://upstream.test",
+			AppURL: "https://" + a.WorkspaceID + ".env.test"},
+	}, nil
+}
+
+func TestAdmissionHTTP(t *testing.T) {
+	dsn := os.Getenv("BENTO_AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set BENTO_AUTH_TEST_DATABASE_URL to an isolated PostgreSQL database")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	suffix := strings.ToLower(rand.Text())
+	operator, ordinary, candidate := "operator-"+suffix, "ordinary-"+suffix, "candidate-"+suffix
+	idp := admissionIssuer(t)
+	defer idp.Close()
+	p := &admissionProvider{}
+	start := func() *httptest.Server {
+		t.Helper()
+		srv := httptest.NewUnstartedServer(nil)
+		host := srv.Listener.Addr().String()
+		cfg := config{
+			origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
+			members: map[auth.Identity]string{
+				{Issuer: idp.URL, Subject: operator}: operator,
+				{Issuer: idp.URL, Subject: ordinary}: ordinary,
+			},
+			operators: map[string]bool{operator: true}, retention: time.Hour,
+			kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+		}
+		handler, err := serverHandler(context.Background(), cfg, &workspace.Service{DB: db, Provider: p, Template: "test"})
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		srv.Config.Handler = handler
+		srv.StartTLS()
+		return srv
+	}
+	server := start()
+	defer server.Close()
+
+	request := func(client *http.Client, method, target string, headers map[string]string, body []byte, want int) []byte {
+		t.Helper()
+		r, err := http.NewRequest(method, target, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range headers {
+			r.Header.Set(key, value)
+		}
+		resp, err := client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != want {
+			t.Fatalf("%s %s: got %d, want %d; body=%s, err=%v", method, r.URL.Path, resp.StatusCode, want, data, err)
+		}
+		return data
+	}
+	login := func(srv *httptest.Server, subject string, want int) *http.Client {
+		t.Helper()
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &http.Client{Transport: srv.Client().Transport, Jar: jar, Timeout: 5 * time.Second}
+		client.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+			if r.URL.Host == idp.Listener.Addr().String() && r.URL.Path == "/authorize" {
+				query := r.URL.Query()
+				query.Set("test_subject", subject)
+				r.URL.RawQuery = query.Encode()
+			}
+			return nil
+		}
+		request(client, "GET", srv.URL+"/login", nil, nil, want)
+		return client
+	}
+	headers := map[string]string{"Origin": server.URL, "Content-Type": "application/json"}
+	admit := func(client *http.Client, issuer, subject, reason string, want int) string {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"issuer": issuer, "subject": subject, "reason": reason})
+		data := request(client, "POST", server.URL+"/api/v1/ops/members", headers, body, want)
+		if want != 200 {
+			return ""
+		}
+		var out struct{ MemberID, Issuer, Subject, MemberState string }
+		if err := json.Unmarshal(data, &out); err != nil || out.MemberID == "" || out.MemberState != "active" ||
+			out.Issuer != issuer || out.Subject != subject {
+			t.Fatalf("invalid admission result: %s", data)
+		}
+		return out.MemberID
+	}
+
+	login(server, candidate, 403)
+	ops := login(server, operator, 200)
+	member := login(server, ordinary, 200)
+	admit(server.Client(), idp.URL, candidate, "approved", 401)
+	admit(member, idp.URL, candidate, "approved", 403)
+	admit(ops, "https://untrusted.example", candidate, "approved", 400)
+	request(ops, "POST", server.URL+"/api/v1/ops/members", map[string]string{"Sec-Fetch-Site": "cross-site"}, nil, 403)
+	login(server, candidate, 403)
+	if got := admit(ops, idp.URL, ordinary, "existing member", 200); got != ordinary {
+		t.Fatalf("file identity changed to %q", got)
+	}
+	id := admit(ops, idp.URL, candidate, "approved", 200)
+	if replay := admit(ops, idp.URL, candidate, "replay", 200); replay != id {
+		t.Fatalf("admission changed identity: %s -> %s", id, replay)
+	}
+	var issuer, subject, reason, actor string
+	err = db.QueryRow(`SELECT issuer, subject, reason, actor_id FROM bento_member_admissions WHERE member_id = $1`, id).
+		Scan(&issuer, &subject, &reason, &actor)
+	if err != nil || issuer != idp.URL || subject != candidate || reason != "approved" || actor != operator {
+		t.Fatalf("admission record mismatch: %q %q %q %q %v", issuer, subject, reason, actor, err)
+	}
+
+	fresh := start()
+	defer fresh.Close()
+	newMember := login(fresh, candidate, 200)
+	base := fresh.URL + "/api/v1/workspaces/default"
+	summary := request(newMember, "GET", base, nil, nil, 200)
+	if !bytes.Contains(summary, []byte(`"workspaceState":"uninitialized"`)) || len(p.snapshot()) != 0 {
+		t.Fatalf("admission or login allocated a Workspace: %s", summary)
+	}
+	request(newMember, "POST", base+"/open", map[string]string{"Origin": fresh.URL, "Idempotency-Key": "open"}, nil, 202)
+	summary = request(newMember, "GET", base, nil, nil, 200)
+	allocations := p.snapshot()
+	if !bytes.Contains(summary, []byte(`"environmentState":"ready"`)) || len(allocations) != 1 || allocations[0].MemberID != id {
+		t.Fatalf("unexpected first open: %s, allocations=%+v", summary, allocations)
+	}
+
+	headers["Idempotency-Key"] = "exit"
+	request(ops, "POST", server.URL+"/api/v1/ops/members/"+id+"/exit", headers, []byte(`{"reason":"departed"}`), 202)
+	delete(headers, "Idempotency-Key")
+	admit(ops, idp.URL, candidate, "approved again", 409)
+	login(fresh, candidate, 403)
+	request(newMember, "GET", base, nil, nil, 401)
+}
+
+func admissionIssuer(t *testing.T) *httptest.Server {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type attempt struct{ subject, nonce, challenge string }
+	var pending sync.Map
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		issuer := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys"})
+		case "/keys":
+			_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey}}})
+		case "/authorize":
+			q := r.URL.Query()
+			code := rand.Text()
+			pending.Store(code, attempt{q.Get("test_subject"), q.Get("nonce"), q.Get("code_challenge")})
+			callback := q.Get("redirect_uri") + "?code=" + code + "&state=" + url.QueryEscape(q.Get("state"))
+			http.Redirect(w, r, callback, http.StatusSeeOther)
+		case "/token":
+			saved, ok := pending.LoadAndDelete(r.FormValue("code"))
+			if !ok || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != saved.(attempt).challenge {
+				http.Error(w, "invalid code or PKCE", http.StatusBadRequest)
+				return
+			}
+			a := saved.(attempt)
+			payload, _ := json.Marshal(map[string]any{"iss": issuer, "sub": a.subject, "aud": "bento", "nonce": a.nonce, "exp": time.Now().Add(time.Minute).Unix()})
+			jws, err := signer.Sign(payload)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			token, _ := jws.CompactSerialize()
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "test", "token_type": "Bearer", "id_token": token})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}

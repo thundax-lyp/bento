@@ -85,7 +85,7 @@ type Service struct {
 	CloseWorkspace func(string)
 	CloseMember    func(string)
 	ExitSession    func(*http.Request) (auth.Session, bool)
-	KnownMember    func(string) bool
+	KnownMember    func(context.Context, *sql.Tx, string) (bool, error)
 	Operators      map[string]bool
 	Retention      time.Duration
 }

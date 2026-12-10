@@ -34,6 +34,7 @@ type Auth struct {
 	oauth     oauth2.Config
 	verify    *oidc.IDTokenVerifier
 	origin    string
+	issuer    string
 	members   map[Identity]string
 	mu        sync.Mutex
 	attempts  map[string]loginAttempt
@@ -57,7 +58,7 @@ func New(ctx context.Context, issuer, clientID, secret, origin string, members m
 	return &Auth{
 		oauth:  oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: provider.Endpoint(), RedirectURL: origin + "/auth/callback", Scopes: []string{oidc.ScopeOpenID}},
 		verify: provider.Verifier(&oidc.Config{ClientID: clientID}),
-		origin: origin, members: maps.Clone(members),
+		origin: origin, issuer: issuer, members: maps.Clone(members),
 		attempts: make(map[string]loginAttempt), db: db, onRevoked: onRevoked,
 	}, nil
 }
@@ -114,7 +115,11 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid identity token", http.StatusUnauthorized)
 		return
 	}
-	member := a.members[Identity{id.Issuer, id.Subject}]
+	member, err := a.memberID(ctx, a.db, Identity{id.Issuer, id.Subject})
+	if err != nil {
+		http.Error(w, "Member lookup unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if member == "" {
 		http.Error(w, "Member access required", http.StatusForbidden)
 		return

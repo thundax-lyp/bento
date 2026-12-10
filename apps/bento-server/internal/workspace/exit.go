@@ -70,7 +70,14 @@ func (s Service) exit(ctx context.Context, actor auth.Session, member, key, reas
 	if !missing(err) {
 		return "", err
 	}
-	if s.KnownMember == nil || !s.KnownMember(member) {
+	if s.KnownMember == nil {
+		return "", sql.ErrNoRows
+	}
+	known, err := s.KnownMember(ctx, tx, member)
+	if err != nil {
+		return "", err
+	}
+	if !known {
 		return "", sql.ErrNoRows
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO bento_member_revocations (member_id, revoked_at) VALUES ($1, clock_timestamp())`, member); err != nil {
