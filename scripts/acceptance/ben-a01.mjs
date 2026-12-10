@@ -108,7 +108,11 @@ async function observeMux(page) {
         if (code && sockets.has(requestId)) sockets.get(requestId).status ??= Number(code[1]);
     });
     cdp.on('Network.webSocketClosed', ({ requestId }) => {
-        if (sockets.has(requestId)) sockets.get(requestId).closed = true;
+        const socket = sockets.get(requestId);
+        if (socket) {
+            socket.closed = true;
+            socket.closedAt = performance.now();
+        }
     });
     return sockets;
 }
@@ -358,18 +362,27 @@ try {
             check(!a.socket.closed && !b.socket.closed, 'Expected active browser connections before logout');
             const observed = portalPage.waitForResponse(response => matches(response, portal, '/logout', 'POST'), { timeout });
             observed.catch(() => {});
+            const logoutStarted = performance.now();
             await portalPage.locator('form[action="/logout"] button').click();
-            status((await observed).status(), [303]);
+            const logoutStatus = (await observed).status();
+            status(logoutStatus, [303]);
             const request = alice.context.request;
-            status((await request.get(portal + route.summary, {
+            const oldSessionStatus = (await request.get(portal + route.summary, {
                 headers: { Cookie: previousCookie }, maxRedirects: 0,
-            })).status(), [401, 403]);
-            status((await request.get(pending.href, { maxRedirects: 0, timeout: 10_000 })).status(), [404]);
+            })).status();
+            status(oldSessionStatus, [401, 403]);
+            const pendingEntryStatus = (await request.get(pending.href, { maxRedirects: 0, timeout: 10_000 })).status();
+            status(pendingEntryStatus, [404]);
             check(Date.now() - pendingStarted < 45_000, 'Pending entry denial could be due to expiry');
-            await until(() => a.socket.closed, timeout, 'Logout did not close the active DSH WebSocket');
-            status((await request.get(a.entry.origin + '/', { maxRedirects: 0 })).status(), [401, 403, 404]);
-            status((await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status(), [200]);
+            await until(() => a.socket.closed, Math.min(timeout, 30_000), 'Logout did not close the active DSH WebSocket');
+            const disconnectMs = Math.ceil(a.socket.closedAt - logoutStarted);
+            check(disconnectMs <= 30_000, 'Logout took more than 30 seconds to disconnect DSH');
+            const aliceDshStatus = (await request.get(a.entry.origin + '/', { maxRedirects: 0 })).status();
+            const bobDshStatus = (await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status();
+            status(aliceDshStatus, [401, 403, 404]);
+            status(bobDshStatus, [200]);
             check(!b.socket.closed, 'Logout also closed the other account WebSocket');
+            return { logoutStatus, oldSessionStatus, pendingEntryStatus, disconnectMs, aliceDshStatus, bobDshStatus };
         });
         await step('fresh login reuses the same Workspace and DSH environment', async () => {
             const repeated = await login('alice', true);
