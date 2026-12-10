@@ -167,7 +167,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 
 	const content = "private test report bytes"
 	var cleanupAttempts, reads int
-	var interrupted, loseVolume, revokeActor bool
+	var interrupted, loseVolume, revokeActor, cannotStart bool
 	service.Retrier = testRetrievalRunner{
 		clean: func(target environment.RetrievalTarget) (string, error) {
 			cleanupAttempts++
@@ -176,6 +176,9 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 				target.OperationID).Scan(&cleanup); err != nil || cleanup != "pending_confirmation" {
 				t.Fatalf("Kubernetes accessed before committing cleanup marker: %q %v", cleanup, err)
 			}
+			if cannotStart {
+				return "recovered-reader", nil
+			}
 			return "", nil
 		},
 		read: func(target environment.RetrievalTarget, out io.Writer) (environment.RetrievalResult, error) {
@@ -183,6 +186,9 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 			if target.RelativePath != "docs/report.pdf" || target.Released.Volume != "pvc/pv" ||
 				target.Released.OperationID != "close" || target.Released.MemberID != "exited" {
 				t.Fatalf("worker changed authorized scope: %+v", target)
+			}
+			if cannotStart {
+				return environment.RetrievalResult{Cleanup: "not_started"}, environment.ErrRetainedVolumeUnverified
 			}
 			if _, err := io.WriteString(out, content); err != nil {
 				t.Fatal(err)
@@ -272,6 +278,16 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 		t.Fatalf("unexpected read and cleanup counts: %d %d", reads, cleanupAttempts)
 	}
 	interrupted = false
+	cannotStart = true
+	recoveredLocation, _ := post("recovered", payload, 202)
+	exec(`UPDATE workspace_retrieval_operation SET execution_status = 'running', cleanup_status = 'pending_confirmation'
+ WHERE idempotency_key = 'recovered'`)
+	advance()
+	readResult(recoveredLocation, "failed", "confirmed", false)
+	if err := db.QueryRow("SELECT job_uid FROM workspace_retrieval_operation WHERE idempotency_key = 'recovered'").Scan(&job); err != nil || job != "recovered-reader" {
+		t.Fatalf("lost original cleanup evidence after a retry that did not start: %q (%v)", job, err)
+	}
+	cannotStart = false
 	loseVolume = true
 	lostLocation, _ := post("volume-changed", payload, 202)
 	advance()
@@ -318,7 +334,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	advance()
 	readResult(lockedLocation, "ineligible", "confirmed", false)
 	assertDrained(true)
-	if reads != 4 {
+	if reads != 5 {
 		t.Fatal("destruction-locked request started extraction")
 	}
 

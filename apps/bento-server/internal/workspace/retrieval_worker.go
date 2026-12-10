@@ -153,7 +153,12 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 		return finishRetrieval(ctx, tx, item.id, "cleanup_pending", "pending_confirmation", jobUID, nil)
 	}
 	if runErr != nil || result.Cleanup != "confirmed" {
-		return finishRetrieval(ctx, tx, item.id, "failed", result.Cleanup, jobUID, nil)
+		cleanup := result.Cleanup
+		if cleanup == "not_started" && jobUID != "" {
+			// Recovery confirmed cleanup for the previous Job.
+			cleanup = "confirmed"
+		}
+		return finishRetrieval(ctx, tx, item.id, "failed", cleanup, jobUID, nil)
 	}
 	eligible, err = retrievalStillEligible(ctx, tx, item, target)
 	if err != nil {
