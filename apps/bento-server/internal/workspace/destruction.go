@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,7 +22,14 @@ CREATE TABLE IF NOT EXISTS workspace_destruction_operation (
  confirmation_id text NOT NULL UNIQUE REFERENCES workspace_destruction_confirmation(confirmation_id),
  actor_id text NOT NULL, idempotency_key text NOT NULL, reason text NOT NULL,
  accepted_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);`
+);
+ALTER TABLE workspace_destruction_operation
+ ADD COLUMN IF NOT EXISTS target jsonb,
+ ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ ADD COLUMN IF NOT EXISTS online_deleted_at timestamptz,
+ ADD COLUMN IF NOT EXISTS storage_receipt jsonb;
+CREATE INDEX IF NOT EXISTS workspace_destruction_due ON workspace_destruction_operation(next_attempt_at)
+ WHERE online_deleted_at IS NULL OR storage_receipt IS NULL;`
 
 var errDestructionConflict = errors.New("workspace or confirmation is ineligible for destruction")
 
@@ -35,6 +43,7 @@ type destructionResult struct {
 	WorkspaceState     string `json:"workspaceState"`
 	OnlineDeletion     string `json:"onlineDeletion"`
 	StorageReclamation string `json:"storageReclamation"`
+	CapacityRecovery   string `json:"capacityRecovery"`
 	BackupState        string `json:"backupState"`
 }
 
@@ -42,14 +51,28 @@ func lockedDestruction() destructionResult {
 	return destructionResult{
 		operation:      operation{Kind: "destroy", Status: "accepted"},
 		WorkspaceState: "destruction_locked", OnlineDeletion: "pending_confirmation",
-		StorageReclamation: "pending_confirmation", BackupState: "pending_confirmation",
+		StorageReclamation: "pending_confirmation", CapacityRecovery: "pending_confirmation", BackupState: "pending_confirmation",
 	}
 }
 
 func (s Service) getDestruction(ctx context.Context, id string) (destructionResult, error) {
+	return readDestruction(ctx, s.DB, id)
+}
+
+func readDestruction(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (destructionResult, error) {
 	result := lockedDestruction()
-	err := s.DB.QueryRowContext(ctx, `SELECT operation_id FROM workspace_destruction_operation
- WHERE operation_id = $1`, id).Scan(&result.ID)
+	var deleted, reclaimed bool
+	err := db.QueryRowContext(ctx, `SELECT operation_id, online_deleted_at IS NOT NULL, storage_receipt IS NOT NULL
+ FROM workspace_destruction_operation WHERE operation_id = $1`, id).
+		Scan(&result.ID, &deleted, &reclaimed)
+	if deleted {
+		result.Status, result.WorkspaceState, result.OnlineDeletion = "succeeded", "destroyed", "confirmed"
+	}
+	if reclaimed {
+		result.StorageReclamation = "confirmed"
+	}
 	return result, err
 }
 
@@ -80,7 +103,7 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
 		if oldActor != actor.MemberID || oldKey != key || oldConfirmation != input.ConfirmationID || oldReason != input.Reason {
 			return result, errDestructionConflict
 		}
-		return result, nil
+		return readDestruction(ctx, tx, result.ID)
 	}
 	if !missing(err) {
 		return result, err

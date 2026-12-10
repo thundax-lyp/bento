@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    name: bento-destruction-deleter
+    namespace: bento-sandbox
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-destruction-deleter
+    namespace: bento-sandbox
+rules:
+    - apiGroups: [""]
+      resources: [persistentvolumeclaims]
+      verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-destruction-deleter
+    namespace: bento-sandbox
+subjects:
+    - kind: ServiceAccount
+      name: bento-destruction-deleter
+      namespace: bento-sandbox
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-destruction-deleter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-destruction-consumer-reader
+    namespace: bento-sandbox
+rules:
+    - apiGroups: [""]
+      resources: [pods]
+      verbs: [list]
+    - apiGroups: [batch]
+      resources: [jobs]
+      verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-destruction-consumer-reader
+    namespace: bento-sandbox
+subjects:
+    - kind: ServiceAccount
+      name: bento-provider
+      namespace: bento-sandbox
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-destruction-consumer-reader
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+    name: bento-destruction-evidence
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-destruction-evidence-reader
+    namespace: bento-destruction-evidence
+rules:
+    - apiGroups: [""]
+      resources: [configmaps]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-destruction-evidence-reader
+    namespace: bento-destruction-evidence
+subjects:
+    - kind: ServiceAccount
+      name: bento-provider
+      namespace: bento-sandbox
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-destruction-evidence-reader

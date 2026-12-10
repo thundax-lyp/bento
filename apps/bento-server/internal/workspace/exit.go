@@ -145,25 +145,27 @@ func (s Service) attachExitWorkspace(ctx context.Context, tx *sql.Tx, member, id
 
 func (s Service) getExit(ctx context.Context, id string) (exitResult, error) {
 	result := exitResult{Kind: "exit", Status: "pending_confirmation", WorkspaceState: "closing", MemberState: "revoked"}
-	var hasWorkspace, retained, expired, destructionLocked bool
+	var hasWorkspace, retained, expired, destructionLocked, destroyed bool
 	err := s.DB.QueryRowContext(ctx, `SELECT e.operation_id, e.member_id, m.revoked_at, e.retain_until, e.disconnect_requested_at,
  e.workspace_id IS NOT NULL, COALESCE(w.released AND NOT w.closing AND c.status = 'succeeded'
  AND c.workspace_id = w.workspace_id
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume), false),
- COALESCE(e.retain_until <= now(), false), d.operation_id IS NOT NULL
+ COALESCE(e.retain_until <= now(), false), d.operation_id IS NOT NULL, d.online_deleted_at IS NOT NULL
  FROM workspace_member_exit e JOIN bento_member_revocations m USING (member_id)
  LEFT JOIN default_workspace w ON w.workspace_id = e.workspace_id
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id
  LEFT JOIN workspace_destruction_operation d ON d.workspace_id = w.workspace_id
  WHERE e.operation_id = $1`, id).Scan(&result.ID, &result.MemberID, &result.EffectiveAt, &result.RetainUntil,
-		&result.DisconnectRequestedAt, &hasWorkspace, &retained, &expired, &destructionLocked)
+		&result.DisconnectRequestedAt, &hasWorkspace, &retained, &expired, &destructionLocked, &destroyed)
 	if err != nil {
 		return result, err
 	}
 	switch {
 	case !hasWorkspace:
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "absent", true
+	case destroyed:
+		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "destroyed", retained
 	case destructionLocked:
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "destruction_locked", retained
 	case retained:

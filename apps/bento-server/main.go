@@ -50,7 +50,7 @@ func run() error {
 			return err
 		}
 	}
-	spaces := workspace.Service{DB: db, Provider: cfg.kubernetes, Template: cfg.kubernetes.Template}
+	spaces := workspace.Service{DB: db, Provider: cfg.kubernetes, Template: cfg.kubernetes.Template, Destroyer: cfg.destroyer}
 	handler, err := serverHandler(ctx, cfg, &spaces)
 	if err != nil {
 		return err
@@ -61,6 +61,7 @@ func run() error {
 	go spaces.RunCloseOperations(workerCtx)
 	go spaces.RunReopenOperations(workerCtx)
 	go spaces.RunRetrievalOperations(workerCtx)
+	go spaces.RunDestructionOperations(workerCtx)
 
 	server := http.Server{
 		Addr: cfg.listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second,

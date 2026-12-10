@@ -161,6 +161,9 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 			pvc.Status.Phase != "Bound" || !slices.Contains(pv.Metadata.Finalizers, "external-provisioner.volume.kubernetes.io/finalizer") {
 			return result, errors.New("original binding is not ready for CSI reclamation")
 		}
+		if err := k.confirmNoRetrievalJobs(ctx, claim); err != nil {
+			return result, err
+		}
 		if err := k.confirmNoConsumers(ctx, claim); err != nil {
 			return result, err
 		}
@@ -248,6 +251,57 @@ func (k Kubernetes) confirmNoConsumers(ctx context.Context, claim string) error 
 		for _, volume := range pod.Spec.Volumes {
 			if volume.PersistentVolumeClaim.ClaimName == claim {
 				return errors.New("a Pod still references the original PVC")
+			}
+		}
+	}
+	return nil
+}
+
+type DestructionProvider interface {
+	PrepareDestruction(context.Context, StopTarget, string) (DestructionTarget, error)
+	Destroy(context.Context, DestructionTarget) (DestructionResult, error)
+}
+
+// PrepareDestruction resolves the original CSI identity before the caller
+// persists it. Destroy independently checks the writer release and PVC identity.
+func (d KubernetesDestroyer) PrepareDestruction(ctx context.Context, stopped StopTarget, id string) (DestructionTarget, error) {
+	claim, _, owner := names(stopped.Allocation)
+	claimUID, pv, err := d.Provider.boundVolume(ctx, claim, owner)
+	if err != nil {
+		return DestructionTarget{}, err
+	}
+	if claimUID+"/"+pv.Metadata.UID != stopped.Volume ||
+		pv.Metadata.Name == "" || pv.Spec.CSI.Driver == "" || pv.Spec.CSI.VolumeHandle == "" {
+		return DestructionTarget{}, errors.New("original CSI binding could not be verified")
+	}
+	return DestructionTarget{
+		Released: stopped, OperationID: id, PVName: pv.Metadata.Name,
+		Driver: pv.Spec.CSI.Driver, VolumeHandle: pv.Spec.CSI.VolumeHandle,
+		DSHHome: dshWorkspaceHome, RetrievalsDrained: true,
+	}, nil
+}
+
+// Check the Job templates as well as live Pods. A Job can still create a Pod
+// while no Pod appears in the consumer list.
+func (k Kubernetes) confirmNoRetrievalJobs(ctx context.Context, claim string) error {
+	data, err := k.run(ctx, nil, "get", "jobs", "-o", "json")
+	if err != nil {
+		return err
+	}
+	var jobs struct {
+		Items []struct {
+			Spec struct {
+				Template fields
+			}
+		}
+	}
+	if json.Unmarshal(data, &jobs) != nil || jobs.Items == nil {
+		return errors.New("retrieval Job list is unavailable")
+	}
+	for _, job := range jobs.Items {
+		for _, volume := range job.Spec.Template.Spec.Volumes {
+			if volume.PersistentVolumeClaim.ClaimName == claim {
+				return errors.New("a Job still references the original PVC")
 			}
 		}
 	}
