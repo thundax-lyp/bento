@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	loginCookie   = "__Host-bento-login"
-	sessionCookie = "__Host-bento-session"
-	loginTTL      = 5 * time.Minute
-	sessionTTL    = 8 * time.Hour
+	loginCookie         = "__Host-bento-login"
+	sessionCookie       = "__Host-bento-session"
+	loginTTL            = 5 * time.Minute
+	sessionTTL          = 8 * time.Hour
+	identityUnavailable = "Identity service unavailable. Start a new login and try again."
+	identityTimeout     = 10 * time.Second
 )
 
 type Identity struct{ Issuer, Subject string }
@@ -32,7 +34,7 @@ type loginAttempt struct {
 
 type Auth struct {
 	oauth     oauth2.Config
-	verify    *oidc.IDTokenVerifier
+	verify    func(context.Context, string) (*oidc.IDToken, error)
 	origin    string
 	issuer    string
 	members   map[Identity]string
@@ -55,12 +57,16 @@ func New(ctx context.Context, issuer, clientID, secret, origin string, members m
 	if err != nil {
 		return nil, err
 	}
+	verify, err := newTokenVerifier(ctx, provider, issuer, clientID)
+	if err != nil {
+		return nil, err
+	}
 	if err := bindDirectory(ctx, db, members); err != nil {
 		return nil, err
 	}
 	return &Auth{
 		oauth:  oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: provider.Endpoint(), RedirectURL: origin + "/auth/callback", Scopes: []string{oidc.ScopeOpenID}},
-		verify: provider.Verifier(&oidc.Config{ClientID: clientID}),
+		verify: verify,
 		origin: origin, issuer: issuer, members: maps.Clone(members),
 		attempts: make(map[string]loginAttempt), db: db, onRevoked: onRevoked,
 	}, nil
@@ -91,8 +97,9 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	cookie, err := r.Cookie(loginCookie)
-	state, code := r.FormValue("state"), r.FormValue("code")
-	if err != nil || state == "" || cookie.Value != state || code == "" {
+	query := r.URL.Query()
+	state := query.Get("state")
+	if err != nil || state == "" || cookie.Value != state {
 		http.Error(w, "Invalid login callback", http.StatusBadRequest)
 		return
 	}
@@ -105,15 +112,39 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid login state", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	if upstream := query.Get("error"); upstream != "" {
+		switch upstream {
+		case "server_error", "temporarily_unavailable":
+			http.Error(w, identityUnavailable, http.StatusServiceUnavailable)
+		default:
+			http.Error(w, "Login was not completed. Start a new login.", http.StatusUnauthorized)
+		}
+		return
+	}
+	code := query.Get("code")
+	if code == "" {
+		http.Error(w, "Invalid login callback", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
 	defer cancel()
 	token, err := a.oauth.Exchange(ctx, code, oauth2.VerifierOption(attempt.verifier))
 	if err != nil {
-		http.Error(w, "Login failed", http.StatusUnauthorized)
+		var rejected *oauth2.RetrieveError
+		if errors.As(err, &rejected) && rejected.ErrorCode == "invalid_grant" &&
+			(rejected.Response.StatusCode == http.StatusBadRequest || rejected.Response.StatusCode == http.StatusUnauthorized) {
+			http.Error(w, "Authorization code is invalid or expired. Start a new login.", http.StatusUnauthorized)
+			return
+		}
+		http.Error(w, identityUnavailable, http.StatusServiceUnavailable)
 		return
 	}
 	raw, _ := token.Extra("id_token").(string)
-	id, err := a.verify.Verify(ctx, raw)
+	id, err := a.verify(ctx, raw)
+	if errors.Is(err, errIdentityKeysUnavailable) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		http.Error(w, identityUnavailable, http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil || id.Issuer != a.issuer || id.Subject == "" || id.Nonce != attempt.nonce {
 		http.Error(w, "Invalid identity token", http.StatusUnauthorized)
 		return
