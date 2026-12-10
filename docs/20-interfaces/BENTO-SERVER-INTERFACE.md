@@ -1,6 +1,12 @@
 # Bento Server 接口
 
-状态为 MVP 契约草案，路径和字段待实现。架构与归属见 [Bento Server 设计](../30-designs/BENTO-SERVER-DESIGN.md)。本文维护 Bento 门户、服务和 Provider 之间的接口。
+本文维护 Bento 门户、服务和 Provider 之间的 MVP 接口契约。当前 HTTP 入口由 [Bento Server](../../apps/bento-server/main.go) 装配。组件与数据归属见 [Bento Server 设计](../30-designs/BENTO-SERVER-DESIGN.md)，实现状态、适用的验收环境和证据见 [当前 Readiness](../40-readiness/CURRENT-READINESS.md)。
+
+## 公共约定
+
+门户请求使用当前 Bento 登录会话，环境域名使用由该登录会话派生的环境会话。使用 Cookie 的变更请求校验来源并防护 CSRF。入口凭据只供 Bento 兑换，兑换时复核成员授权、环境就绪和原绑定，成功后跳转到不含凭据的地址。
+
+生命周期操作的 `202` 表示受理。调用方按相应接口约定查询操作状态和最终结果；结果未知时保留原操作，后续重投使用原幂等键及同一请求语义。
 
 ## 门户与环境入口
 
@@ -14,8 +20,6 @@
 | 环境域名上的应用请求                           | 校验环境与用户授权，按服务端绑定连接原生 DSH Web。转发应用 HTTP 响应、SSE 和 WebSocket。         |
 
 登录尝试在 PostgreSQL 中保存 5 分钟，由同一发行方、OIDC 客户端与回调地址的 Bento 副本共享。回调先核对当前浏览器的登录 Cookie，再原子消费未过期的 state，随后才交换授权码。回调以 `400` 拒绝无效、过期或已消费的 state，以 `401` 提示授权码失效，以 `403` 提示成员准入要求，以 `503` 提示身份服务或登录状态存储暂不可用。失败应答不写入会话 Cookie 或重定向到门户。从 `/login` 可发起新尝试。
-
-门户和环境入口分别使用各自主机的 Cookie。使用 Cookie 的变更请求校验来源并防护 CSRF。入口凭据只供 Bento 兑换，校验环境仍就绪、未撤权且绑定一致，兑换后跳转到不含凭据的地址。
 
 环境入口还按沙盒固定版本支持的启动认证流程建立 DSH Web 会话。Gateway 使用受信绑定中的 DSH 启动凭据发起认证，将对应的 DSH 会话 Cookie 返回到环境域名，避免把启动凭据转给浏览器或写入日志。仅在 DSH 启动认证成功后引导用户进入根路径。DSH HTTP 和长连接继续由 Gateway 按环境会话授权。实际 Cookie 和浏览器行为以固定版本的反向代理验证为准。
 
@@ -94,13 +98,14 @@ Workspace 文件系统空间耗尽时导入返回 507 `workspace_storage_full`�
 
 ## Provider 调用边界
 
-| 调用          | 入参                                  | 结果                                                                 |
-| ------------- | ------------------------------------- | -------------------------------------------------------------------- |
-| `Ensure`      | 分配键、模板版本和 Workspace 存储绑定 | 返回原有或新建的实例引用、受理或观测状态。                           |
-| `Inspect`     | 分配键或已保存的实例引用              | 返回实例身份、存储绑定、实际挂载、应用就绪与用于判断旧写入权的观测。 |
-| `DialService` | 已验证的实例引用与模板允许的服务名    | 返回连接或明确的不可用错误。                                         |
-| `Release`     | 已验证的实例引用                      | 返回受理、确认释放或结果待确认。                                     |
+当前 Kubernetes 实现通过 Go 进程内接口接入 Workspace 服务。分配、关停、重开分别由 [Provider](../../apps/bento-server/internal/environment/provider.go)、[StopProvider](../../apps/bento-server/internal/environment/stop.go) 和 [ReopenProvider](../../apps/bento-server/internal/environment/reopen.go) 定义。Workspace 服务按已持久化的归属、操作和绑定构造入参。
 
-Provider 契约在 Go 进程内使用。MVP 可用保留 Workspace 的计算释放实现停止。重新打开沿用原 Workspace 绑定创建或恢复环境。应用文件上传、会话和对话继续由 DSH Web 处理。
+| 调用                 | 入参                                                           | 结果与重试                                                                                                                                        |
+| -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Ensure`             | 原 `Allocation`，含 Workspace、成员、分配键和模板              | 返回错误或完成本次调用。调用成功后由 `Inspect` 确认实际绑定与就绪。按原分配键幂等调用。                                                           |
+| `Inspect`            | 原 `Allocation`                                                | 返回实例、绑定版本、原卷、实际挂载卷、应用就绪和访问目标，或返回错误。绑定不符时不得开放访问。                                                    |
+| `InspectStopBinding` | 原 `Allocation`                                                | 在关停对账中识别可能仍持有写入权的原实例。可在应用不可达时核对写入绑定。                                                                          |
+| `Stop`               | 已持久化的 `StopTarget`，含原分配、操作 ID、实例、绑定版本和卷 | 停止和释放共用此入口。调用前先关闭访问，重试沿用原目标。按原写入端和原卷的可信证据返回 `pending_confirmation` 或 `released`，调用也可能返回错误。 |
+| `Reopen`             | `ReopenTarget`，含原释放目标、新操作 ID 和预留的写入世代       | 用原目标重试，返回观测或错误。只有确认观测匹配预留，并持久化新绑定后才发布入口。                                                                  |
 
-`Inspect` 的观测须能关联原实例和卷。写入权证据不足时明确返回未知，`Release` 的受理或成功回执本身不证明卷已隔离。证据来源与字段待固定 Agent Sandbox 及存储实现后验证。
+Gateway 使用复核后的绑定连接 DSH 私网地址。应用连接、门户凭据兑换与 DSH 启动认证按 [门户与环境入口](#门户与环境入口) 执行。Kubernetes 取证边界见 [写入权回收判定](../30-designs/BENTO-SERVER-DESIGN.md#写入权回收判定)。E2B 和 OpenShell 的接入方案及验证条件见 [整体设计](../30-designs/BENTO-DESIGN.md#交付与后端准入)。
