@@ -211,7 +211,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BEN-A01 登录和分配          | 受邀账号准入、未获准账号拒绝、双账号分别绑定 Workspace/PVC/实例、登出旧会话失效且重登找回原 Workspace。            | 部分实现 | **受阻**。隔离双集群已验证准入、双账号分配及重登原绑定复用。目标双集群的身份、PVC 和实例仍待取证。                                                                                                       |
 | BEN-A01 原生 DSH Web 和隔离 | 从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。                           | 部分实现 | **受阻**。隔离 HTTPS Ingress 已通过双账号原生 DSH 对话、跨账号拒绝与登出断连。目标入口、模型和长连接仍待验收。                                                                                           |
-| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。隔离 K3s 与 Chromium 已联合验证原卷重挂、旧写入权回收和两条原路径读回。目标集群网络、权限与 CSI 观察器仍待验。                                                                                 |
+| BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。隔离双集群经 HTTPS Ingress 和 OIDC 验证两条重开路径、原卷与摘要一致、旧写入权回收和邻居持续访问。核准目标的网络、权限和 CSI 观察器仍待验。                                                     |
 | BEN-A02 小规模导入边界      | 核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。                                      | 部分实现 | **受阻**。已在固定版沙盒验证 256 KiB、1 MiB、一次在途及重名保护，待目标 CSI 与完整部署复验。                                                                                                             |
 | BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 部分实现 | **受阻**。隔离 HTTPS、PostgreSQL 和 K3s 已验证授权受理、重投、超期拒绝、原 PVC 私有提取及 Job 清理审计。运营对外交付、目标连接关闭仍待验。                                                               |
 | BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 部分实现 | **受阻**。隔离 HTTPS 已验证申请到锁定、重开及取回拒绝。隔离 K3s 的持久工作器已按原操作删除原卷，HTTPS 分别确认在线删除和 CSI 回收，另一账号文件可读。真实 DSH 数据、取回后联合销毁、实际容量及备份待验。 |
@@ -256,7 +256,11 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 ### BEN-A02 双集群 HTTPS 正常路径复测
 
-从 #40 的部署方式启动平台集群的 Bento Server、HTTPS Ingress、OIDC 和 PostgreSQL。门户与环境通配域共用 HTTPS 站点。沙盒集群使用带 PDF 导入扩展的 DSH 镜像、Agent Sandbox、RWOP CSI 和该运行时与 CSI 对应的可信观察器。Server 的 `BENTO_FENCE_EVIDENCE_NAMESPACE` 指向回执命名空间。隔离 HostPath 的观察器由节点侧运行，根据原关停操作的绑定提交 CRI 和 CSI 观测。模型替身可提供固定 Messages 流式响应。PDF 导入与 DSH 文件 RPC 不调用模型。
+2026-12-10，Server 基线 `b84d3dc` 在两套隔离 K3s `v1.34.1+k3s1` 上通过 18 项检查。平台使用 Traefik 3.3.6、Keycloak 26.8.2 与 PostgreSQL 17，沙盒使用 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 与 DSH `0.2.2-rc.5`。Chromium 经实际 HTTPS 入口登录并导入 327 字节 PDF。上传回执与三次 DSH 原路径读回的 SHA-256 均为 `601c3f264e8f0aadddc14157a704bbeaaa5fd4db55467ea9cd0a07e14eb622c6`。
+
+两次关停均关闭旧应用 WebSocket，拒绝旧票据和旧会话。重开前分别复核原 Pod 的 CRI 停止与 CSI 卸载回执。三次 Pod UID 不同，PVC/PV UID 保持 `24869a09-d78a-44fe-a193-3c4c0a73754c` 和 `1b7ed39c-5a22-4c62-8a88-ab54472b33eb`。两次关闭后和重开后，Bob 的原绑定保持，浏览器访问为 200，原 WebSocket 保持连接。PostgreSQL 读回与浏览器和沙盒取证一致。观察身份可读取绑定与回执，尝试修改回执、读取 Secret 和执行 Pod 命令均被拒绝。此处结果覆盖上述隔离配置，核准目标的 HTTPS、OIDC、网络和 CSI 仍待验。 [PR #44](https://github.com/thundax-lyp/bento/pull/44)
+
+从 #40 的部署方式启动平台集群的 Bento Server、HTTPS Ingress、OIDC 和 PostgreSQL。门户与环境通配域共用 HTTPS 站点。Server 容器的运行身份需要能够通过指定 `kubectl` 和 Provider kubeconfig 访问沙盒 API。隔离部署使用 K3s 自带的 `kubectl` 时，为非 root 进程提供可写的初始化目录。沙盒集群使用带 PDF 导入扩展的 DSH 镜像、Agent Sandbox、RWOP CSI 和该运行时与 CSI 对应的可信观察器。Server 的 `BENTO_FENCE_EVIDENCE_NAMESPACE` 指向回执命名空间。隔离 HostPath 的[节点观察器](../../apps/bento-server/cmd/hostpath-fence/main.go)从标准输入接收原关停操作绑定，在原节点检查 CRI 和 CSI 后发布回执。模型替身可提供固定 Messages 流式响应。PDF 导入与 DSH 文件 RPC 不调用模型。
 
 1. 在沙盒集群以显式 kubeconfig 和 context 部署 `kubectl apply -k deploy/kubernetes/acceptance` 和 `kubectl apply -f deploy/kubernetes/acceptance/fence-reader.yaml`。示例使用 `bento-sandbox` 和 `bento-fence`。为 `ben-a01-observer` 签发短期只读 kubeconfig，用它配置 [Kubernetes 观察命令](../../scripts/acceptance/ben-a02-kubernetes.example.json)。浏览器观察身份只读取绑定和回执，回执写入使用节点观察器的独立身份。
 2. 将 [浏览器配置](../../scripts/acceptance/ben-a02-normal-path.example.json) 复制到仓库外，填写证书受信的 HTTPS 入口、两位专用已准入成员和不超过 64 KiB 的测试 PDF。账号密码从环境变量读取。`isolated: true` 标记隔离环境。核准目标使用 `isolated: false`。
