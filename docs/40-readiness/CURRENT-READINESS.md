@@ -163,7 +163,7 @@
 | BEN-10-04  | 删除超时或局部完成 | P03                           | 部分实现 | 受阻     |
 | BEN-10-05  | 备份仍在保留期     | P03                           | 待实现   | 受阻     |
 
-2026-12-09，基于 `89d0d25` 的 [Provider 销毁测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在独立 K3s v1.34.1 命名空间使用 CSI HostPath v1.17.1 验证。删除前核对原卷上的 Workspace 文件和 DSH 历史、附件与配置测试文件，删除后确认原 PVC/PV 和 CSI 后端目录消失，另一账号仍能读回对照文件。未确认写入权回收、取回未清理、有 Pod 引用、绑定或路径不符、同名换卷及 Retain 策略均被拒绝。PVC 已提交删除但仍存在时，重试保持待确认。运营确认与锁定、真实 DSH 数据、目标双集群、容量计量和备份仍待验。
+2026-12-09，基于 `89d0d25` 的 [Provider 销毁测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在独立 K3s v1.34.1 命名空间使用 CSI HostPath v1.17.1 验证。删除前核对原卷上的 Workspace 文件和 DSH 历史、附件与配置测试文件，删除后确认原 PVC/PV 和 CSI 后端目录消失，另一账号仍能读回对照文件。未确认写入权回收、取回未清理、有 Pod 引用、绑定或路径不符、同名换卷及 Retain 策略均被拒绝。PVC 已提交删除但仍存在时，重试保持待确认。真实 DSH 数据、目标双集群、容量计量和备份仍待验。
 
 2026-12-09，基于 `8338168` 的 [删除对账测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在隔离 K3s v1.34.1 与 CSI HostPath v1.17.1 通过。TLS 代理分别在请求转发前和收到真实 Kubernetes DELETE 成功响应后断开，重试保持原操作和 UID，删除中及对象消失后未再发起 DELETE。原 PVC/PV 消失但后端观测超时时保持待确认。原数据目录缺失和 CSI DeleteVolume 成功分别确认在线删除和存储资源回收。同名新卷与第二账号文件保留。模拟计量证据验证重复对账的容量去重键一致，实际入账、容量计量、备份和目标环境待验。
 
@@ -205,8 +205,8 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | BEN-A01 原生 DSH Web 和隔离 | 从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。                           | 部分实现 | **受阻**。隔离浏览器已通过原生 DSH 对话、跨账号拒绝与登出断连。仍缺目标双集群的浏览器和长连接验收。                                              |
 | BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。隔离 K3s 与 Chromium 已联合验证原卷重挂、旧写入权回收和两条原路径读回。目标集群网络、权限与 CSI 观察器仍待验。                         |
 | BEN-A02 小规模导入边界      | 核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。                                      | 部分实现 | **受阻**。已在固定版沙盒验证 256 KiB、1 MiB、一次在途及重名保护，待目标 CSI 与完整部署复验。                                                     |
-| BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 部分实现 | **受阻**。隔离环境已分别验证退出到保留及原卷只读取回。仍缺目标环境的授权交付、连接关闭与审计验收。                                               |
-| BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 部分实现 | **受阻**。隔离 HTTP 已验证成员申请。隔离 K3s 已验证原卷和测试数据处置及另一账号读回。运营确认、锁、真实 DSH 数据、容量及备份待验。               |
+| BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 部分实现 | **受阻**。隔离 HTTPS 和 PostgreSQL 已验证授权取回受理、重投与超期拒绝。原卷只读取回已单独取证，授权交付、目标连接关闭及审计仍待验。              |
+| BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 部分实现 | **受阻**。隔离 HTTPS 已验证申请到锁定、重开及取回拒绝。隔离 K3s 已验证原卷处置和另一账号读回。真实 DSH 数据、容量及备份待验。                    |
 
 ### BEN-A01 隔离浏览器取证
 
@@ -274,9 +274,23 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 节点观察器确认原写入端停止及原卷卸载后，运营查询显示保留，原 PVC/PV 和测试文件仍在。45 秒测试保留期到期后隐藏取回渠道，身份继续保持撤销。PostgreSQL 竞态测试和 Gateway WebSocket 测试还覆盖在途重开保持关闭、同进程连接取消及隔离。目标环境的跨副本断连、授权取回交付与销毁仍待验收。 [退出测试](../../apps/bento-server/internal/workspace/exit_test.go) · [Gateway 测试](../../apps/bento-server/internal/gateway/gateway_test.go)
 
+### BEN-A03 授权取回 HTTP 受理
+
+2026-12-10，在隔离 PostgreSQL 17.4 上，经 HTTPS 路由与 Bento 会话 Cookie 受理运营工单，返回持久操作 ID 和 `202`，可按 `Location` 回读。相同请求复用原回执，同键更改路径返回 `409`。普通成员、跨来源、过期、未确认释放、错绑及已有销毁操作均被拒。数据库回读验证工单、领取人核验引用、路径、原因、操作者、时间及原退出、释放操作和卷引用，HTTP 回执只含状态字段。
+
+本轮使用预置会话、退出记录、销毁操作测试表和 Provider 替身。目标环境的工单核验、真实销毁受理联调、取回执行、文件交付、临时任务清理与拒绝审计仍待验。 [HTTPS 验证](../../apps/bento-server/internal/workspace/retrieval_test.go)
+
 ### BEN-A03 成员登记销毁申请
 
-2026-12-10，在隔离 PostgreSQL 17.7 与 HTTPS 路由测试中，通过实际 Bento 会话 Cookie 提交申请，收到 `201` 并按 `Location` 回读同一申请。数据库保存会话对应的申请人和原因。相同键与原因重投仍返回原申请，异因重投返回 `409`；另一成员的提交与查询返回 `404`，跨来源提交返回 `403`，撤权会话返回 `401`。登记后原 Workspace 的摘要与就绪绑定保持一致。验证使用预置会话和模拟就绪 Provider，目标环境中的 OIDC 登录、DSH 访问和运营销毁流程仍待联调。 [HTTP 验证](../../apps/bento-server/internal/workspace/destruction_request_test.go)
+2026-12-10，在隔离 PostgreSQL 17.7 与 HTTPS 路由测试中，通过实际 Bento 会话 Cookie 提交申请，收到 `201` 并按 `Location` 回读同一申请。数据库保存会话对应的申请人和原因。相同键与原因重投仍返回原申请，异因重投返回 `409`；另一成员的提交与查询返回 `404`，跨来源提交返回 `403`，撤权会话返回 `401`。登记后原 Workspace 的摘要与就绪绑定保持一致。验证使用预置会话和模拟就绪 Provider，目标环境中的 OIDC 登录、DSH 访问和销毁受理仍待联调。 [HTTP 验证](../../apps/bento-server/internal/workspace/destruction_request_test.go)
+
+### BEN-A03 运营销毁确认
+
+2026-12-10，在隔离 PostgreSQL 17.12 和 HTTPS 路由上，通过成员申请进入可信运营确认并收到 `201`。回读确认人、申请、所有者、原绑定、处置范围、备份规则和 5 分钟有效期。普通成员、跨来源、撤权会话、错误归属、其他 Workspace 的申请、缺绑定及不符的处置规则均被拒绝。确认后原 Workspace 仍可就绪访问。验证使用预置会话和模拟就绪 Provider。确认消费、销毁受理与锁定、CSI 和实际备份处置留待端到端验收。 [HTTPS 验证](../../apps/bento-server/internal/workspace/destruction_request_test.go)
+
+### BEN-A03 销毁受理与锁定
+
+2026-12-10，在隔离 PostgreSQL 17.12 与真实 HTTPS 连接上，用预置 Bento 会话提交成员申请、运营确认和退出，模拟 Provider 确认原计算已释放。运营受理返回 `202`，操作记录消费确认并持久锁定原 Workspace。运营通过 `Location` 回读同一操作，原请求在确认过期后重投仍返回原操作。过期未用确认、错 Workspace、绑定变化、改参重投和未授权请求均被拒绝。运营退出查询显示锁定并收起取回渠道，恢复成员资格后重开和 Gateway 就绪检查仍被拒绝。在线删除、容量回收及备份状态均为待确认。合入取回入口后复验，锁定后的新请求和旧请求重投均返回 `409`，两者均未调用原卷验证器。双集群联调及实际数据处置仍待完成。 [销毁 HTTPS 验证](../../apps/bento-server/internal/workspace/destruction_request_test.go) · [取回联验](../../apps/bento-server/internal/workspace/retrieval_test.go)
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **0/3 通过**。上表六行用于定位缺口。
 

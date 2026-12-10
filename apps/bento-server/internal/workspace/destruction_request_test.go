@@ -1,14 +1,18 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
@@ -45,12 +49,16 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	}
 
 	binding := environment.Binding{Instance: "pod", Version: "version", Target: "http://pod", AppURL: "https://alice.example"}
-	service := Service{DB: db, Operators: map[string]bool{"operator": true}, Provider: &exitInitialProvider{
+	service := Service{DB: db, ExitSession: identity.FromRequest, Operators: map[string]bool{"operator": true}, Provider: &exitInitialProvider{
 		observation: environment.Observation{
 			Allocation: environment.Allocation{WorkspaceID: "alice-work", MemberID: "alice", Key: "alice-key", Template: "v1"},
 			Binding:    binding, Volume: "original", MountedVolume: "original", DSHReady: true,
 		},
 	}}
+	service.Retention = time.Hour
+	service.KnownMember = func(_ context.Context, _ *sql.Tx, member string) (bool, error) {
+		return member == "alice", nil
+	}
 	service.Register(mux, func(r *http.Request) (string, bool) {
 		session, ok := identity.FromRequest(r)
 		return session.MemberID, ok
@@ -111,11 +119,42 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("GET", location, "bob", "", "", "", 404)
 	send("GET", strings.Replace(location, "alice-work", "bob-work", 1), "alice", "", "", "", 404)
 	send("GET", location, "", "", "", "", 401)
-	send("POST", "/api/v1/ops/workspaces/alice-work/destroy", "alice", portal.URL, "key", reason, 404)
+	send("POST", "/api/v1/ops/workspaces/alice-work/destroy", "alice", portal.URL, "key", reason, 403)
+
+	const confirmations = "/api/v1/ops/workspaces/alice-work/destruction-confirmations"
+	input := fmt.Sprintf(`{"requestId":%q,"memberId":"alice","scope":"workspace_and_dsh","backupPolicy":"retain_separately"}`, stored.ID)
+	send("POST", confirmations, "", portal.URL, "", input, 401)
+	send("POST", confirmations, "alice", portal.URL, "", input, 403)
+	send("POST", confirmations, "operator", "https://foreign.example", "", input, 403)
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, "retain_separately", "delete", 1), 400)
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, "workspace_and_dsh", "workspace_only", 1), 400)
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, "alice", "bob", 1), 404)
+	send("POST", strings.Replace(confirmations, "alice-work", "bob-work", 1), "operator", portal.URL, "", input, 404)
+	bobLocation, _ := send("POST", "/api/v1/workspaces/bob-work/destruction-requests", "bob", portal.URL, "bob-key", reason, 201)
+	bobRequest := bobLocation[strings.LastIndex(bobLocation, "/")+1:]
+	send("POST", confirmations, "operator", portal.URL, "", strings.Replace(input, stored.ID, bobRequest, 1), 404)
+	bobInput := strings.Replace(strings.Replace(input, stored.ID, bobRequest, 1), "alice", "bob", 1)
+	send("POST", strings.Replace(confirmations, "alice-work", "bob-work", 1), "operator", portal.URL, "", bobInput, 409)
+	_, confirmationBody := send("POST", confirmations, "operator", portal.URL, "", input, 201)
+	var confirmation destructionConfirmation
+	if err := json.Unmarshal([]byte(confirmationBody), &confirmation); err != nil || confirmation.ID == "" ||
+		!confirmation.ExpiresAt.After(time.Now()) || strings.Contains(confirmationBody, "original") {
+		t.Fatalf("unexpected confirmation: %s (%v)", confirmationBody, err)
+	}
+	var persisted bool
+	if err := db.QueryRow(`SELECT count(*) = 1 AND bool_and(confirmation_id = $1 AND request_id = $2
+ AND workspace_id = 'alice-work' AND member_id = 'alice' AND actor_id = 'operator'
+ AND allocation_key = 'alice-key' AND template = 'v1' AND instance = 'pod'
+ AND binding_version = 'version' AND volume = 'original'
+ AND scope = 'workspace_and_dsh' AND backup_policy = 'retain_separately'
+ AND expires_at = $3 AND expires_at = created_at + interval '5 minutes')
+ FROM workspace_destruction_confirmation`, confirmation.ID, stored.ID, confirmation.ExpiresAt).Scan(&persisted); err != nil || !persisted {
+		t.Fatalf("unexpected persisted confirmation: matches=%v err=%v", persisted, err)
+	}
 
 	var records int
 	var applicant, storedReason string
-	if err := db.QueryRow(`SELECT count(*), min(applicant_id), min(reason) FROM workspace_destruction_request`).
+	if err := db.QueryRow(`SELECT count(*), min(applicant_id), min(reason) FROM workspace_destruction_request WHERE workspace_id = 'alice-work'`).
 		Scan(&records, &applicant, &storedReason); err != nil || records != 1 || applicant != "alice" || storedReason != stored.Reason {
 		t.Fatalf("unexpected persisted requests: %d %q %q (%v)", records, applicant, storedReason, err)
 	}
@@ -125,9 +164,91 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	if got, ready := service.Ready(t.Context(), "alice", "alice-work"); !ready || got != binding {
 		t.Fatalf("original workspace binding is unavailable: %+v", got)
 	}
-	if _, err := db.Exec(`INSERT INTO bento_member_revocations (member_id, revoked_at) VALUES ('alice', now())`); err != nil {
+	const destroy = "/api/v1/ops/workspaces/alice-work/destroy"
+	destroyBody := fmt.Sprintf(`{"confirmationId":%q,"reason":"retire old data"}`, confirmation.ID)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("POST", destroy, "", portal.URL, "destroy", destroyBody, 401)
+	send("POST", destroy, "alice", portal.URL, "destroy", destroyBody, 403)
+	send("POST", destroy, "operator", "https://foreign.example", "destroy", destroyBody, 403)
+	send("POST", destroy, "operator", portal.URL, "", destroyBody, 400)
+	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409) // still writable
+
+	exitLocation, _ := send("POST", "/api/v1/ops/members/alice/exit", "operator", portal.URL, "exit", reason, 202)
+	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409) // release pending
+	if err := service.advanceClose(t.Context(), stopFunc(func(_ context.Context, target environment.StopTarget) (environment.StopState, error) {
+		if target.WorkspaceID != "alice-work" || target.Volume != "original" {
+			t.Fatalf("stop targeted the wrong binding: %+v", target)
+		}
+		return environment.StopReleased, nil
+	}), time.Second); err != nil {
 		t.Fatal(err)
 	}
+	_, retained := send("GET", exitLocation, "operator", "", "", "", 200)
+	if !strings.Contains(retained, `"retrievalChannel":"organization_ticket"`) {
+		t.Fatalf("release did not establish retention: %s", retained)
+	}
+
+	send("POST", strings.Replace(destroy, "alice-work", "bob-work", 1), "operator", portal.URL, "destroy", destroyBody, 409)
+	exec("UPDATE workspace_destruction_confirmation SET expires_at = now() - interval '1 second' WHERE confirmation_id = $1", confirmation.ID)
+	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409)
+	_, renewed := send("POST", confirmations, "operator", portal.URL, "", input, 201)
+	var active destructionConfirmation
+	if err := json.Unmarshal([]byte(renewed), &active); err != nil || active.ID == "" {
+		t.Fatalf("invalid renewed confirmation: %s (%v)", renewed, err)
+	}
+	destroyBody = strings.Replace(destroyBody, confirmation.ID, active.ID, 1)
+	exec("UPDATE default_workspace SET version = 'new-binding' WHERE workspace_id = 'alice-work'")
+	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409)
+	exec("UPDATE default_workspace SET version = 'version' WHERE workspace_id = 'alice-work'")
+
+	operationLocation, accepted := send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 202)
+	var operation destructionResult
+	if err := json.Unmarshal([]byte(accepted), &operation); err != nil ||
+		operation.ID == "" || operationLocation != "/api/v1/operations/"+operation.ID ||
+		operation.Kind != "destroy" || operation.Status != "accepted" || operation.WorkspaceState != "destruction_locked" ||
+		operation.OnlineDeletion != "pending_confirmation" || operation.StorageReclamation != "pending_confirmation" ||
+		operation.BackupState != "pending_confirmation" {
+		t.Fatalf("invalid destruction operation: %s (%v)", accepted, err)
+	}
+	if _, read := send("GET", operationLocation, "operator", "", "", "", 200); read != accepted {
+		t.Fatalf("query changed the operation: %s", read)
+	}
+	send("GET", operationLocation, "bob", "", "", "", 404)
+	send("GET", operationLocation, "", "", "", "", 401)
+	_, locked := send("GET", exitLocation, "operator", "", "", "", 200)
+	if !strings.Contains(locked, `"workspaceState":"destruction_locked"`) || strings.Contains(locked, "retrievalChannel") {
+		t.Fatalf("locked workspace still advertises retrieval: %s", locked)
+	}
+	exec("UPDATE workspace_destruction_confirmation SET expires_at = now() - interval '1 second' WHERE confirmation_id = $1", active.ID)
+	if loc, replay := send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 202); loc != operationLocation || replay != accepted {
+		t.Fatalf("retry changed the accepted operation: %s %s", loc, replay)
+	}
+	send("POST", destroy, "operator", portal.URL, "other-key", destroyBody, 409)
+	send("POST", destroy, "operator", portal.URL, "destroy", strings.Replace(destroyBody, "old", "other", 1), 409)
+	if err := db.QueryRow(`SELECT count(*) = 1 AND bool_and(d.confirmation_id = $1
+ AND d.actor_id = 'operator' AND w.volume = 'original' AND w.version = 'version')
+ FROM workspace_destruction_operation d JOIN default_workspace w USING (workspace_id)`, active.ID).
+		Scan(&persisted); err != nil || !persisted {
+		t.Fatalf("unexpected persisted operation or binding: %v (%v)", persisted, err)
+	}
+
+	// Restore membership in the test to distinguish the durable lock from revocation.
+	exec("DELETE FROM workspace_member_exit WHERE member_id = 'alice'; DELETE FROM bento_member_revocations WHERE member_id = 'alice'")
+	if _, err := service.acceptOpen(t.Context(), "alice", "reopen"); !errors.Is(err, errReopenConflict) {
+		t.Fatalf("destruction lock allowed reopen: %v", err)
+	}
+	if _, ready := service.Ready(t.Context(), "alice", "alice-work"); ready {
+		t.Fatal("destruction lock allowed gateway access")
+	}
+	exec("INSERT INTO bento_member_revocations (member_id, revoked_at) VALUES ('operator', now())")
+	send("POST", confirmations, "operator", portal.URL, "", input, 401)
+	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 401)
+	send("GET", operationLocation, "operator", "", "", "", 401)
 	send("POST", requests, "alice", portal.URL, "new-key", reason, 401)
 	send("GET", location, "alice", "", "", "", 401)
 }

@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS workspace_destruction_request (
  applicant_id text NOT NULL, reason text NOT NULL, idempotency_key text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (workspace_id, applicant_id, idempotency_key)
-);`
+);` + destructionConfirmationSchema + retrievalSchema + destructionSchema
 
 type Service struct {
 	DB             *sql.DB
@@ -88,20 +88,23 @@ type Service struct {
 	KnownMember    func(context.Context, *sql.Tx, string) (bool, error)
 	Operators      map[string]bool
 	Retention      time.Duration
+	VerifyRetained func(context.Context, environment.StopTarget) error
 }
 
 type record struct {
 	environment.Allocation
-	operationID                       string
-	closing, released                 bool
-	volume, instance, version, target sql.NullString
+	operationID                          string
+	closing, released, destructionLocked bool
+	volume, instance, version, target    sql.NullString
 }
 
 func (s Service) load(ctx context.Context, member string) (r record, err error) {
 	r.MemberID = member
 	err = s.DB.QueryRowContext(ctx, `SELECT workspace_id, operation_id, allocation_key,
- template, volume, instance, version, target, closing, released FROM default_workspace WHERE member_id = $1`, member).
-		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released)
+ template, volume, instance, version, target, closing, released,
+ EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = w.workspace_id)
+ FROM default_workspace w WHERE member_id = $1`, member).
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.destructionLocked)
 	return
 }
 
@@ -128,7 +131,7 @@ func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) {
 }
 
 func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {
-	if r.closing || r.released {
+	if r.closing || r.released || r.destructionLocked {
 		return environment.Binding{}, false
 	}
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
@@ -145,7 +148,7 @@ func (s Service) observe(ctx context.Context, r record) (environment.Binding, bo
 	}
 	// Inspect can overlap a close; use the current persisted state to authorize access.
 	r, err = s.load(ctx, r.MemberID)
-	if err != nil || r.closing || r.released || r.Allocation != o.Allocation || r.volume.String != o.Volume || r.instance.String != o.Instance ||
+	if err != nil || r.closing || r.released || r.destructionLocked || r.Allocation != o.Allocation || r.volume.String != o.Volume || r.instance.String != o.Instance ||
 		r.version.String != o.Version || r.target.String != o.Target {
 		return environment.Binding{}, false
 	}

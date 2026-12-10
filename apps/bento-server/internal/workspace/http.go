@@ -32,12 +32,30 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		op := req.PathValue("operationId")
 		if op != "" {
 			if s.Operators[id] {
+				destroyed, err := s.getDestruction(ctx, op)
+				if !missing(err) {
+					if err != nil {
+						w.WriteHeader(http.StatusServiceUnavailable)
+					} else {
+						writeDestruction(w, http.StatusOK, destroyed)
+					}
+					return
+				}
 				exited, err := s.getExit(ctx, op)
 				if !missing(err) {
 					if err != nil {
 						w.WriteHeader(http.StatusServiceUnavailable)
 					} else {
 						writeExit(w, http.StatusOK, exited)
+					}
+					return
+				}
+				retrieval, err := s.getRetrieval(ctx, op)
+				if !missing(err) {
+					if err != nil {
+						w.WriteHeader(http.StatusServiceUnavailable)
+					} else {
+						writeRetrieval(w, http.StatusOK, retrieval)
 					}
 					return
 				}
@@ -102,6 +120,9 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			} else if ready {
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
 			}
+			if r.destructionLocked {
+				state.WorkspaceState = "destruction_locked"
+			}
 			body = state
 			if op != "" {
 				progress := "pending_confirmation"
@@ -115,7 +136,10 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	mux.Handle("POST /api/v1/ops/members/{memberId}/exit", csrf.Handler(http.HandlerFunc(s.exitHandler)))
+	mux.Handle("POST /api/v1/ops/workspaces/{workspaceId}/retrievals", csrf.Handler(http.HandlerFunc(s.retrievalHandler)))
 	mux.Handle("POST "+destructionRequestsPath, csrf.Handler(s.destructionRequestHandler(member)))
+	mux.Handle("POST "+destructionPath, csrf.Handler(http.HandlerFunc(s.destructionHandler)))
+	mux.Handle("POST "+destructionConfirmationsPath, csrf.Handler(http.HandlerFunc(s.destructionConfirmationHandler)))
 	mux.Handle("GET "+destructionRequestsPath+"/{requestId}", s.destructionRequestHandler(member))
 	mux.HandleFunc("GET "+base, handle)
 	mux.Handle("POST "+base+"/open", csrf.Handler(http.HandlerFunc(handle)))
