@@ -36,7 +36,9 @@ function showFailure(stage) {
   failure = Object.hasOwn(recovery, stage) && recovery[stage];
   if (failure) status.textContent = failure;
 }
+const bindingPending = "Workspace 绑定待核对，暂时无法访问或处置。";
 function preparationMessage(phase) {
+  if (phase === "checking_binding") return bindingPending;
   return phase === "checking_runtime" ? "正在确认 Workspace 挂载和 DSH 就绪" : "Workspace 创建结果待确认";
 }
 function controls() {
@@ -65,7 +67,7 @@ function show(value) {
   const closed = workspace.environmentState === "released";
   if (!ready) closeKeys.clear();
   status.textContent = closing ? `正在确认 Workspace ${action}` :
-    closed ? `Workspace 已${action}，原文件保留` : operation ? preparationMessage(workspace.preparationPhase) : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
+    closed ? `Workspace 已${action}，原文件保留` : workspace.environmentState === "binding_pending_confirmation" ? bindingPending : operation ? preparationMessage(workspace.preparationPhase) : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
   showFailure(workspace.failureStage);
   controls();
@@ -117,6 +119,10 @@ open.onclick = async () => {
         return;
       }
       phase = result.preparationPhase;
+      if (phase === "checking_binding") {
+        await refresh();
+        return;
+      }
       status.textContent = preparationMessage(phase);
       await new Promise(resolve => setTimeout(resolve, 2000));
     }

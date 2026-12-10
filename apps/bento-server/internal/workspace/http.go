@@ -118,8 +118,8 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			http.NotFound(w, req)
 			return
 		case err == nil:
-			binding, ready, stage, checkingRuntime := s.inspect(ctx, r)
-			initializing := !ready && !r.instance.Valid && !r.closing && !r.released && !r.destructionLocked
+			binding, ready, stage, checkingRuntime, bindingPending := s.inspect(ctx, r)
+			initializing := !bindingPending && !ready && !r.instance.Valid && !r.closing && !r.released && !r.destructionLocked
 			if op != "" && initializing && stage == "" {
 				// Retry the original allocation after delayed binding or a lost Ensure.
 				stage = s.ensureInitial(ctx, r.Allocation)
@@ -140,6 +140,8 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				state.EnvironmentState = "released"
 			} else if r.closing {
 				state.EnvironmentState = "closing"
+			} else if bindingPending {
+				state.EnvironmentState, state.OpenOperationID = "binding_pending_confirmation", r.operationID
 			} else if ready {
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
 			}
@@ -149,11 +151,13 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			body = state
 			if op != "" {
 				progress := "pending_confirmation"
-				if r.instance.Valid || ready {
+				if !bindingPending && (r.instance.Valid || ready) {
 					progress = "succeeded"
 				}
 				result := map[string]string{"operationId": r.operationID, "kind": "open", "status": progress}
-				if state.FailureStage != "" {
+				if bindingPending {
+					result["preparationPhase"] = "checking_binding"
+				} else if state.FailureStage != "" {
 					result["status"], result["failureStage"] = "preparation_failed", string(state.FailureStage)
 				} else if state.PreparationPhase != "" {
 					result["preparationPhase"] = state.PreparationPhase

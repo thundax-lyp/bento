@@ -1,0 +1,24 @@
+# BEN-02-05 绑定不一致验收
+
+本次基线为 `c992ecc`（#66），独立 checkout 为 `/Volumes/storage/workspace/bento-a`。故障注入限定在本线 Provider 和 Kubernetes 命令替身，数据库为本机临时 PostgreSQL，测试成员由本地签名 OIDC 签发。
+
+## 本地复验
+
+为 `BENTO_AUTH_TEST_DATABASE_URL` 提供专用本地 PostgreSQL 管理库连接。测试创建并删除独立数据库，通过正常登录、门户 API、Gateway 应用入口和运营 API 回读结果。
+
+```sh
+go -C apps/bento-server test -race -count=1 -run '^TestPortalBindingMismatch$' -v .
+go -C apps/bento-server test -count=1 -run '^TestKubernetesBindingMismatchLeavesSameNameClaimUntouched$' -v ./internal/environment
+npm run check
+```
+
+| 路径                                                                                        | 观测结果                                                                                                                                    |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 同名实例 UID 变化（应用尚未就绪）、Provider 返回另一成员的分配、Provider 判定后端所有者不符 | 旧票据、已有应用会话请求和新授权均被拒绝，应用转发计数无变化。摘要和原打开操作明确待核对，运营查询仍返回原成员、原实例、原卷和绑定版本。    |
+| 停止、释放、销毁确认及使用已有确认申请销毁                                                  | 请求冲突，Provider 停止、销毁准备和删除调用计数为零。                                                                                       |
+| 原绑定重新就绪、对照成员继续访问                                                            | 恢复同一个打开操作和原应用内容。另一 Workspace 的既有会话和原应用内容始终可用。                                                             |
+| 原卷的名称被其他归属或不同 UID 的 PVC/PV 占用                                               | Kubernetes Provider 识别归属异常或拒绝原停止目标，销毁适配器拒绝固定或删除替换卷。替身记录的命令均为读操作，同名替换卷的 fixture 内容未变。 |
+
+## A04 余项
+
+Readiness 为「已实现 / 部分验收」。核准目标仍需在同一次验收中从正常 HTTPS 门户登录，用本线独立测试资源复验实际 Provider 的 UID、Gateway 转发、CSI 处置和对照 Workspace。#60 的剩余远端资源清理继续由原线追踪。[BEN-02-03 执行记录](BEN-02-03-CREATE-RUNBOOK.md)

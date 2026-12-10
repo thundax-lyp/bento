@@ -52,10 +52,10 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 		return op, err
 	}
 	var initialID string
-	var released, closing, initialReady bool
+	var released, closing, initialReady, bindingPending bool
 	if err := tx.QueryRowContext(ctx, `SELECT workspace_id, allocation_key, template, operation_id,
- released, closing, instance IS NOT NULL FROM default_workspace WHERE member_id = $1 AND NOT archived FOR UPDATE`, member).
-		Scan(&a.WorkspaceID, &a.Key, &a.Template, &initialID, &released, &closing, &initialReady); err != nil {
+ released, closing, instance IS NOT NULL, binding_mismatch_at IS NOT NULL FROM default_workspace WHERE member_id = $1 AND NOT archived FOR UPDATE`, member).
+		Scan(&a.WorkspaceID, &a.Key, &a.Template, &initialID, &released, &closing, &initialReady, &bindingPending); err != nil {
 		return op, err
 	}
 	destructionLocked, err := workspaceDestructionLocked(ctx, tx, a.WorkspaceID)
@@ -110,7 +110,7 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 		return op, err
 	}
 	initial := operation{ID: initialID, Kind: "open", Status: "pending_confirmation"}
-	if initialReady {
+	if initialReady && !bindingPending {
 		initial.Status = "succeeded"
 	}
 	switch {

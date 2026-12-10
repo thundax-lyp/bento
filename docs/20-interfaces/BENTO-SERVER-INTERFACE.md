@@ -34,6 +34,7 @@
 - 操作返回包含 `operationId`、`kind`、`status` 和适用的结果。`202` 响应带 `Location` 指向状态查询入口，表示记录已持久化。状态可为 `accepted`、`in_progress`、`pending_confirmation`、`preparation_failed`（仅首次打开）、`succeeded` 或 `failed`。打开操作返回 `succeeded` 后，门户重新读取默认 Workspace 摘要，并用返回的 `workspaceId` 发起 `access`。
 - 首次分配中，服务端读回属于原分配的 PVC/PV、Sandbox 与 Pod 挂载配置，且尚在确认运行时就绪时，Workspace 摘要和打开操作返回可选的 `preparationPhase: checking_runtime`。打开操作仍为 `pending_confirmation`。只有服务端确认实际挂载与 DSH 就绪并复核持久绑定后，用户才可取得环境入口。
 - 幂等键按调用者和操作目标归属。同一请求重投返回原操作。同一成员的多个首次打开请求（包括不同幂等键）复用当前 Workspace 和打开操作。浏览器未收到回执时，可使用原键重投，也可从 Workspace 摘要取得操作 ID 后查询。键复用但操作语义不同，或出现冲突操作时返回 `409`。后端创建响应未知时继续查询原操作。Kubernetes Provider 读回同一分配键对应的 PVC 和 Sandbox，只有确认对象不存在且原绑定允许创建时才提交原身份。读取失败、对象归属不明或原绑定不符时，打开操作保持 `pending_confirmation`，门户保留查询入口且暂不授予环境访问。
+- Provider 观测与原分配的归属或持久绑定矛盾时，摘要返回 `environmentState: binding_pending_confirmation` 和原 `openOperationId`，省略 `appUrl`。原打开操作返回 `pending_confirmation` 和 `preparationPhase: checking_binding`。系统拒绝环境访问及新的停止、释放和销毁确认，保留原归属与绑定。重新观测到可信的原绑定且应用就绪时恢复访问。普通读取失败期间也不发布入口。
 - 首次打开有明确准备故障证据时，操作状态和 Workspace 摘要的环境状态均为 `preparation_failed`，附带 `failureStage`。允许公开的阶段为 `backend_rejected`、`insufficient_capacity`、`volume_mount_failed` 和 `dsh_startup_failed`。门户分别提示解除后端拒绝、补足容量、恢复原卷挂载或恢复 DSH。此状态保留原操作 ID，环境入口保持关闭。故障解除后，同一成员从原入口再次提交 `open`，平台沿用同一分配键和资源归属校验。只有观测到原卷绑定、写入实例与 DSH 就绪后才发布入口。Kubernetes 事件正文和 API 错误详情仅供后端诊断。
 - 使用 `401` 表示没有有效会话，`403` 表示当前角色无权执行某类操作。按 ID 查询他人资源与查询不存在资源采用相同响应。输入无效时返回 `400`，暂时无法受理时返回可重试的 `503`。
 
@@ -65,7 +66,7 @@ Workspace 文件系统空间耗尽时导入返回 507 `workspace_storage_full`�
 | `GET /api/v1/workspaces/{workspaceId}/destruction-requests/{requestId}` | 申请人或具备对应权限的运营人员。                                                             | `200` 返回申请及其关联处置状态，按权限裁剪内部信息。                               |
 
 - 门户向运营会话显示 `/ops/disposition`，页面按指定 Workspace ID 读取处置摘要。接口对无有效会话返回 `401`，对普通成员返回 `403`，仅授权后查询目标，找不到时返回 `404`，状态存储不可用时返回 `503`。
-- 摘要返回 `workspaceId`、`memberId`、`workspaceState` 和 `binding`。绑定摘要包含模板、已记录的卷、实例和版本。有完整持久绑定时标为 `recorded`，字段不足时为 `pending_confirmation`。记录的绑定可用于追溯原资源，当前可达性需另行核实。
+- 摘要返回 `workspaceId`、`memberId`、`workspaceState` 和 `binding`。绑定摘要包含模板、已记录的卷、实例和版本。有完整持久绑定时标为 `recorded`，字段不足或已观测到绑定不一致时为 `pending_confirmation`。记录的绑定可用于追溯原资源，当前可达性需另行核实。
 - 如有对应操作，摘要内的 `exit`、`destruction` 复用原操作查询的状态及结果。 `operations` 按事件时间排列，包含已登记退出、取回受理和销毁的 `operationId`、`kind`、`actorId`，通过现有 operations 接口回读详情。
 - `lastObservedAt` 取在线删除的持久确认时间与 CSI 回执完成时间中较晚者，两者均缺失时为 `null`。接口只读持久状态，读请求不会触发 Provider 观察或处置。响应仅投影所需字段，用户文件、文件路径、核验材料、工单内容和原始回执均无出参。
 

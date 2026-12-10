@@ -119,7 +119,7 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
  WHERE w.workspace_id = $1 AND d.confirmation_id = $2 AND d.expires_at > clock_timestamp()
  AND r.workspace_id = w.workspace_id AND r.applicant_id = w.member_id
  AND d.scope = $6 AND d.backup_policy = $7
- AND w.released AND NOT w.closing AND c.status = 'succeeded'
+ AND w.released AND NOT w.closing AND w.binding_mismatch_at IS NULL AND c.status = 'succeeded'
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume)
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)

@@ -73,15 +73,15 @@ func (s Service) confirmDestruction(ctx context.Context, actor auth.Session, wor
 	}
 
 	var binding record
-	err = tx.QueryRowContext(ctx, `SELECT w.allocation_key, w.template, w.instance, w.version, w.volume
+	err = tx.QueryRowContext(ctx, `SELECT w.allocation_key, w.template, w.instance, w.version, w.volume, w.binding_mismatch_at
  FROM workspace_destruction_request r JOIN default_workspace w USING (workspace_id)
  WHERE r.request_id = $1 AND w.workspace_id = $2 AND w.member_id = $3 AND r.applicant_id = w.member_id
  FOR SHARE OF w`, input.RequestID, workspace, input.MemberID).
-		Scan(&binding.Key, &binding.Template, &binding.instance, &binding.version, &binding.volume)
+		Scan(&binding.Key, &binding.Template, &binding.instance, &binding.version, &binding.volume, &binding.bindingMismatchAt)
 	if err != nil {
 		return result, err
 	}
-	if binding.instance.String == "" || binding.version.String == "" || binding.volume.String == "" {
+	if binding.bindingMismatchAt != nil || binding.instance.String == "" || binding.version.String == "" || binding.volume.String == "" {
 		return result, errDestructionBinding
 	}
 	// Capture the binding under the row lock and leave the Workspace lifecycle untouched.
