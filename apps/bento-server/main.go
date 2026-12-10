@@ -123,6 +123,7 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
 	spaces.KnownMember, spaces.Operators, spaces.Retention = identity.KnowsMember, cfg.operators, cfg.retention
+	spaces.VerifyRetained = cfg.kubernetes.VerifyRetainedVolume
 	spaces.Register(portal, func(r *http.Request) (string, bool) {
 		s, ok := identity.FromRequest(r)
 		return s.MemberID, ok

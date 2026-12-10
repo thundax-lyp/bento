@@ -6,6 +6,12 @@
     "timeoutMs": 150000,
     "headless": true,
     "locale": "en-US",
+    "bindingCommand": [
+        "node",
+        "scripts/acceptance/ben-a02-kubernetes.mjs",
+        "/absolute/path/to/kubernetes-observer.json",
+        "binding"
+    ],
     "loginSteps": [
         { "selector": "input[name=username]", "field": "username" },
         { "selector": "input[name=password]", "field": "password" },

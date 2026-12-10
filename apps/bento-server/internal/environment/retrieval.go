@@ -7,10 +7,13 @@ import (
 	"io"
 	"io/fs"
 	"net/url"
+	"strings"
 	"time"
 )
 
 const retrievalLabel = "bento-retrieval"
+
+var ErrRetainedVolumeUnverified = errors.New("original retained volume or release is unverified")
 
 // RetrievalTarget is loaded from the caller's durable, authorized retrieval
 // operation while the retained Workspace is locked against reopening or destruction.
@@ -136,19 +139,38 @@ func (r KubernetesRetrier) verifyRetrieval(ctx context.Context, target Retrieval
 	if !target.valid(time.Now()) {
 		return "", errors.New("retention period expired")
 	}
-	stopped := target.Released
-	claim, name, owner := names(stopped.Allocation)
-	claimUID, pv, err := r.Provider.boundVolume(ctx, claim, owner)
-	if err != nil || claimUID+"/"+pv.Metadata.UID != stopped.Volume {
-		return "", errors.New("original retained volume could not be verified")
+	claim, pvName, err := r.Provider.retainedVolume(ctx, target.Released)
+	if err != nil {
+		return "", err
 	}
-	sandbox, err := r.Provider.get(ctx, sandboxResource, name)
+	claimUID, _, _ := strings.Cut(target.Released.Volume, "/")
+	runnerClaim, err := r.Runner.get(ctx, "pvc", claim)
+	if err != nil || runnerClaim.Metadata.UID != claimUID || runnerClaim.Spec.VolumeName != pvName ||
+		runnerClaim.Metadata.DeletionTimestamp != nil || runnerClaim.Status.Phase != "Bound" {
+		return "", errors.New("retrieval runner cannot verify the original PVC")
+	}
+	return claim, nil
+}
+
+// VerifyRetainedVolume checks the original volume, release receipt and destruction pin without mounting it.
+func (k Kubernetes) VerifyRetainedVolume(ctx context.Context, stopped StopTarget) error {
+	_, _, err := k.retainedVolume(ctx, stopped)
+	return err
+}
+
+func (k Kubernetes) retainedVolume(ctx context.Context, stopped StopTarget) (string, string, error) {
+	claim, name, owner := names(stopped.Allocation)
+	claimUID, pv, err := k.boundVolume(ctx, claim, owner)
+	if err != nil || claimUID+"/"+pv.Metadata.UID != stopped.Volume {
+		return "", "", ErrRetainedVolumeUnverified
+	}
+	sandbox, err := k.get(ctx, sandboxResource, name)
 	if err != nil || !matches(sandbox, owner, claimUID, pv.Metadata.UID) ||
 		sandbox.bindingVersion() != stopped.BindingVersion || !sandbox.suspended() {
-		return "", errors.New("original writer suspension could not be verified")
+		return "", "", ErrRetainedVolumeUnverified
 	}
 	if _, destroying := sandbox.Metadata.Annotations[destructionAnnotation]; destroying {
-		return "", errors.New("original Sandbox is pinned for destruction")
+		return "", "", ErrRetainedVolumeUnverified
 	}
 	raw := sandbox.Metadata.Annotations[stopAnnotation]
 	var checkpoint stopCheckpoint
@@ -156,14 +178,9 @@ func (r KubernetesRetrier) verifyRetrieval(ctx context.Context, target Retrieval
 		checkpoint.Instance != stopped.Instance || checkpoint.Driver != pv.Spec.CSI.Driver ||
 		checkpoint.VolumeHandle != pv.Spec.CSI.VolumeHandle ||
 		sandbox.Metadata.Annotations[releasedAnnotation] != bindingDigest([]byte(raw)) {
-		return "", errors.New("original writer release has not been confirmed")
+		return "", "", ErrRetainedVolumeUnverified
 	}
-	runnerClaim, err := r.Runner.get(ctx, "pvc", claim)
-	if err != nil || runnerClaim.Metadata.UID != claimUID || runnerClaim.Spec.VolumeName != pv.Metadata.Name ||
-		runnerClaim.Metadata.DeletionTimestamp != nil || runnerClaim.Status.Phase != "Bound" {
-		return "", errors.New("retrieval runner cannot verify the original PVC")
-	}
-	return claim, nil
+	return claim, pv.Metadata.Name, nil
 }
 
 func (k Kubernetes) retrievalPods(ctx context.Context, uid string) ([]fields, error) {

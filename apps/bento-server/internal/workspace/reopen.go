@@ -41,9 +41,8 @@ func (s Service) acceptOpen(ctx context.Context, member, key string) (operation,
 		Scan(&a.WorkspaceID, &a.Key, &a.Template, &initialID, &released, &closing, &initialReady); err != nil {
 		return op, err
 	}
-	var destructionLocked bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_destruction_operation
- WHERE workspace_id = $1)`, a.WorkspaceID).Scan(&destructionLocked); err != nil {
+	destructionLocked, err := workspaceDestructionLocked(ctx, tx, a.WorkspaceID)
+	if err != nil {
 		return op, err
 	}
 	if destructionLocked {

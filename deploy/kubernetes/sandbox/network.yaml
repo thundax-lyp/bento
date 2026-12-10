@@ -16,4 +16,5 @@ spec:
                     cidr: 192.0.2.1/32
           ports:
               - protocol: TCP
-                port: 3080
+                # Match BENTO_DSH_PORT when a deployment overrides the default.
+                port: 3000

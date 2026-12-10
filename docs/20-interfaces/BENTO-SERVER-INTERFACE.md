@@ -40,16 +40,16 @@
 
 以下为 MVP 路径和语义草案。运营页面调用同一权限与状态契约。操作者身份来自有效会话。成员准入使用可信 OIDC 的 issuer 和 subject。
 
-| 请求                                                                    | 权限与入参                                                                                | 成功应答                                                                                     |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `POST /api/v1/ops/members`                                              | 成员管理权限。传入 issuer、subject 和准入原因。                                           | `200` 返回已生效的成员记录及状态。准入时不分配环境。                                         |
-| `POST /api/v1/ops/members/{memberId}/exit`                              | 成员管理权限。传入退出原因，使用 `Idempotency-Key`。                                      | `202` 返回退出操作。响应前已提交撤权与清理记录，连接及写入权回收由操作状态反映。             |
-| `POST /api/v1/ops/workspaces/{workspaceId}/retrievals`                  | 取回权限。传入工单标识、领取人身份核对记录、授权路径范围和原因，使用 `Idempotency-Key`。  | `202` 返回取回操作。只有原卷和授权仍有效时可交付，记录文件范围、交付结果与临时任务清理结果。 |
-| `POST /api/v1/workspaces/{workspaceId}/destruction-requests`            | 当前成员仅可对自己的 Workspace 提交原因，使用 `Idempotency-Key`。退出成员经组织工单提交。 | `201` 返回可查询的销毁申请。登记申请时不锁定或清理资源。                                     |
-| `POST /api/v1/ops/workspaces/{workspaceId}/destruction-confirmations`   | 销毁权限。核对申请或工单、归属、当前存储绑定、数据范围和备份规则。                        | `201` 返回短时确认 ID。服务端保存确认人、Workspace、实际绑定及有效期。                       |
-| `POST /api/v1/ops/workspaces/{workspaceId}/destroy`                     | 销毁权限。传入确认 ID、处置原因及 `Idempotency-Key`。                                     | `202` 返回销毁操作。响应前在同一事务内复核并消费确认、登记操作和锁定原 Workspace。           |
-| `GET /api/v1/operations/{operationId}`                                  | 授权运营人员或有权查询自身结果的成员。                                                    | `200` 返回处置状态和允许公开的结果。退出成员通过工单查询，撤销的会话不能继续使用。           |
-| `GET /api/v1/workspaces/{workspaceId}/destruction-requests/{requestId}` | 申请人或具备对应权限的运营人员。                                                          | `200` 返回申请及其关联处置状态，按权限裁剪内部信息。                                         |
+| 请求                                                                    | 权限与入参                                                                                   | 成功应答                                                                           |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/v1/ops/members`                                              | 成员管理权限。传入 issuer、subject 和准入原因。                                              | `200` 返回已生效的成员记录及状态。准入时不分配环境。                               |
+| `POST /api/v1/ops/members/{memberId}/exit`                              | 成员管理权限。传入退出原因，使用 `Idempotency-Key`。                                         | `202` 返回退出操作。响应前已提交撤权与清理记录，连接及写入权回收由操作状态反映。   |
+| `POST /api/v1/ops/workspaces/{workspaceId}/retrievals`                  | 运营会话。传入组织工单、领取人核验引用、单个授权文件相对路径和原因，使用 `Idempotency-Key`。 | `202` 持久化受理，`Location` 指向取回操作。                                        |
+| `POST /api/v1/workspaces/{workspaceId}/destruction-requests`            | 当前成员仅可对自己的 Workspace 提交原因，使用 `Idempotency-Key`。退出成员经组织工单提交。    | `201` 返回可查询的销毁申请。登记申请时不锁定或清理资源。                           |
+| `POST /api/v1/ops/workspaces/{workspaceId}/destruction-confirmations`   | 销毁权限。核对申请或工单、归属、当前存储绑定、数据范围和备份规则。                           | `201` 返回短时确认 ID。服务端保存确认人、Workspace、实际绑定及有效期。             |
+| `POST /api/v1/ops/workspaces/{workspaceId}/destroy`                     | 销毁权限。传入确认 ID、处置原因及 `Idempotency-Key`。                                        | `202` 返回销毁操作。响应前在同一事务内复核并消费确认、登记操作和锁定原 Workspace。 |
+| `GET /api/v1/operations/{operationId}`                                  | 授权运营人员或有权查询自身结果的成员。                                                       | `200` 返回处置状态和允许公开的结果。退出成员通过工单查询，撤销的会话不能继续使用。 |
+| `GET /api/v1/workspaces/{workspaceId}/destruction-requests/{requestId}` | 申请人或具备对应权限的运营人员。                                                             | `200` 返回申请及其关联处置状态，按权限裁剪内部信息。                               |
 
 - 成员销毁申请的 JSON 入参为 `reason`，去掉首尾空白后须非空，原始原因最长 1024 字节。POST 的 `201` 响应带查询入口 `Location`，POST 和 GET 均返回 `requestId`、`workspaceId`、`reason`、`status`、`createdAt`。登记状态为 `submitted`。申请人从服务端会话取得并持久化。
 - 同一申请人对同一 Workspace 重投相同键和原因，复用原申请及 `Location`。同键更改原因返回 `409`。他人目标与不存在的目标均返回 `404`。GET 同时核对路径内的 Workspace 和申请 ID，并根据申请人或运营权限授权。
@@ -60,6 +60,8 @@
 - 正常销毁提交 `confirmationId` 和 `reason`。受理前须确认成员退出和匹配原绑定的写入权回收已完成。受理响应含运营操作查询入口 `Location`，同一运营人员按原键和原请求重投返回同一操作。持久销毁操作的 Workspace 唯一关联即销毁锁。销毁与取回受理先对同一 Workspace 行加事务锁，再读取该关联，以同一个持久状态判定是否允许新取回。
 - 准入请求的 JSON 包含 `issuer`、`subject` 和 `reason`，其中 `issuer` 必须匹配 Server 配置的 OIDC 发行方。成功响应包含 `memberId`、`issuer`、`subject` 和 `memberState: "active"`。相同身份重投复用原成员 ID 和首条准入记录，已撤销身份返回 `409`。
 - 退出请求的 JSON 包含 `reason`。运营查询返回 `memberState`、`effectiveAt`、`disconnectRequestedAt`、`writeReleased`、`workspaceState` 和适用的 `retainUntil`。连接关闭时间记录本进程发出取消的时点。仅确认旧写入权回收且仍在 Workspace 保留期内时返回组织工单渠道，保留期届满后成员身份继续保持撤销。
+- 取回受理的 JSON 包含 `ticketId`、`claimantVerificationRef`、`relativePath` 和 `reason`。每项须非空、最长 1024 字节且不得含控制字符。路径以 Workspace 根目录为基准，使用单个规范的相对文件路径。工单和核验引用由运营人员在组织渠道核验后提交。
+- 受理回执和运营查询均返回 `operationId`、`kind: "retrieval"`、`status: "accepted"`、`workspaceId` 和 `acceptedAt`。同一操作者对同一 Workspace 重投相同键和内容，通过当前资格复核后复用原回执。原绑定或授权内容冲突、写入权未回收、保留期已过或销毁已受理时返回 `409`。查询可回读历史受理状态。
 - 取回限于保留期内、写入权已回收且未进入销毁流程的原 Workspace。开始取回和实际交付前均复核条件。销毁受理后禁止新取回及尚未交付的文件交付，实际删除前确认在途取回任务和写入端已退出。取回通过集群内临时只读任务访问原卷，按核准渠道交付。
 - 审计记录关联操作者、目标、原因、授权范围、申请或工单、操作 ID、时间和结果。对外结果区分在线删除、容量回收与备份状态。内部卷标识、领取身份核验材料和交付凭据按用途限制访问。
 - 待验证：目标环境的运营角色配置、工单和交付渠道、确认有效期、临时只读任务权限与清理、PVC 及底层存储处置证据。

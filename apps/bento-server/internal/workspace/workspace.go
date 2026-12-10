@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS workspace_destruction_request (
  applicant_id text NOT NULL, reason text NOT NULL, idempotency_key text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (workspace_id, applicant_id, idempotency_key)
-);` + destructionConfirmationSchema + destructionSchema
+);` + destructionConfirmationSchema + retrievalSchema + destructionSchema
 
 type Service struct {
 	DB             *sql.DB
@@ -88,6 +88,7 @@ type Service struct {
 	KnownMember    func(context.Context, *sql.Tx, string) (bool, error)
 	Operators      map[string]bool
 	Retention      time.Duration
+	VerifyRetained func(context.Context, environment.StopTarget) error
 }
 
 type record struct {
