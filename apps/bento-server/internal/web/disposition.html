@@ -436,8 +436,12 @@ function postAttempt(path, attempt) {
   });
 }
 
-function trimmedFields(form) {
-  return Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
+function requestFields(form) {
+  const fields = new FormData(form);
+  for (const [key, value] of fields) {
+    if (key !== "relativePath") fields.set(key, value.trim());
+  }
+  return Object.fromEntries(fields);
 }
 
 async function submitRetrieval() {
@@ -574,7 +578,7 @@ async function runRetrieval(action) {
 
 retrievalForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const body = trimmedFields(retrievalForm);
+  const body = requestFields(retrievalForm);
   void runRetrieval(async () => {
     retrievalContext.pending = jsonAttempt(body);
     saveRetrievalContext();
@@ -588,7 +592,7 @@ readRetrieval.addEventListener("click", () => void runRetrieval(async () => {
 }));
 claimForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const body = trimmedFields(claimForm);
+  const body = requestFields(claimForm);
   void runRetrieval(async () => {
     retrievalContext.claim = {
       operationId: retrievalContext.operationId,

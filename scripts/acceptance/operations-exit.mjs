@@ -240,7 +240,7 @@ try {
     const retrievalInput = {
         ticketId: "ORG-123",
         claimantVerificationRef: "verified-456",
-        relativePath: "reports/test.txt",
+        relativePath: " reports/test.txt",
         reason: "取回验收",
     };
     const retrievalPosts = [];

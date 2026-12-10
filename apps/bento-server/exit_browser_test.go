@@ -47,7 +47,7 @@ func (p *browserExitProvider) Stop(_ context.Context, target environment.StopTar
 type browserRetrievalRunner struct{}
 
 func (browserRetrievalRunner) Retrieve(_ context.Context, target environment.RetrievalTarget, out io.Writer) (environment.RetrievalResult, error) {
-	if target.RelativePath != "reports/test.txt" || target.Released.Volume != "test-volume" ||
+	if target.RelativePath != " reports/test.txt" || target.Released.Volume != "test-volume" ||
 		target.Released.MemberID != "exit-browser-member" || target.OperationID == "" {
 		return environment.RetrievalResult{Cleanup: "not_started"}, fmt.Errorf("unexpected authorized target: %+v", target)
 	}
@@ -228,7 +228,7 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 		Scan(&retrievalID, &ticket, &claimant, &relativePath, &retrievalReason, &cleanup)
 	var accepted, claims int
 	if err != nil || ticket != "ORG-123" || claimant != "verified-456" ||
-		relativePath != "reports/test.txt" || retrievalReason != "取回验收" || cleanup != "confirmed" ||
+		relativePath != " reports/test.txt" || retrievalReason != "取回验收" || cleanup != "confirmed" ||
 		!strings.Contains(string(output), "retrieval "+retrievalID+"\n") {
 		t.Fatalf("retrieval audit mismatch (operation=%q, cleanup=%q): %v", retrievalID, cleanup, err)
 	}
