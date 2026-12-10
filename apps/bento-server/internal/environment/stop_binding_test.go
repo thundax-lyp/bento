@@ -92,8 +92,9 @@ exec cat "$(dirname "$0")/$2-$3.json"
 			if observation.Confirms(a) || observation.Target != "" || observation.LaunchToken != "" {
 				t.Fatalf("stop inspection published app access: %+v", observation)
 			}
-			if _, err := k.Inspect(context.Background(), a); err == nil {
-				t.Fatal("app inspection made the unready writer accessible")
+			if pending, err := k.Inspect(context.Background(), a); err == nil ||
+				!pending.ConfirmsWriteBinding(a) || pending.Confirms(a) {
+				t.Fatalf("expected the observed writer without application readiness: %+v, %v", pending, err)
 			}
 		})
 	}

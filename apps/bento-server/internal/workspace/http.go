@@ -17,6 +17,7 @@ type summary struct {
 	AppURL           string                         `json:"appUrl,omitempty"`
 	FailureStage     environment.PreparationFailure `json:"failureStage,omitempty"`
 	CloseKind        string                         `json:"closeKind,omitempty"`
+	PreparationPhase string                         `json:"preparationPhase,omitempty"`
 	OpenOperationID  string                         `json:"openOperationId,omitempty"`
 }
 
@@ -117,7 +118,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			http.NotFound(w, req)
 			return
 		case err == nil:
-			binding, ready, stage := s.inspect(ctx, r)
+			binding, ready, stage, checkingRuntime := s.inspect(ctx, r)
 			initializing := !ready && !r.instance.Valid && !r.closing && !r.released && !r.destructionLocked
 			if op != "" && initializing && stage == "" {
 				// Retry the original allocation after delayed binding or a lost Ensure.
@@ -128,6 +129,8 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				state.OpenOperationID = r.operationID
 				if stage != "" {
 					state.EnvironmentState, state.FailureStage = "preparation_failed", stage
+				} else if checkingRuntime {
+					state.PreparationPhase = "checking_runtime"
 				}
 			}
 			if ready || r.instance.Valid {
@@ -152,6 +155,8 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				result := map[string]string{"operationId": r.operationID, "kind": "open", "status": progress}
 				if state.FailureStage != "" {
 					result["status"], result["failureStage"] = "preparation_failed", string(state.FailureStage)
+				} else if state.PreparationPhase != "" {
+					result["preparationPhase"] = state.PreparationPhase
 				}
 				body = result
 			}

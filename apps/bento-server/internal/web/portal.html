@@ -29,6 +29,9 @@ function showFailure(stage) {
   failure = Object.hasOwn(recovery, stage) && recovery[stage];
   if (failure) status.textContent = failure;
 }
+function preparationMessage(phase) {
+  return phase === "checking_runtime" ? "正在确认 Workspace 挂载和 DSH 就绪" : "Workspace 创建结果待确认";
+}
 function controls() {
   const locked = !workspace || workspace.workspaceState === "destruction_locked";
   open.disabled = !!busy || locked || workspace.environmentState === "closing";
@@ -53,7 +56,7 @@ function show(value) {
   const closed = workspace.environmentState === "released";
   if (!ready) stopKey = undefined;
   status.textContent = closing ? `正在确认 Workspace ${action}` :
-    closed ? `Workspace 已${action}，原文件保留` : operation ? "Workspace 创建结果待确认" : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
+    closed ? `Workspace 已${action}，原文件保留` : operation ? preparationMessage(workspace.preparationPhase) : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
   showFailure(workspace.failureStage);
   controls();
@@ -87,6 +90,7 @@ open.onclick = async () => {
     }
     operation = address;
     failure = false;
+    let phase;
     for (let i = 0; i < 60; i++) {
       const result = await (await request(address)).json();
       if (result.status === "preparation_failed") {
@@ -103,10 +107,11 @@ open.onclick = async () => {
         if (ready) await enter();
         return;
       }
-      status.textContent = "Workspace 创建结果待确认";
+      phase = result.preparationPhase;
+      status.textContent = preparationMessage(phase);
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
-    throw Error("Workspace 创建结果仍待确认，点击继续查询");
+    throw Error(phase === "checking_runtime" ? preparationMessage(phase) + "，点击继续查询" : "Workspace 创建结果仍待确认，点击继续查询");
   } catch (error) {
     if (error.status === 404) {
       operation = undefined;

@@ -65,6 +65,54 @@ async function readOriginal(page, action, member) {
 try {
     const control = await login("control");
     await readOriginal(control, "打开 Workspace", "control");
+    const first = await login("first");
+    const initial = await (await first.request.get(base)).json();
+    assert.equal(initial.environmentState, "absent");
+    assert.equal(initial.workspaceId, undefined);
+    const opening = first.waitForResponse(response =>
+        response.url() === base + "/open" && response.request().method() === "POST");
+    await button(first, "打开 Workspace").click();
+    const accepted = await opening;
+    assert.equal(accepted.status(), 202);
+    const operationPath = accepted.headers().location;
+    assert.match(operationPath, /^\/api\/v1\/operations\/[^/]+$/);
+    const operation = portal + operationPath;
+    const id = operationPath.split("/").at(-1);
+    async function checkBlocked(phase) {
+        const data = await (await first.request.get(base)).json();
+        assert.equal(data.openOperationId, id);
+        assert.equal(data.appUrl, undefined);
+        assert.equal(data.preparationPhase, phase);
+        assert.deepEqual(await (await first.request.get(operation)).json(), {
+            operationId: id, status: "pending_confirmation", kind: "open",
+            ...(phase ? { preparationPhase: phase } : {}),
+        });
+        assert.equal((await first.request.post(
+            portal + "/api/v1/workspaces/" + data.workspaceId + "/access",
+            { headers: { Origin: portal } },
+        )).status(), 404);
+        return data.workspaceId;
+    }
+    const workspaceId = await checkBlocked(undefined);
+    assert.equal((await control.request.get(operation)).status(), 404);
+    const advance = async () => {
+        assert.equal((await fetch(fixture + "/first-ready", { method: "POST" })).status, 204);
+    };
+    await advance();
+    const progress = "正在确认 Workspace 挂载和 DSH 就绪";
+    await first.getByText(progress, { exact: true }).waitFor();
+    assert.equal(await checkBlocked("checking_runtime"), workspaceId);
+    await first.reload();
+    await first.getByText(progress, { exact: true }).waitFor();
+    await advance();
+    await readOriginal(first, "继续查询", "first");
+    assert.equal(await first.evaluate(async () => (await fetch("/write-probe", { method: "POST" })).status), 204);
+    assert.deepEqual(await (await first.request.get(operation)).json(), {
+        operationId: id, status: "succeeded", kind: "open",
+    });
+    assert.notEqual(new URL(first.url()).hostname, new URL(control.url()).hostname);
+    await first.context().close();
+    console.log("first allocation: isolated ownership, mount/readiness gates, reload, original operation and app verified");
     for (const [stage, message] of Object.entries({
         backend_rejected: "后端拒绝请求。请联系管理员解除拒绝后重试。",
         insufficient_capacity: "环境容量不足。请等待管理员补足计算或存储容量后重试。",
