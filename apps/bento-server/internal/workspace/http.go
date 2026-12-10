@@ -14,6 +14,7 @@ type summary struct {
 	WorkspaceState   string `json:"workspaceState"`
 	EnvironmentState string `json:"environmentState"`
 	AppURL           string `json:"appUrl,omitempty"`
+	OpenOperationID  string `json:"openOperationId,omitempty"`
 }
 
 // Register installs the Workspace routes. member resolves a validated server-side session.
@@ -114,11 +115,15 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 			return
 		case err == nil:
 			binding, ready := s.observe(ctx, r)
-			if op != "" && !ready && !r.instance.Valid && !r.closing && !r.released {
+			initializing := !ready && !r.instance.Valid && !r.closing && !r.released && !r.destructionLocked
+			if op != "" && initializing {
 				// Retry the original allocation after delayed binding or a lost Ensure.
 				s.ensureInitial(ctx, r.Allocation)
 			}
-			state := summary{r.WorkspaceID, "initializing", "provisioning", ""}
+			state := summary{WorkspaceID: r.WorkspaceID, WorkspaceState: "initializing", EnvironmentState: "provisioning"}
+			if initializing {
+				state.OpenOperationID = r.operationID
+			}
 			if ready || r.instance.Valid {
 				state.WorkspaceState = "available"
 			}

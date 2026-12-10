@@ -14,15 +14,16 @@
 const path = "/api/v1/workspaces/default";
 const status = document.querySelector("#status");
 const open = document.querySelector("#open");
-let key, ready;
+let key, ready, operation;
 async function request(url, options) {
   const response = await fetch(url, { ...options, redirect: "error", cache: "no-store" });
   if (response.status === 401) location.assign("/login");
-  if (!response.ok) throw Error("请求失败，请重试");
+  if (!response.ok) throw Object.assign(Error("请求失败，请重试"), { status: response.status });
   return response;
 }
 function show(workspace) {
   ready = workspace.environmentState === "ready" && workspace.workspaceId;
+  operation = workspace.openOperationId ? "/api/v1/operations/" + encodeURIComponent(workspace.openOperationId) : undefined;
   open.textContent = ready ? "进入 DSH" : "打开 Workspace";
   status.textContent = [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
@@ -40,32 +41,37 @@ open.onclick = async () => {
   open.disabled = true;
   try {
     if (ready) return await enter();
-    key ??= crypto.randomUUID();
-    const response = await request(path + "/open", { method: "POST", headers: { "Idempotency-Key": key } });
-    if (response.status === 202) {
-      const operation = response.headers.get("Location");
-      if (!operation?.startsWith("/api/v1/operations/")) throw Error("打开请求缺少操作地址");
-      for (let i = 0; i < 60; i++) {
-        const result = await (await request(operation)).json();
-        if (result.status === "failed") {
-          key = undefined;
-          throw Error("打开 Workspace 失败");
-        }
-        if (result.status === "succeeded") {
-          key = undefined;
-          await refresh();
-          if (ready) await enter();
-          return;
-        }
-        status.textContent = "正在打开 Workspace";
-        await new Promise(resolve => setTimeout(resolve, 2000));
+    let address = operation;
+    if (!address) {
+      key ??= crypto.randomUUID();
+      const response = await request(path + "/open", { method: "POST", headers: { "Idempotency-Key": key } });
+      if (response.status !== 202) {
+        show(await response.json());
+        key = undefined;
+        if (ready) await enter();
+        return;
       }
-      throw Error("Workspace 仍在打开，点击继续查询");
+      address = response.headers.get("Location");
+      if (!address?.startsWith("/api/v1/operations/")) throw Error("打开请求缺少操作地址");
     }
-    key = undefined;
-    show(await response.json());
-    if (ready) await enter();
+    for (let i = 0; i < 60; i++) {
+      const result = await (await request(address)).json();
+      if (result.status === "failed") {
+        key = operation = undefined;
+        throw Error("打开 Workspace 失败");
+      }
+      if (result.status === "succeeded") {
+        await refresh();
+        key = undefined;
+        if (ready) await enter();
+        return;
+      }
+      status.textContent = "正在打开 Workspace";
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    throw Error("Workspace 仍在打开，点击继续查询");
   } catch (error) {
+    if (error.status === 404) operation = undefined;
     status.textContent = error.message;
   } finally {
     open.disabled = false;
