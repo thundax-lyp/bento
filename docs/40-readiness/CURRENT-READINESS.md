@@ -209,7 +209,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | BEN-A01 原生 DSH Web 和隔离 | 从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。                           | 部分实现 | **受阻**。隔离 HTTPS Ingress 已通过双账号原生 DSH 对话、跨账号拒绝与登出断连。目标入口、模型和长连接仍待验收。                                                                                           |
 | BEN-A02 导入和继续使用      | 真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。                  | 部分实现 | **受阻**。隔离 K3s 与 Chromium 已联合验证原卷重挂、旧写入权回收和两条原路径读回。目标集群网络、权限与 CSI 观察器仍待验。                                                                                 |
 | BEN-A02 小规模导入边界      | 核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。                                      | 部分实现 | **受阻**。已在固定版沙盒验证 256 KiB、1 MiB、一次在途及重名保护，待目标 CSI 与完整部署复验。                                                                                                             |
-| BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 部分实现 | **受阻**。隔离 HTTPS 和 PostgreSQL 已验证授权取回受理、重投与超期拒绝。原卷只读取回已单独取证，授权交付、目标连接关闭及审计仍待验。                                                                      |
+| BEN-A03 退出和取回          | 撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。                                       | 部分实现 | **受阻**。隔离 HTTPS、PostgreSQL 和 K3s 已验证授权受理、重投、超期拒绝、原 PVC 私有提取及 Job 清理审计。运营对外交付、目标连接关闭仍待验。                                                               |
 | BEN-A03 销毁及隔离          | 成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 | 部分实现 | **受阻**。隔离 HTTPS 已验证申请到锁定、重开及取回拒绝。隔离 K3s 的持久工作器已按原操作删除原卷，HTTPS 分别确认在线删除和 CSI 回收，另一账号文件可读。真实 DSH 数据、取回后联合销毁、实际容量及备份待验。 |
 
 ### BEN-A01 隔离双集群与浏览器取证
@@ -282,11 +282,13 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 节点观察器确认原写入端停止及原卷卸载后，运营查询显示保留，原 PVC/PV 和测试文件仍在。45 秒测试保留期到期后隐藏取回渠道，身份继续保持撤销。PostgreSQL 竞态测试和 Gateway WebSocket 测试还覆盖在途重开保持关闭、同进程连接取消及隔离。目标环境的跨副本断连、授权取回交付与销毁仍待验收。 [退出测试](../../apps/bento-server/internal/workspace/exit_test.go) · [Gateway 测试](../../apps/bento-server/internal/gateway/gateway_test.go)
 
-### BEN-A03 授权取回 HTTP 受理
+### BEN-A03 授权取回 HTTP 受理与执行状态
 
 2026-12-10，在隔离 PostgreSQL 17.4 上，经 HTTPS 路由与 Bento 会话 Cookie 受理运营工单，返回持久操作 ID 和 `202`，可按 `Location` 回读。相同请求复用原回执，同键更改路径返回 `409`。普通成员、跨来源、过期、未确认释放、错绑及已有销毁操作均被拒。数据库回读验证工单、领取人核验引用、路径、原因、操作者、时间及原退出、释放操作和卷引用，HTTP 回执只含状态字段。
 
-本轮使用预置会话、退出记录、销毁操作测试表和 Provider 替身。目标环境的工单核验、真实销毁受理联调、取回执行、文件交付、临时任务清理与拒绝审计仍待验。 [HTTPS 验证](../../apps/bento-server/internal/workspace/retrieval_test.go)
+在本机隔离 PostgreSQL 17 和 HTTPS 回归中，用预置会话、退出记录及 Provider 替身验证执行器从持久受理记录恢复，按原卷及路径请求提取，校验私有暂存字节和 SHA-256，回读清理状态和审计。模拟未确认清理时，重启式重投只重试清理。通过实际销毁受理 HTTP 路由锁定后，在途受理被收口，逻辑暂存被清空，取回 Job 未启动。回归还覆盖提取期间操作者撤权后拒绝发布、停用 Runner 时仍清空逻辑暂存。合入 #39 后，同库回归以销毁工作器的实际查询验证暂存存在或 Job 清理待确认时继续等待，两项收口后允许进入删除对账。
+
+在本线隔离 K3s v1.34.1、Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和 PostgreSQL 17.11 上，[停止验收](../../apps/bento-server/internal/environment/stop_integration_test.go)调用 [HTTPS 与真实 PVC 联合测试](../../apps/bento-server/internal/workspace/retrieval_kubernetes_test.go)。先确认旧写入端结束与 CSI 卸载，再以预置运营会话提交测试工单。实际受限 ServiceAccount 的临时 Job 从原 PVC 读出单个授权文件，暂存 SHA-256 为 `f136a9c548b9a4eb792d417f1f51724ee1651693a18055e9da457c7107e03196`。运营查询显示 `extracted` 和 `cleanup: confirmed`，数据库保留原卷、操作者和 Job UID，集群回读无取回 Job 或 Pod。该次使用测试工单及文件，真实取回后继续物理销毁的端到端演练、对外交付和目标环境仍待验。 [HTTPS 验证](../../apps/bento-server/internal/workspace/retrieval_test.go)
 
 ### BEN-A03 成员登记销毁申请
 

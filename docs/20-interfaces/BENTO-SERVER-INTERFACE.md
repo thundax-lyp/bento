@@ -67,8 +67,9 @@
 - 准入请求的 JSON 包含 `issuer`、`subject` 和 `reason`，其中 `issuer` 必须匹配 Server 配置的 OIDC 发行方。成功响应包含 `memberId`、`issuer`、`subject` 和 `memberState: "active"`。相同身份重投复用原成员 ID 和首条准入记录，已撤销身份返回 `409`。
 - 退出请求的 JSON 包含 `reason`。运营查询返回 `memberState`、`effectiveAt`、`disconnectRequestedAt`、`writeReleased`、`workspaceState` 和适用的 `retainUntil`。连接关闭时间记录本进程发出取消的时点。仅确认旧写入权回收且仍在 Workspace 保留期内时返回组织工单渠道，保留期届满后成员身份继续保持撤销。
 - 取回受理的 JSON 包含 `ticketId`、`claimantVerificationRef`、`relativePath` 和 `reason`。每项须非空、最长 1024 字节且不得含控制字符。路径以 Workspace 根目录为基准，使用单个规范的相对文件路径。工单和核验引用由运营人员在组织渠道核验后提交。
-- 受理回执和运营查询均返回 `operationId`、`kind: "retrieval"`、`status: "accepted"`、`workspaceId` 和 `acceptedAt`。同一操作者对同一 Workspace 重投相同键和内容，通过当前资格复核后复用原回执。原绑定或授权内容冲突、写入权未回收、保留期已过或销毁已受理时返回 `409`。查询可回读历史受理状态。
-- 取回限于保留期内、写入权已回收且未进入销毁流程的原 Workspace。开始取回和实际交付前均复核条件。销毁受理后禁止新取回及尚未交付的文件交付，实际删除前确认在途取回任务和写入端已退出。取回通过集群内临时只读任务访问原卷，按核准渠道交付。
+- 受理回执返回 `operationId`、`kind: "retrieval"`、`status: "accepted"`、`workspaceId` 和 `acceptedAt`。同一操作者对同一 Workspace 重投相同键和内容，通过当前资格复核后复用原回执。原绑定或授权内容冲突、写入权未回收、保留期已过或销毁已受理时返回 `409`。运营查询在同一操作 ID 下显示当前状态，可为 `accepted`、`running`、`cleanup_pending`、`extracted`、`failed` 或 `ineligible`，并在有相应结果时显示 `cleanup`、`finishedAt` 和 `staged`。
+- 取回限于保留期内、写入权已回收且未进入销毁流程的原 Workspace。开始取回和实际交付前均复核条件。销毁受理后禁止新取回及尚未交付的文件交付，实际删除前确认在途取回任务和写入端已退出。启用执行器需配置独立受限 Runner 的 `BENTO_RETRIEVAL_KUBECONFIG`、`BENTO_RETRIEVAL_KUBE_CONTEXT` 及 `BENTO_RETRIEVAL_IMAGE`。临时 Job 只读访问原卷，单文件暂存上限 16 MiB。确认 Job 及其 Pod 已清理并复核资格后，文件才可进入私有 PostgreSQL 暂存。查询只显示状态。保留期结束或销毁受理后，执行器清空暂存，保留摘要和执行证据。运营渠道交付待接入。
+- 后续物理删除执行器持有同一 `default_workspace` 行锁时，按 `workspace_id` 查询 `workspace_retrieval_operation`。存在 `accepted`、`running`、`cleanup_pending`，或 `cleanup_status = 'pending_confirmation'`，或 `staging_bytes IS NOT NULL` 时，继续等待。对于启动过的任务，可回读 `job_uid`、`cleanup_status` 和 `finished_at`。暂存清空是 PostgreSQL 逻辑删除，数据库备份和底层存储清理按对应存储策略处置。
 - 审计记录关联操作者、目标、原因、授权范围、申请或工单、操作 ID、时间和结果。对外结果区分在线删除、容量回收与备份状态。内部卷标识、领取身份核验材料和交付凭据按用途限制访问。
 - 待验证：目标环境的运营角色配置、工单和交付渠道、确认有效期、临时只读任务权限与清理、PVC 及底层存储处置证据。
 

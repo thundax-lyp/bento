@@ -89,6 +89,7 @@ type Service struct {
 	KnownMember    func(context.Context, *sql.Tx, string) (bool, error)
 	Operators      map[string]bool
 	Retention      time.Duration
+	Retrier        retrievalRunner
 	VerifyRetained func(context.Context, environment.StopTarget) error
 }
 

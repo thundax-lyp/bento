@@ -142,6 +142,19 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	t.Log("Sandbox suspended; original CRI process stopped and CSI NodeUnpublish succeeded; original PVC/PV retained")
 	if runnerConfig != "" {
 		exerciseRetrieval(t, ctx, ret, fetch, payload)
+		if os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL") != "" {
+			fixture, err := json.Marshal(fetch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(ctx, "go", "test", "../workspace", "-run", "^TestRetrievalKubernetesHTTP$", "-count=1", "-v")
+			cmd.Env = append(os.Environ(), "BENTO_RETRIEVAL_HTTP_TEST_TARGET="+string(fixture))
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("HTTPS and Kubernetes retrieval: %v\n%s", err, output)
+			}
+			t.Logf("HTTPS and Kubernetes retrieval:\n%s", output)
+		}
 	}
 
 	for _, mutate := range []func(*ReopenTarget){

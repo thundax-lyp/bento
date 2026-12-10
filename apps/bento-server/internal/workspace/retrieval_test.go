@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,19 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
+
+type testRetrievalRunner struct {
+	read  func(environment.RetrievalTarget, io.Writer) (environment.RetrievalResult, error)
+	clean func(environment.RetrievalTarget) (string, error)
+}
+
+func (r testRetrievalRunner) Retrieve(_ context.Context, target environment.RetrievalTarget, out io.Writer) (environment.RetrievalResult, error) {
+	return r.read(target, out)
+}
+
+func (r testRetrievalRunner) CleanRetrieval(_ context.Context, target environment.RetrievalTarget) (string, error) {
+	return r.clean(target)
+}
 
 func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	db := workspaceTestDB(t)
@@ -151,6 +165,142 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	post("key", strings.Replace(payload, "report.pdf", "other.pdf", 1), 409)
 	send("GET", location, "member", "", "", "", 404)
 
+	const content = "private test report bytes"
+	var cleanupAttempts, reads int
+	var interrupted, loseVolume, revokeActor, cannotStart bool
+	service.Retrier = testRetrievalRunner{
+		clean: func(target environment.RetrievalTarget) (string, error) {
+			cleanupAttempts++
+			var cleanup string
+			if err := db.QueryRow("SELECT cleanup_status FROM workspace_retrieval_operation WHERE operation_id = $1",
+				target.OperationID).Scan(&cleanup); err != nil || cleanup != "pending_confirmation" {
+				t.Fatalf("Kubernetes accessed before committing cleanup marker: %q %v", cleanup, err)
+			}
+			if cannotStart {
+				return "recovered-reader", nil
+			}
+			return "", nil
+		},
+		read: func(target environment.RetrievalTarget, out io.Writer) (environment.RetrievalResult, error) {
+			reads++
+			if target.RelativePath != "docs/report.pdf" || target.Released.Volume != "pvc/pv" ||
+				target.Released.OperationID != "close" || target.Released.MemberID != "exited" {
+				t.Fatalf("worker changed authorized scope: %+v", target)
+			}
+			if cannotStart {
+				return environment.RetrievalResult{Cleanup: "not_started"}, environment.ErrRetainedVolumeUnverified
+			}
+			if _, err := io.WriteString(out, content); err != nil {
+				t.Fatal(err)
+			}
+			if revokeActor {
+				lockCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				tx, err := db.BeginTx(lockCtx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback()
+				if err := auth.LockMember(lockCtx, tx, "operator"); err != nil {
+					t.Fatalf("operator lock held during Kubernetes I/O: %v", err)
+				}
+				if _, err := tx.ExecContext(lockCtx, "INSERT INTO bento_member_revocations VALUES ('operator', now())"); err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if loseVolume {
+				blocked.Store(true)
+			}
+			if interrupted {
+				return environment.RetrievalResult{JobUID: "reader-interrupted", Cleanup: "pending_confirmation"}, errors.New("cleanup interrupted")
+			}
+			return environment.RetrievalResult{JobUID: "reader-1", Cleanup: "confirmed"}, nil
+		},
+	}
+	assertDrained := func(want bool) {
+		t.Helper()
+		tx, err := db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		var workspace string
+		if err := tx.QueryRowContext(t.Context(), "SELECT workspace_id FROM default_workspace WHERE workspace_id = 'workspace' FOR UPDATE").Scan(&workspace); err != nil {
+			t.Fatal(err)
+		}
+		got, err := retrievalsDrained(t.Context(), tx, workspace)
+		if err != nil || got != want {
+			t.Fatalf("destruction sees retrievals drained = %t, want %t (%v)", got, want, err)
+		}
+	}
+	advance := func() {
+		t.Helper()
+		if err := service.advanceRetrieval(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readResult := func(path, status, cleanup string, staged bool) {
+		t.Helper()
+		_, read := send("GET", path, "operator", "", "", "", 200)
+		var state retrievalResult
+		if err := json.Unmarshal([]byte(read), &state); err != nil || state.Status != status ||
+			state.Cleanup != cleanup || (state.Staged != nil && *state.Staged != staged) ||
+			(staged && state.Staged == nil) || strings.Contains(read, content) || strings.Contains(read, "docs/report.pdf") {
+			t.Fatalf("unexpected execution state: %s (%v)", read, err)
+		}
+	}
+	advance()
+	readResult(location, "extracted", "confirmed", true)
+	assertDrained(false)
+	var contents []byte
+	var digest, job string
+	var size int
+	if err := db.QueryRow(`SELECT staging_bytes, staging_sha256, staging_size, job_uid
+ FROM workspace_retrieval_operation WHERE operation_id = $1`, receipt.ID).Scan(&contents, &digest, &size, &job); err != nil || string(contents) != content || digest != fmt.Sprintf("%x", sha256.Sum256([]byte(content))) ||
+		size != len(content) || job != "reader-1" {
+		t.Fatalf("wrong staging or audit evidence: size=%d job=%q err=%v", size, job, err)
+	}
+	if replayLocation, replay := post("key", payload, 202); replayLocation != location || replay != body {
+		t.Fatalf("execution changed the receipt: %s %s", replayLocation, replay)
+	}
+	interrupted = true
+	interruptedLocation, _ := post("interrupted", payload, 202)
+	advance()
+	readResult(interruptedLocation, "cleanup_pending", "pending_confirmation", false)
+	assertDrained(false)
+	exec("UPDATE workspace_retrieval_operation SET retry_after = clock_timestamp() WHERE execution_status = 'cleanup_pending'")
+	advance()
+	readResult(interruptedLocation, "failed", "confirmed", false)
+	if cleanupAttempts != 3 || reads != 2 {
+		t.Fatalf("unexpected read and cleanup counts: %d %d", reads, cleanupAttempts)
+	}
+	interrupted = false
+	cannotStart = true
+	recoveredLocation, _ := post("recovered", payload, 202)
+	exec(`UPDATE workspace_retrieval_operation SET execution_status = 'running', cleanup_status = 'pending_confirmation'
+ WHERE idempotency_key = 'recovered'`)
+	advance()
+	readResult(recoveredLocation, "failed", "confirmed", false)
+	if err := db.QueryRow("SELECT job_uid FROM workspace_retrieval_operation WHERE idempotency_key = 'recovered'").Scan(&job); err != nil || job != "recovered-reader" {
+		t.Fatalf("lost original cleanup evidence after a retry that did not start: %q (%v)", job, err)
+	}
+	cannotStart = false
+	loseVolume = true
+	lostLocation, _ := post("volume-changed", payload, 202)
+	advance()
+	readResult(lostLocation, "ineligible", "confirmed", false)
+	blocked.Store(false)
+	loseVolume = false
+	revokeActor = true
+	revokedLocation, _ := post("operator-revoked", payload, 202)
+	advance()
+	exec("DELETE FROM bento_member_revocations WHERE member_id = 'operator'")
+	readResult(revokedLocation, "ineligible", "confirmed", false)
+	revokeActor = false
+	lockedLocation, _ := post("before-destruction", payload, 202)
 	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() - interval '1 second'")
 	post("expired", payload, 409)
 	post("key", payload, 409)
@@ -171,13 +321,26 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	if checks.Load() != before {
 		t.Fatal("destruction-locked requests reached the provider")
 	}
-	if _, read := send("GET", location, "operator", "", "", "", 200); read != body {
-		t.Fatalf("GET changed the persisted receipt: %s", read)
+	readResult(location, "extracted", "confirmed", false)
+	disabled := service
+	disabled.Retrier = nil
+	if err := disabled.advanceRetrieval(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var liveCopies int
+	if err := db.QueryRow("SELECT count(*) FROM workspace_retrieval_operation WHERE staging_bytes IS NOT NULL").Scan(&liveCopies); err != nil || liveCopies != 0 {
+		t.Fatalf("private copy survived destruction lock with the runner disabled: %d (%v)", liveCopies, err)
+	}
+	advance()
+	readResult(lockedLocation, "ineligible", "confirmed", false)
+	assertDrained(true)
+	if reads != 5 {
+		t.Fatal("destruction-locked request started extraction")
 	}
 
 	rows, err := db.Query(`SELECT operation_id, workspace_id, exit_operation_id, close_operation_id, volume,
  actor_id, idempotency_key, ticket_id, claimant_verification_ref, relative_path, reason, accepted_at
- FROM workspace_retrieval_operation`)
+ FROM workspace_retrieval_operation WHERE idempotency_key = 'key'`)
 	if err != nil {
 		t.Fatal(err)
 	}

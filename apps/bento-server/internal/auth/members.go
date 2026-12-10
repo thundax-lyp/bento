@@ -8,16 +8,31 @@ import (
 
 var ErrMemberRevoked = errors.New("member access revoked")
 
+const memberLockSalt = 78533291
+
 // LockMember serializes member exit with session issuance and allocation admission.
 func LockMember(ctx context.Context, tx *sql.Tx, id string) error {
-	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 78533291))", id)
+	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))", id, memberLockSalt)
 	return err
+}
+
+// TryLockMember avoids waiting when the caller already holds a Workspace lock.
+func TryLockMember(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	var locked bool
+	err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1, $2))", id, memberLockSalt).Scan(&locked)
+	return locked, err
 }
 
 func RequireActiveMember(ctx context.Context, tx *sql.Tx, id string) error {
 	if err := LockMember(ctx, tx, id); err != nil {
 		return err
 	}
+	return CheckActiveMember(ctx, tx, id)
+}
+
+// CheckActiveMember reads revocation without holding the member lock across I/O.
+// Callers that commit an authorized result must also check under the member lock.
+func CheckActiveMember(ctx context.Context, tx *sql.Tx, id string) error {
 	var revoked bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
  SELECT 1 FROM bento_member_revocations WHERE member_id = $1)`, id).Scan(&revoked)

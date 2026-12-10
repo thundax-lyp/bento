@@ -23,6 +23,7 @@ type config struct {
 	operators                               map[string]bool
 	retention                               time.Duration
 	kubernetes                              environment.Kubernetes
+	retriever                               *environment.KubernetesRetrier
 	destroyer                               environment.DestructionProvider
 }
 
@@ -122,6 +123,16 @@ func loadConfig(getenv func(string) string) (config, error) {
 		},
 	}
 	cfg.kubernetes.ProbeFence = cfg.kubernetes.ConfigMapFenceProbe(fenceNamespace)
+	runnerConfig, runnerContext, readerImage := getenv("BENTO_RETRIEVAL_KUBECONFIG"), getenv("BENTO_RETRIEVAL_KUBE_CONTEXT"), getenv("BENTO_RETRIEVAL_IMAGE")
+	if runnerConfig != "" || runnerContext != "" || readerImage != "" {
+		if runnerConfig == "" || runnerContext == "" || readerImage == "" || runnerConfig == cfg.kubernetes.Kubeconfig {
+			return config{}, errors.New("retrieval requires a separate runner kubeconfig, context and reader image")
+		}
+		cfg.retriever = &environment.KubernetesRetrier{
+			Provider: cfg.kubernetes, Image: readerImage,
+			Runner: environment.Kubernetes{Kubeconfig: runnerConfig, Context: runnerContext, Namespace: cfg.kubernetes.Namespace},
+		}
+	}
 	if namespace := getenv("BENTO_DESTRUCTION_EVIDENCE_NAMESPACE"); namespace != "" {
 		kubeconfig := getenv("BENTO_DESTRUCTION_KUBECONFIG")
 		kubeContext := getenv("BENTO_DESTRUCTION_KUBE_CONTEXT")
