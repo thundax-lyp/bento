@@ -1,12 +1,21 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 
 import { runLifecycle } from './ben-a02-lifecycle.mjs';
 
+const execute = promisify(execFile);
+const bindingKeys = ['workspaceId', 'pvcUid', 'pvUid', 'instanceId'];
 const usage = `Usage: node scripts/acceptance/ben-a01.mjs <config.json> <new-evidence.json>
+
+For BEN-A01, set bindingCommand to the read-only observer command array.
+It receives the Workspace ID as its final argument and emits JSON with
+workspaceId, pvcUid, pvUid and instanceId. Set isolated to true for an
+isolated deployment so its evidence is labeled separately from the target.
 
 Add --lifecycle before the paths to exercise BEN-A02 using only Alice.
 Set lifecycle.pdf and lifecycle.bindingCommand in the same config. The command
@@ -114,15 +123,30 @@ async function until(condition, timeoutMs, message) {
     check(false, message);
 }
 
+async function observeBinding(command, workspaceId, timeout) {
+    const [file, ...args] = command;
+    const { stdout } = await execute(file, [...args, workspaceId], { timeout, maxBuffer: 8192 });
+    const observed = JSON.parse(stdout);
+    check(observed?.workspaceId === workspaceId, 'Observer returned a different Workspace');
+    for (const key of bindingKeys) {
+        check(typeof observed[key] === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(observed[key]), 'Invalid binding ' + key);
+    }
+    return Object.fromEntries(bindingKeys.map(key => [key, observed[key]]));
+}
+
 try {
     // Reserve the destination before interacting with the target. Never overwrite evidence.
     await writeFile(evidencePath, JSON.stringify(evidence), { flag: 'wx', mode: 0o600 });
     reserved = true;
     const config = JSON.parse(await readFile(configPath, 'utf8'));
+    check(config.isolated === undefined || typeof config.isolated === 'boolean', 'Invalid isolated flag');
+    evidence.mode = config.localFixture === true ? 'local-fixture' : config.isolated ? 'isolated' : 'target';
     const portal = origin(config.portalOrigin);
     const idp = origin(config.idpOrigin);
     const timeout = config.timeoutMs ?? 120_000;
     check(Number.isSafeInteger(timeout) && timeout > 0, 'Invalid timeoutMs');
+    check(lifecycle || (Array.isArray(config.bindingCommand) && config.bindingCommand.length > 0 &&
+        config.bindingCommand.every(arg => typeof arg === 'string' && arg)), 'Configure a read-only bindingCommand');
     check(lifecycle || typeof config.dsh?.assistant === 'string' && config.dsh.assistant.length > 0,
         'Configure a selector scoped to DSH assistant messages');
     check(typeof config.environmentSuffix === 'string' && config.environmentSuffix.startsWith('.'),
@@ -138,7 +162,6 @@ try {
     }
     const { chromium } = await import(pathToFileURL(resolve(config.playwrightModule)).href);
     browser = await chromium.launch({ executablePath: config.chromiumPath, headless: config.headless ?? true });
-    evidence.mode = config.localFixture === true ? 'local-fixture' : 'target';
     const route = {
         summary: '/api/v1/workspaces/default',
         open: '/api/v1/workspaces/default/open',
@@ -255,6 +278,7 @@ try {
 
     async function runA01() {
         let alice, bob, a, b;
+        let aliceBinding, bobBinding;
         await step('unadmitted account cannot enter or open', async () => {
             const denied = await login('unadmitted', false);
             await denied.context.close();
@@ -266,6 +290,12 @@ try {
             [a, b] = await Promise.all([openWorkspace(alice), openWorkspace(bob)]);
             check(a.workspaceId !== b.workspaceId && a.entry.origin !== b.entry.origin, 'Accounts share a Workspace or environment');
             return { aliceMux: a.socket.status, bobMux: b.socket.status };
+        });
+        await step('two Workspaces have separate live PVCs, PVs and instances', async () => {
+            [aliceBinding, bobBinding] = await Promise.all([a, b].map(({ workspaceId }) =>
+                observeBinding(config.bindingCommand, workspaceId, timeout)));
+            check(bindingKeys.every(key => aliceBinding[key] !== bobBinding[key]), 'Accounts share a Workspace, volume or instance');
+            return { alice: aliceBinding, bob: bobBinding };
         });
         await step('native DSH conversation returns assistant output', async () => {
             const page = alice.page;
@@ -328,7 +358,7 @@ try {
             check(!a.socket.closed && !b.socket.closed, 'Expected active browser connections before logout');
             const observed = portalPage.waitForResponse(response => matches(response, portal, '/logout', 'POST'), { timeout });
             observed.catch(() => {});
-            await portalPage.evaluate(() => fetch('/logout', { method: 'POST', redirect: 'manual' }).then(() => null));
+            await portalPage.locator('form[action="/logout"] button').click();
             status((await observed).status(), [303]);
             const request = alice.context.request;
             status((await request.get(portal + route.summary, {
@@ -346,6 +376,11 @@ try {
             const restored = await openWorkspace(repeated);
             check(restored.workspaceId === a.workspaceId && restored.entry.origin === a.entry.origin,
                 'Re-login changed the ready Workspace or environment');
+            const [repeatedBinding, retainedBinding] = await Promise.all([restored, b].map(({ workspaceId }) =>
+                observeBinding(config.bindingCommand, workspaceId, timeout)));
+            check(bindingKeys.every(key => repeatedBinding[key] === aliceBinding[key] && retainedBinding[key] === bobBinding[key]),
+                'Re-login changed a Workspace, volume or instance binding');
+            return { alice: repeatedBinding, bob: retainedBinding, muxStatus: restored.socket.status };
         });
     }
 
