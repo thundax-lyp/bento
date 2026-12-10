@@ -38,6 +38,8 @@
 
 文件通过受授权的环境域名发往沙盒内 DSH Web。导入成功返回已保存路径，拒绝结果区分文件超限、Workspace 导入配额不足、已有在途导入和路径重名。限制在导入前可见，Gateway 保护环境归属，导入组件负责文件和配额语义。沙盒扩展使用 `GET /api/bento/workspace-pdf/limits` 返回限制和在途状态，`POST /api/bento/workspace-pdf?name=…` 接受 PDF 原始字节。成功返回 201、保存路径、字节数和 SHA-256。413 表示单文件超限，507 区分配额不足或存储不足，409 区分已有在途或重名。
 
+在 DSH Web 的 Workspace 编辑区可以按文件名或完整保存路径查找 PDF。`GET /api/bento/workspace-pdf/file?path=…` 通过当前环境会话查询同一挂载卷根目录，返回规范的 `path` 和 `bytes`。400 表示路径格式超出查找范围，404 表示没有可定位的常规文件，503 表示 Workspace 不可用。查找只返回元数据，文件正文由当前 DSH 会话从返回路径读取。
+
 ## 运营操作
 
 以下为 MVP 路径和语义草案。运营页面调用同一权限与状态契约。操作者身份来自有效会话。成员准入使用可信 OIDC 的 issuer 和 subject。

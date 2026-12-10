@@ -60,7 +60,7 @@ export async function readPdf(page, origin, source, timeout, check) {
 }
 
 export async function runLifecycle({
-    config, normalPath, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
+    config, normalPath, browserReuse, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
 }) {
     const { pdf, bindingCommand, fenceCommand, kinds = ['stop', 'release'] } = config.lifecycle ?? {};
     check(Array.isArray(kinds) && kinds.length > 0 && new Set(kinds).size === kinds.length &&
@@ -71,14 +71,21 @@ export async function runLifecycle({
         check(Array.isArray(fenceCommand) && fenceCommand.length &&
             fenceCommand.every(arg => typeof arg === 'string' && arg), 'Invalid lifecycle.fenceCommand');
     }
-    const input = await readFile(pdf);
-    check(input.length <= 64 * 1024 && input.subarray(0, 5).toString() === '%PDF-', 'Use a small PDF of at most 64 KiB');
-    const name = 'bento-a02-' + randomUUID() + '.pdf';
-    const source = { name, path: '/workspace/' + name, bytes: input.length, sha256: digest(input) };
+    async function fixture(path) {
+        check(typeof path === 'string' && path, 'Configure both PDF fixture paths');
+        const input = await readFile(path);
+        check(input.length <= 64 * 1024 && input.subarray(0, 5).toString() === '%PDF-', 'Use a small PDF of at most 64 KiB');
+        const name = 'bento-a02-' + randomUUID() + '.pdf';
+        const source = { name, path: '/workspace/' + name, bytes: input.length, sha256: digest(input) };
+        return { input, source };
+    }
+    const primary = await fixture(pdf);
+    const secondary = browserReuse ? await fixture(config.lifecycle.neighborPdf) : undefined;
+    check(!secondary || secondary.source.sha256 !== primary.source.sha256, 'Use distinct PDF fixtures for each member');
     const headers = { Origin: portal };
     const requestOptions = { maxRedirects: 0, timeout };
-    const open = async requireOpen => {
-        const account = await login('alice', true);
+    const open = async (label, requireOpen) => {
+        const account = await login(label, true);
         return { ...account, ...await openWorkspace(account, requireOpen) };
     };
     async function observe(workspaceId) {
@@ -122,11 +129,11 @@ export async function runLifecycle({
 
     let current, binding, readback;
     await step('portal opens native DSH', async () => {
-        current = await open(false);
+        current = await open('alice', false);
         return { muxStatus: current.socket.status };
     });
-    await step('browser imports PDF to Workspace', async () => {
-        const { page, entry } = current;
+    async function prepareComposer(account) {
+        const { page } = account;
         const preview = config.dsh?.continueSelector ? page.locator(config.dsh.continueSelector)
             : page.getByRole('button', { name: 'Continue', exact: true });
         await preview.click({ timeout: 5000 }).catch(async error => {
@@ -134,15 +141,21 @@ export async function runLifecycle({
         });
         if (normalPath && config.dsh?.workspaceSelector) {
             const workspace = page.locator(config.dsh.workspaceSelector).first();
-            await workspace.click();
+            const importButton = page.getByRole('button', { name: '导入 PDF', exact: true });
+            await workspace.or(importButton).first().waitFor();
+            if (!await importButton.isVisible()) await workspace.click();
         } else {
             await selectWorkspaceRoot(page);
             await page.reload();
-            current.socket = await current.activeSocket(current.socket);
+            account.socket = await account.activeSocket(account.socket);
         }
-        await uploadPdf(page, entry.origin, source, input, status, check);
+    }
+    async function importFixture(account, { source, input }) {
+        await prepareComposer(account);
+        await uploadPdf(account.page, account.entry.origin, source, input, status, check);
         return { path: source.path, bytes: source.bytes, sha256: source.sha256 };
-    });
+    }
+    await step('browser imports PDF to Workspace', () => importFixture(current, primary));
 
     async function selectWorkspaceRoot(page) {
         const add = page.getByRole('button', { name: 'Add workspace', exact: true });
@@ -158,7 +171,7 @@ export async function runLifecycle({
     const instances = new Set();
     await step('observe initial binding and read PDF in DSH session', async () => {
         binding = await observe(current.workspaceId);
-        readback = await readPdf(current.page, current.entry.origin, source, timeout, check);
+        readback = await readPdf(current.page, current.entry.origin, primary.source, timeout, check);
         sessions.add(readback.sessionId);
         instances.add(binding.instanceId);
         return { binding, readback };
@@ -167,14 +180,16 @@ export async function runLifecycle({
     let neighbor, neighborBinding;
     if (normalPath) {
         await step('neighbor opens a separate Workspace from the same portal', async () => {
-            const account = await login('bob', true);
-            neighbor = { ...account, ...await openWorkspace(account) };
+            neighbor = await open('bob', false);
             neighborBinding = await observe(neighbor.workspaceId);
             check(neighbor.entry.origin !== current.entry.origin &&
                 ['workspaceId', 'pvcUid', 'pvUid', 'instanceId'].every(key => neighborBinding[key] !== binding[key]),
                 'Neighbor and importing member share a Workspace, volume or Pod');
             return { binding: neighborBinding, muxStatus: neighbor.socket.status };
         });
+    }
+    if (browserReuse) {
+        await step('Bob imports a distinct PDF through native DSH', () => importFixture(neighbor, secondary));
     }
     async function verifyNeighbor() {
         const httpStatus = await neighbor.page.evaluate(({ origin, timeout }) => {
@@ -190,13 +205,14 @@ export async function runLifecycle({
         return { httpStatus, muxStatus: neighbor.socket.status, binding: observed };
     }
 
-    for (const kind of kinds) {
+    async function closeAndReopen(label, source, kind) {
+        const description = label === 'alice' ? kind : label + ' ' + kind;
         const previous = current;
         const oldBinding = binding;
         const request = previous.context.request;
         const workspacePath = '/api/v1/workspaces/' + encodeURIComponent(previous.workspaceId);
         let operationPath, pending, pendingStarted;
-        await step(kind + ' accepts close and revokes live entry', async () => {
+        await step(description + ' accepts close and revokes live entry', async () => {
             pendingStarted = Date.now();
             const issued = await request.post(portal + route.access(previous.workspaceId), { ...requestOptions, headers });
             status(issued.status(), [200]);
@@ -220,7 +236,7 @@ export async function runLifecycle({
             status(sessionDenied.status(), [401, 403, 404]);
             return { operationPath, entryStatus: entryDenied.status(), sessionStatus: sessionDenied.status(), muxClosed: true };
         });
-        await step(kind + ' operation succeeds', async () => {
+        await step(description + ' operation succeeds', async () => {
             const deadline = Date.now() + timeout;
             while (Date.now() < deadline) {
                 const response = await request.get(portal + operationPath, {
@@ -244,12 +260,12 @@ export async function runLifecycle({
             check(false, 'Close operation did not succeed before timeout');
         });
         if (fenceCommand) {
-            await step(kind + ' verifies original CRI writer and CSI release', () =>
+            await step(description + ' verifies original CRI writer and CSI release', () =>
                 confirmFence(operationPath.split('/').at(-1), oldBinding));
         }
-        if (neighbor) await step(kind + ' leaves the neighbor accessible before reopen', verifyNeighbor);
-        await step(kind + ' opens fresh browser entry and preserves PVC and PV', async () => {
-            current = await open(true);
+        if (neighbor) await step(description + ' leaves the neighbor accessible before reopen', verifyNeighbor);
+        await step(description + ' opens fresh browser entry and preserves PVC and PV', async () => {
+            current = await open(label, true);
             check(current.workspaceId === previous.workspaceId, 'Workspace changed after reopen');
             const reopened = await observe(current.workspaceId);
             check(reopened.pvcUid === binding.pvcUid && reopened.pvUid === binding.pvUid &&
@@ -266,12 +282,37 @@ export async function runLifecycle({
             await previous.context.close();
             return { binding: reopened, oldSessionStatus: oldSession.status(), muxStatus: current.socket.status };
         });
-        await step(kind + ' reopened DSH session reads the original path and digest', async () => {
+        if (browserReuse) {
+            await step(description + ' locates PDF in native DSH by filename and saved path', async () => {
+                await prepareComposer(current);
+                const { page } = current;
+                const field = page.getByLabel('PDF 文件名或保存路径');
+                const button = page.getByRole('button', { name: '查找 PDF', exact: true });
+                const result = page.locator('[data-bento-pdf-find]')
+                    .filter({ hasText: `已找到 ${source.path}（${source.bytes} 字节）` });
+                for (const value of [source.name, source.path]) {
+                    await field.fill(value);
+                    await button.click();
+                    await result.waitFor();
+                }
+                return { filename: source.name, path: source.path, bytes: source.bytes };
+            });
+        }
+        await step(description + ' reopened DSH session reads the original path and digest', async () => {
             readback = await readPdf(current.page, current.entry.origin, source, timeout, check);
             check(!sessions.has(readback.sessionId), 'Reopen reused an old DSH session');
             sessions.add(readback.sessionId);
             return readback;
         });
-        if (neighbor) await step(kind + ' reopen leaves the neighbor accessible', verifyNeighbor);
+        if (neighbor) await step(description + ' reopen leaves the neighbor accessible', verifyNeighbor);
+    }
+    for (const kind of kinds) {
+        await closeAndReopen('alice', primary.source, kind);
+    }
+    if (browserReuse) {
+        [current, neighbor] = [neighbor, current];
+        [binding, neighborBinding] = [neighborBinding, binding];
+        instances.add(binding.instanceId);
+        await closeAndReopen('bob', secondary.source, 'stop');
     }
 }
