@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const [module, chromium] = process.argv.slice(2);
@@ -10,7 +11,7 @@ if (!module || !chromium) {
     process.exit(2);
 }
 const prefix = "bento-ben0503-" + randomBytes(6).toString("hex");
-const root = mkdtempSync("/private/tmp/" + prefix + "-");
+const root = mkdtempSync(join(realpathSync(tmpdir()), prefix + "-"));
 const image = prefix + ":dsh";
 const db = prefix + "-db";
 const docker = (...args) => execFileSync("docker", args, { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
