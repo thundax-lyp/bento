@@ -42,16 +42,13 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 			if _, err := s.close(ctx, "member", "work", "initial-key", kind); !errors.Is(err, errClosingConflict) {
 				t.Fatalf("same key was reused for a different operation: %v", err)
 			}
-			closed, err := s.close(ctx, "member", "work", "close-key", kind)
-			if err != nil {
-				t.Fatal(err)
-			}
 			mux := http.NewServeMux()
 			s.Register(mux, func(r *http.Request) (string, bool) { return r.Header.Get("X-Identity"), true })
 			request := func(method, path, who, key string) *httptest.ResponseRecorder {
 				r := httptest.NewRequest(method, "https://portal.example"+path, nil)
 				r.Header.Set("X-Identity", who)
 				r.Header.Set("Idempotency-Key", key)
+				r.Header.Set("Origin", "https://portal.example")
 				w := httptest.NewRecorder()
 				mux.ServeHTTP(w, r)
 				return w
@@ -63,10 +60,17 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 				res := request("GET", summaryPath, "member", "")
 				var got summary
 				if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &got) != nil ||
-					got.WorkspaceID != "work" || got.EnvironmentState != state ||
+					got.WorkspaceID != "work" || got.WorkspaceState != "available" || got.EnvironmentState != state ||
 					got.CloseKind != kind || got.AppURL != "" {
 					t.Fatalf("unexpected Workspace summary for %s: %d %s", state, res.Code, res.Body)
 				}
+			}
+			response := request("POST", "/api/v1/workspaces/work/"+kind, "member", "close-key")
+			var closed operation
+			if response.Code != 202 || json.Unmarshal(response.Body.Bytes(), &closed) != nil ||
+				closed.Kind != kind || closed.ID == "" || closed.Status != "accepted" ||
+				response.Header().Get("Location") != "/api/v1/operations/"+closed.ID {
+				t.Fatalf("unexpected close receipt: %d %s", response.Code, response.Body)
 			}
 			assertClosed("closing")
 			if got := request("POST", openPath, "member", "new").Code; got != 409 {
@@ -78,6 +82,12 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertClosed("released")
+			response = request("GET", response.Header().Get("Location"), "member", "")
+			var completed operation
+			if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &completed) != nil ||
+				completed.ID != closed.ID || completed.Kind != kind || completed.Status != "succeeded" {
+				t.Fatalf("unexpected close readback: %d %s", response.Code, response.Body)
+			}
 			initialReplay := request("POST", openPath, "member", "initial-key")
 			if initialReplay.Code != 202 || initialReplay.Header().Get("Location") != "/api/v1/operations/initial-open" {
 				t.Fatal("a late first-open retry created a reopen")
