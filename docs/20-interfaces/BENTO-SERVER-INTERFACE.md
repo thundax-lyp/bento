@@ -54,6 +54,7 @@
 - 成员销毁申请的 JSON 入参为 `reason`，去掉首尾空白后须非空，原始原因最长 1024 字节。POST 的 `201` 响应带查询入口 `Location`，POST 和 GET 均返回 `requestId`、`workspaceId`、`reason`、`status`、`createdAt`。登记状态为 `submitted`。申请人从服务端会话取得并持久化。
 - 同一申请人对同一 Workspace 重投相同键和原因，复用原申请及 `Location`。同键更改原因返回 `409`。他人目标与不存在的目标均返回 `404`。GET 同时核对路径内的 Workspace 和申请 ID，并根据申请人或运营权限授权。
 
+- 销毁确认使用可信运营会话。请求中的 `requestId` 和 `memberId` 必须匹配目标 Workspace 的成员申请与当前归属。`scope` 取 `workspace_and_dsh`，覆盖 Workspace 文件和 DSH 会话历史、附件及配置。`backupPolicy` 取 `retain_separately`，表示备份按独立保留规则处置。服务端保存当前绑定并返回 `confirmationId` 和 `expiresAt`，有效期 5 分钟。缺可信绑定返回 `409`，申请与目标不匹配返回 `404`。确认仅登记授权，受理销毁时再核对绑定、确认有效期和生命周期条件。
 - 退出结果包含撤权生效时间、连接关闭、写入权回收及保留截止时间。运营查询还返回处置阶段及 Workspace 的保留或锁定状态。已受理销毁的结果分项记录在线删除、在线容量回收和备份状态。仅在线数据目标全部确认处置后可报告在线删除完成。
 - 授权或目标校验失败时不加销毁锁。确认过期、已消费、绑定改变或目标冲突时返回 `409`。同一已受理请求重投时先按幂等键查原操作，仍须校验查询权限。
 - 准入请求的 JSON 包含 `issuer`、`subject` 和 `reason`，其中 `issuer` 必须匹配 Server 配置的 OIDC 发行方。成功响应包含 `memberId`、`issuer`、`subject` 和 `memberState: "active"`。相同身份重投复用原成员 ID 和首条准入记录，已撤销身份返回 `409`。
