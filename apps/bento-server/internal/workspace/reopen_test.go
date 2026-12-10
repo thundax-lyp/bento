@@ -55,18 +55,19 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 			}
 			const summaryPath = "/api/v1/workspaces/default"
 			const openPath = summaryPath + "/open"
+			var closed operation
 			assertClosed := func(state string) {
 				t.Helper()
 				res := request("GET", summaryPath, "member", "")
 				var got summary
 				if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &got) != nil ||
 					got.WorkspaceID != "work" || got.WorkspaceState != "available" || got.EnvironmentState != state ||
-					got.CloseKind != kind || got.AppURL != "" {
+					got.CloseKind != kind || got.AppURL != "" ||
+					(state == "closing" && got.CloseOperationID != closed.ID) || (state == "released" && got.CloseOperationID != "") {
 					t.Fatalf("unexpected Workspace summary for %s: %d %s", state, res.Code, res.Body)
 				}
 			}
 			response := request("POST", "/api/v1/workspaces/work/"+kind, "member", "close-key")
-			var closed operation
 			if response.Code != 202 || json.Unmarshal(response.Body.Bytes(), &closed) != nil ||
 				closed.Kind != kind || closed.ID == "" || closed.Status != "accepted" ||
 				response.Header().Get("Location") != "/api/v1/operations/"+closed.ID {

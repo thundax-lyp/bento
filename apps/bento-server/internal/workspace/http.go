@@ -16,6 +16,7 @@ type summary struct {
 	EnvironmentState string                         `json:"environmentState"`
 	AppURL           string                         `json:"appUrl,omitempty"`
 	FailureStage     environment.PreparationFailure `json:"failureStage,omitempty"`
+	CloseOperationID string                         `json:"closeOperationId,omitempty"`
 	CloseKind        string                         `json:"closeKind,omitempty"`
 	OpenOperationID  string                         `json:"openOperationId,omitempty"`
 }
@@ -137,6 +138,7 @@ func (s Service) Register(mux *http.ServeMux, member func(*http.Request) (string
 				state.EnvironmentState = "released"
 			} else if r.closing {
 				state.EnvironmentState = "closing"
+				state.CloseOperationID = r.closeOperationID
 			} else if ready {
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
 			}
