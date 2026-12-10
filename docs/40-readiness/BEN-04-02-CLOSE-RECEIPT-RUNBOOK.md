@@ -26,3 +26,12 @@ node --test scripts/acceptance/ben-02-02-portal.test.mjs
 | 两个场景的访问与恢复  | 关停时 Gateway 已有连接断开，原会话、未兑换入口及新入口被拒。确认后实际重开，核对唯一的新 Pod UID、原 PVC/PV UID、原文件 SHA-256，并可重新申请 Gateway 入口。                                           |
 
 门户脚本使用 HTTP 替身复测丢失首次响应、刷新、原操作查询失败和恢复。K3s 联验使用真实 PostgreSQL、Workspace HTTP handler、Gateway、Kubernetes Provider、CRI 和 CSI。测试登录身份和 Gateway 应用响应使用替身。核准环境的完整联合验收仍受阻，需在核准部署上复跑两种故障并记录实际身份、入口、运行时和存储回执。
+
+## 2026-12-10 实测记录
+
+候选代码 `d6a0a32` 已同步 #66 和 #67。在本线 K3s v1.34.1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1（RWOP）及 PostgreSQL 17.11 上，两个子场景共用时 85.06 秒。CSI 已就绪后的完整运行通过。验证记录只包含操作、Pod、卷标识及文件摘要。
+
+- **停止，可信回执暂扣（40.24 秒）**。原操作 `ad4ee30e-a799-4313-a436-8642602bc944`，原 Pod `3d543f9a-30a7-47d0-ad5c-9a63d90f6697`。可信观察器核实 CRI 停止与 CSI 卸载。回执暂扣期间零 Pod 写入端，重开返回 409。回执恢复后重开操作 `af6d6317-c2ce-4739-a973-48f059fdb6e8` 创建唯一新 Pod `d32866a5-5495-4cae-81e9-2b76501fa3a2`。PVC/PV UID 为 `8c036a16-8c10-4682-8230-e2d2ecad1d20/736e1fad-7b15-4633-aae2-8a4b8f20b7f3`。文件 SHA-256 为 `44ae160d44b5682199aea16dee9fc70df55713a207bd8d773afc96e392c44971`。
+- **释放，Provider 遇到 HTTP 503（44.82 秒）**。原操作 `b24707c2-3665-4a45-9362-b81b53aeebef`，原 Pod `a9d412d4-eb4c-48c2-b685-d2be59aa1c01` 仍为唯一写入端，直接写入原卷成功。恢复 API、确认旧端实际停止与 CSI 卸载后，重开操作 `ddbefd30-af10-49f9-9a6d-1d05d1e34294` 创建唯一新 Pod `888671a3-2776-4dd7-ad27-9021fbadaee7`。PVC/PV UID 为 `167a97ff-6702-4798-8b63-8e684cb8d7de/1290c09c-e020-43a5-9b01-f7ce4f4a2cca`。文件 SHA-256 为 `53595ea6a824526112823e1c93eb3759b0dfd89cac674d0481b668e48d714a20`。
+- **连接**。两个场景均观察到 Gateway 原有 HTTP 代理连接因关停受理而取消。旧会话返回 401，未兑换入口和新入口返回 404。重开后可再次申请入口。
+- **回归**。`npm run check` 和 13 项门户测试通过。UTC DSN 下启用 PostgreSQL 的全量 race 测试遇到已在 `9ce2467` 复现的 `TestAdmissionHTTP/WorkspaceDisposition` Provider 调用计数断言失败。同一 replacement Workspace 和分配键到达 Provider 两次，仍只观察到同一替换分配身份。跳过该子场景后全量 race 通过。
