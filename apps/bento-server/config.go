@@ -23,6 +23,7 @@ type config struct {
 	operators                               map[string]bool
 	retention                               time.Duration
 	kubernetes                              environment.Kubernetes
+	retriever                               *environment.KubernetesRetrier
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -121,6 +122,16 @@ func loadConfig(getenv func(string) string) (config, error) {
 		},
 	}
 	cfg.kubernetes.ProbeFence = cfg.kubernetes.ConfigMapFenceProbe(fenceNamespace)
+	runnerConfig, runnerContext, readerImage := getenv("BENTO_RETRIEVAL_KUBECONFIG"), getenv("BENTO_RETRIEVAL_KUBE_CONTEXT"), getenv("BENTO_RETRIEVAL_IMAGE")
+	if runnerConfig != "" || runnerContext != "" || readerImage != "" {
+		if runnerConfig == "" || runnerContext == "" || readerImage == "" || runnerConfig == cfg.kubernetes.Kubeconfig {
+			return config{}, errors.New("retrieval requires a separate runner kubeconfig, context and reader image")
+		}
+		cfg.retriever = &environment.KubernetesRetrier{
+			Provider: cfg.kubernetes, Image: readerImage,
+			Runner: environment.Kubernetes{Kubeconfig: runnerConfig, Context: runnerContext, Namespace: cfg.kubernetes.Namespace},
+		}
+	}
 	return cfg, nil
 }
 

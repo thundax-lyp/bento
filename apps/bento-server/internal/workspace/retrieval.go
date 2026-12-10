@@ -26,7 +26,16 @@ CREATE TABLE IF NOT EXISTS workspace_retrieval_operation (
  ticket_id text NOT NULL, claimant_verification_ref text NOT NULL,
  relative_path text NOT NULL, reason text NOT NULL, accepted_at timestamptz NOT NULL,
  UNIQUE (workspace_id, actor_id, idempotency_key)
-);`
+);
+ALTER TABLE workspace_retrieval_operation
+ ADD COLUMN IF NOT EXISTS execution_status text NOT NULL DEFAULT 'accepted',
+ ADD COLUMN IF NOT EXISTS cleanup_status text NOT NULL DEFAULT 'not_started',
+ ADD COLUMN IF NOT EXISTS job_uid text,
+ ADD COLUMN IF NOT EXISTS finished_at timestamptz,
+ ADD COLUMN IF NOT EXISTS retry_after timestamptz,
+ ADD COLUMN IF NOT EXISTS staging_bytes bytea,
+ ADD COLUMN IF NOT EXISTS staging_sha256 text,
+ ADD COLUMN IF NOT EXISTS staging_size integer;`
 
 var errRetrievalConflict = errors.New("retrieval is ineligible or the key has conflicting authorization")
 
@@ -50,11 +59,14 @@ func (i *retrievalInput) validate() bool {
 }
 
 type retrievalResult struct {
-	ID          string    `json:"operationId"`
-	Kind        string    `json:"kind"`
-	Status      string    `json:"status"`
-	WorkspaceID string    `json:"workspaceId"`
-	AcceptedAt  time.Time `json:"acceptedAt"`
+	ID          string     `json:"operationId"`
+	Kind        string     `json:"kind"`
+	Status      string     `json:"status"`
+	WorkspaceID string     `json:"workspaceId"`
+	AcceptedAt  time.Time  `json:"acceptedAt"`
+	Cleanup     string     `json:"cleanup,omitempty"`
+	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+	Staged      *bool      `json:"staged,omitempty"`
 }
 
 func (s Service) acceptRetrieval(ctx context.Context, actor auth.Session, workspace, key string, input retrievalInput) (retrievalResult, error) {
@@ -181,9 +193,17 @@ func workspaceDestructionLocked(ctx context.Context, tx *sql.Tx, workspace strin
 }
 
 func (s Service) getRetrieval(ctx context.Context, id string) (retrievalResult, error) {
+	var cleanup sql.NullString
 	result := retrievalResult{ID: id, Kind: "retrieval", Status: "accepted"}
-	err := s.DB.QueryRowContext(ctx, `SELECT workspace_id, accepted_at FROM workspace_retrieval_operation
- WHERE operation_id = $1`, id).Scan(&result.WorkspaceID, &result.AcceptedAt)
+	err := s.DB.QueryRowContext(ctx, `SELECT workspace_id, accepted_at, execution_status,
+ NULLIF(cleanup_status, 'not_started'), finished_at,
+ CASE WHEN finished_at IS NOT NULL THEN staging_bytes IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = r.workspace_id)
+  AND EXISTS (SELECT 1 FROM workspace_member_exit e WHERE e.operation_id = r.exit_operation_id
+   AND e.retain_until > clock_timestamp()) END
+ FROM workspace_retrieval_operation r WHERE operation_id = $1`, id).
+		Scan(&result.WorkspaceID, &result.AcceptedAt, &result.Status, &cleanup, &result.FinishedAt, &result.Staged)
+	result.Cleanup = cleanup.String
 	return result, err
 }
 

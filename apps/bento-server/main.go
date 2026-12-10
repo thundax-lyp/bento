@@ -45,6 +45,11 @@ func run() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if cfg.retriever != nil {
+		if err := cfg.retriever.VerifyRunnerIdentity(ctx); err != nil {
+			return err
+		}
+	}
 	spaces := workspace.Service{DB: db, Provider: cfg.kubernetes, Template: cfg.kubernetes.Template}
 	handler, err := serverHandler(ctx, cfg, &spaces)
 	if err != nil {
@@ -55,6 +60,7 @@ func run() error {
 	defer stopWorker()
 	go spaces.RunCloseOperations(workerCtx)
 	go spaces.RunReopenOperations(workerCtx)
+	go spaces.RunRetrievalOperations(workerCtx)
 
 	server := http.Server{
 		Addr: cfg.listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
@@ -124,6 +130,9 @@ func serverHandler(ctx context.Context, cfg config, spaces *workspace.Service) (
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
 	spaces.KnownMember, spaces.Operators, spaces.Retention = identity.KnowsMember, cfg.operators, cfg.retention
 	spaces.VerifyRetained = cfg.kubernetes.VerifyRetainedVolume
+	if cfg.retriever != nil {
+		spaces.Retrier = cfg.retriever
+	}
 	spaces.Register(portal, func(r *http.Request) (string, bool) {
 		s, ok := identity.FromRequest(r)
 		return s.MemberID, ok

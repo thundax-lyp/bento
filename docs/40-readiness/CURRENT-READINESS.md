@@ -274,11 +274,11 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 节点观察器确认原写入端停止及原卷卸载后，运营查询显示保留，原 PVC/PV 和测试文件仍在。45 秒测试保留期到期后隐藏取回渠道，身份继续保持撤销。PostgreSQL 竞态测试和 Gateway WebSocket 测试还覆盖在途重开保持关闭、同进程连接取消及隔离。目标环境的跨副本断连、授权取回交付与销毁仍待验收。 [退出测试](../../apps/bento-server/internal/workspace/exit_test.go) · [Gateway 测试](../../apps/bento-server/internal/gateway/gateway_test.go)
 
-### BEN-A03 授权取回 HTTP 受理
+### BEN-A03 授权取回 HTTP 受理与执行状态
 
 2026-12-10，在隔离 PostgreSQL 17.4 上，经 HTTPS 路由与 Bento 会话 Cookie 受理运营工单，返回持久操作 ID 和 `202`，可按 `Location` 回读。相同请求复用原回执，同键更改路径返回 `409`。普通成员、跨来源、过期、未确认释放、错绑及已有销毁操作均被拒。数据库回读验证工单、领取人核验引用、路径、原因、操作者、时间及原退出、释放操作和卷引用，HTTP 回执只含状态字段。
 
-本轮使用预置会话、退出记录、销毁操作测试表和 Provider 替身。目标环境的工单核验、真实销毁受理联调、取回执行、文件交付、临时任务清理与拒绝审计仍待验。 [HTTPS 验证](../../apps/bento-server/internal/workspace/retrieval_test.go)
+在本机隔离 PostgreSQL 17 和 HTTPS 回归中，用预置会话、退出记录及 Provider 替身验证执行器从持久受理记录恢复，按原卷及路径请求提取，校验私有暂存字节和 SHA-256，回读清理状态和审计。模拟未确认清理时，重启式重投只重试清理。通过实际销毁受理 HTTP 路由锁定后，在途受理被收口，逻辑暂存被清空，取回 Job 未启动。隔离 Kubernetes 上从真实 PVC 到执行器的连通验证、实际临时 Job 清理、物理删除执行器联调及对外交付待验。 [HTTPS 验证](../../apps/bento-server/internal/workspace/retrieval_test.go)
 
 ### BEN-A03 成员登记销毁申请
 
