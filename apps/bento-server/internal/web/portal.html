@@ -24,8 +24,8 @@ async function request(url, options) {
 function show(workspace) {
   ready = workspace.environmentState === "ready" && workspace.workspaceId;
   operation = workspace.openOperationId ? "/api/v1/operations/" + encodeURIComponent(workspace.openOperationId) : undefined;
-  open.textContent = ready ? "进入 DSH" : "打开 Workspace";
-  status.textContent = [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
+  open.textContent = ready ? "进入 DSH" : operation ? "继续查询" : "打开 Workspace";
+  status.textContent = operation ? "Workspace 创建结果待确认" : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
 }
 async function refresh() {
@@ -54,6 +54,7 @@ open.onclick = async () => {
       address = response.headers.get("Location");
       if (!address?.startsWith("/api/v1/operations/")) throw Error("打开请求缺少操作地址");
     }
+    operation = address;
     for (let i = 0; i < 60; i++) {
       const result = await (await request(address)).json();
       if (result.status === "failed") {
@@ -66,14 +67,15 @@ open.onclick = async () => {
         if (ready) await enter();
         return;
       }
-      status.textContent = "正在打开 Workspace";
+      status.textContent = "Workspace 创建结果待确认";
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
-    throw Error("Workspace 仍在打开，点击继续查询");
+    throw Error("Workspace 创建结果仍待确认，点击继续查询");
   } catch (error) {
     if (error.status === 404) operation = undefined;
     status.textContent = error.message;
   } finally {
+    open.textContent = ready ? "进入 DSH" : operation ? "继续查询" : "打开 Workspace";
     open.disabled = false;
   }
 };
