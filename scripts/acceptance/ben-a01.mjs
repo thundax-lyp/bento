@@ -27,6 +27,8 @@ The ben-a02-kubernetes.mjs observer provides both commands with a read-only
 Kubernetes identity. See ben-a02-kubernetes.example.json.
 By default both closures are exercised. Set lifecycle.kinds to ["stop"] or
 ["release"] to reproduce one path on its own dedicated Workspace.
+Use --normal-path for BEN-A02 HTTPS acceptance with both closures, independent
+Kubernetes binding and fence evidence, and a second admitted account.
 
 Copy ben-a01.example.json outside the repository and set the target origins,
 Playwright module, IdP selectors and account environment-variable names.
@@ -45,7 +47,8 @@ if (process.argv[2] === '--help') {
     process.stdout.write(usage);
     process.exit(0);
 }
-const lifecycle = process.argv[2] === '--lifecycle';
+const normalPath = process.argv[2] === '--normal-path';
+const lifecycle = normalPath || process.argv[2] === '--lifecycle';
 const [configPath, evidencePath] = process.argv.slice(lifecycle ? 3 : 2);
 if (!configPath || !evidencePath) {
     process.stderr.write(usage);
@@ -53,6 +56,7 @@ if (!configPath || !evidencePath) {
 }
 
 const evidence = { scenario: lifecycle ? 'BEN-A02' : 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
+if (normalPath) evidence.profile = 'normal-path';
 let browser, reserved, stage = 'configuration';
 
 function check(condition, message) {
@@ -148,6 +152,16 @@ try {
     const config = JSON.parse(await readFile(configPath, 'utf8'));
     check(config.isolated === undefined || typeof config.isolated === 'boolean', 'Invalid isolated flag');
     evidence.mode = config.localFixture === true ? 'local-fixture' : config.isolated ? 'isolated' : 'target';
+    if (normalPath) {
+        check(Object.hasOwn(config, 'isolated') && config.localFixture !== true,
+            'Normal path requires explicit isolated or target HTTPS configuration');
+        check(config.lifecycle?.kinds === undefined, 'Normal path always exercises both closures');
+        for (const name of ['bindingCommand', 'fenceCommand']) {
+            const command = config.lifecycle?.[name];
+            check(Array.isArray(command) && command.length && command.every(arg => typeof arg === 'string' && arg),
+                'Normal path requires lifecycle.' + name);
+        }
+    }
     const portal = origin(config.portalOrigin);
     const idp = origin(config.idpOrigin);
     const timeout = config.timeoutMs ?? 120_000;
@@ -413,7 +427,7 @@ try {
     }
 
     if (lifecycle) {
-        await runLifecycle({ config, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout });
+        await runLifecycle({ config, normalPath, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout });
     } else {
         await runA01();
     }

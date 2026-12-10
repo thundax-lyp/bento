@@ -60,7 +60,7 @@ export async function readPdf(page, origin, source, timeout, check) {
 }
 
 export async function runLifecycle({
-    config, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
+    config, normalPath, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,
 }) {
     const { pdf, bindingCommand, fenceCommand, kinds = ['stop', 'release'] } = config.lifecycle ?? {};
     check(Array.isArray(kinds) && kinds.length > 0 && new Set(kinds).size === kinds.length &&
@@ -91,6 +91,7 @@ export async function runLifecycle({
         }
         check(value.workspaceId === workspaceId, 'Observer returned a different Workspace');
         const binding = Object.fromEntries(keys.map(key => [key, value[key]]));
+        check(!normalPath || value.dshStorage, 'Missing persistent DSH storage observation');
         if (value.dshStorage !== undefined) {
             const { mountPath, homePath } = value.dshStorage ?? {};
             check(mountPath === '/workspace' && homePath === '/workspace/.dsh',
@@ -131,6 +132,19 @@ export async function runLifecycle({
         await preview.click({ timeout: 5000 }).catch(async error => {
             if (error.name !== 'TimeoutError' || await preview.isVisible()) throw error;
         });
+        if (normalPath && config.dsh?.workspaceSelector) {
+            const workspace = page.locator(config.dsh.workspaceSelector).first();
+            await workspace.click();
+        } else {
+            await selectWorkspaceRoot(page);
+            await page.reload();
+            current.socket = await current.activeSocket(current.socket);
+        }
+        await uploadPdf(page, entry.origin, source, input, status, check);
+        return { path: source.path, bytes: source.bytes, sha256: source.sha256 };
+    });
+
+    async function selectWorkspaceRoot(page) {
         const add = page.getByRole('button', { name: 'Add workspace', exact: true });
         await add.click();
         const picker = page.getByRole('dialog', { name: 'Select Workspace Directory' });
@@ -139,11 +153,7 @@ export async function runLifecycle({
         await page.keyboard.press('Enter');
         await picker.getByRole('button', { name: 'Open', exact: true }).click();
         await picker.waitFor({ state: 'hidden' });
-        await page.reload();
-        current.socket = await current.activeSocket(current.socket);
-        await uploadPdf(page, entry.origin, source, input, status, check);
-        return { path: source.path, bytes: source.bytes, sha256: source.sha256 };
-    });
+    }
     const sessions = new Set();
     const instances = new Set();
     await step('observe initial binding and read PDF in DSH session', async () => {
@@ -153,6 +163,32 @@ export async function runLifecycle({
         instances.add(binding.instanceId);
         return { binding, readback };
     });
+
+    let neighbor, neighborBinding;
+    if (normalPath) {
+        await step('neighbor opens a separate Workspace from the same portal', async () => {
+            const account = await login('bob', true);
+            neighbor = { ...account, ...await openWorkspace(account) };
+            neighborBinding = await observe(neighbor.workspaceId);
+            check(neighbor.entry.origin !== current.entry.origin &&
+                ['workspaceId', 'pvcUid', 'pvUid', 'instanceId'].every(key => neighborBinding[key] !== binding[key]),
+                'Neighbor and importing member share a Workspace, volume or Pod');
+            return { binding: neighborBinding, muxStatus: neighbor.socket.status };
+        });
+    }
+    async function verifyNeighbor() {
+        const httpStatus = await neighbor.page.evaluate(({ origin, timeout }) => {
+            if (location.origin !== origin) throw new Error('Unexpected neighbor origin');
+            return fetch('/', { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout) })
+                .then(response => response.status);
+        }, { origin: neighbor.entry.origin, timeout });
+        status(httpStatus, [200]);
+        const observed = await observe(neighbor.workspaceId);
+        check(Object.keys(neighborBinding).filter(key => key !== 'dshStorage')
+            .every(key => neighborBinding[key] === observed[key]), 'Neighbor binding changed');
+        check(!neighbor.socket.closed, 'Neighbor WebSocket closed during member lifecycle');
+        return { httpStatus, muxStatus: neighbor.socket.status, binding: observed };
+    }
 
     for (const kind of kinds) {
         const previous = current;
@@ -211,12 +247,14 @@ export async function runLifecycle({
             await step(kind + ' verifies original CRI writer and CSI release', () =>
                 confirmFence(operationPath.split('/').at(-1), oldBinding));
         }
+        if (neighbor) await step(kind + ' leaves the neighbor accessible before reopen', verifyNeighbor);
         await step(kind + ' opens fresh browser entry and preserves PVC and PV', async () => {
             current = await open(true);
             check(current.workspaceId === previous.workspaceId, 'Workspace changed after reopen');
             const reopened = await observe(current.workspaceId);
             check(reopened.pvcUid === binding.pvcUid && reopened.pvUid === binding.pvUid &&
-                !instances.has(reopened.instanceId), 'Reopen changed the volume or reused an old instance');
+                !instances.has(reopened.instanceId) && reopened.instanceId !== neighborBinding?.instanceId,
+                'Reopen changed the volume or reused an existing instance');
             check(!binding.dshStorage || reopened.dshStorage,
                 'Reopen lost the persistent DSH storage observation');
             instances.add(reopened.instanceId);
@@ -234,5 +272,6 @@ export async function runLifecycle({
             sessions.add(readback.sessionId);
             return readback;
         });
+        if (neighbor) await step(kind + ' reopen leaves the neighbor accessible', verifyNeighbor);
     }
 }

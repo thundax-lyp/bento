@@ -1,0 +1,52 @@
+{
+    "portalOrigin": "https://bento.example.test",
+    "idpOrigin": "https://login.example.test",
+    "environmentSuffix": ".apps.bento.example.test",
+    "playwrightModule": "/absolute/path/to/node_modules/playwright-core/index.mjs",
+    "timeoutMs": 150000,
+    "headless": true,
+    "locale": "en-US",
+    "loginSteps": [
+        {
+            "selector": "input[name=username]",
+            "field": "username"
+        },
+        {
+            "selector": "input[name=password]",
+            "field": "password"
+        },
+        {
+            "selector": "button[type=submit]"
+        }
+    ],
+    "accounts": {
+        "alice": {
+            "username": "BENTO_A02_ALICE_USER",
+            "password": "BENTO_A02_ALICE_PASSWORD"
+        },
+        "bob": {
+            "username": "BENTO_A02_BOB_USER",
+            "password": "BENTO_A02_BOB_PASSWORD"
+        }
+    },
+    "dsh": {
+        "continueSelector": "button:has-text(\"Continue\")",
+        "workspaceSelector": "text=\"Default workspace\""
+    },
+    "lifecycle": {
+        "pdf": "/absolute/path/to/source.pdf",
+        "bindingCommand": [
+            "node",
+            "scripts/acceptance/ben-a02-kubernetes.mjs",
+            "/absolute/path/to/kubernetes-observer.json",
+            "binding"
+        ],
+        "fenceCommand": [
+            "node",
+            "scripts/acceptance/ben-a02-kubernetes.mjs",
+            "/absolute/path/to/kubernetes-observer.json",
+            "fence"
+        ]
+    },
+    "isolated": true
+}

@@ -250,6 +250,16 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 联合验收沿用浏览器命令的 `--lifecycle`。将两个观察命令配置为 `["node", "<observer.mjs>", "<kubernetes.json>", "binding"]` 和 `["node", "<observer.mjs>", "<kubernetes.json>", "fence"]`，分别填入 `lifecycle.bindingCommand`、`lifecycle.fenceCommand`。观察身份需要读取 PVC/PV、列出专用沙盒命名空间的 Pod、列出可信回执命名空间的 ConfigMap。节点侧观察器独立发布回执。后续脚本复测会在每次绑定结果中额外记录经 Pod 定义核对的 `dshStorage.mountPath` 和 `dshStorage.homePath`。 [Kubernetes 观察脚本](../../scripts/acceptance/ben-a02-kubernetes.mjs) · [配置示例](../../scripts/acceptance/ben-a02-kubernetes.example.json)
 
+### BEN-A02 双集群 HTTPS 正常路径复测
+
+从 #40 的部署方式启动平台集群的 Bento Server、HTTPS Ingress、OIDC 和 PostgreSQL。门户与环境通配域共用 HTTPS 站点。沙盒集群使用带 PDF 导入扩展的 DSH 镜像、Agent Sandbox、RWOP CSI 和该运行时与 CSI 对应的可信观察器。Server 的 `BENTO_FENCE_EVIDENCE_NAMESPACE` 指向回执命名空间。隔离 HostPath 的观察器由节点侧运行，根据原关停操作的绑定提交 CRI 和 CSI 观测。模型替身可提供固定 Messages 流式响应。PDF 导入与 DSH 文件 RPC 不调用模型。
+
+1. 在沙盒集群以显式 kubeconfig 和 context 部署 `kubectl apply -k deploy/kubernetes/acceptance` 和 `kubectl apply -f deploy/kubernetes/acceptance/fence-reader.yaml`。示例使用 `bento-sandbox` 和 `bento-fence`。为 `ben-a01-observer` 签发短期只读 kubeconfig，用它配置 [Kubernetes 观察命令](../../scripts/acceptance/ben-a02-kubernetes.example.json)。浏览器观察身份只读取绑定和回执，回执写入使用节点观察器的独立身份。
+2. 将 [浏览器配置](../../scripts/acceptance/ben-a02-normal-path.example.json) 复制到仓库外，填写证书受信的 HTTPS 入口、两位专用已准入成员和不超过 64 KiB 的测试 PDF。账号密码从环境变量读取。`isolated: true` 标记隔离环境。核准目标使用 `isolated: false`。
+3. 在仓库根运行 `node scripts/acceptance/ben-a01.mjs --normal-path <browser.json> <new-evidence.json>`。同一 PDF 经浏览器控件导入后，依次执行 stop→open 和 release→open。每次关闭核对旧连接、旧票据、原 Pod 的 CRI 与 CSI 回执。每次重开核对原 PVC/PV、新 Pod、持久 DSH Home 及新 DSH 会话读回的原路径和 SHA-256。邻居在每次关闭后与重开后保有同一绑定、浏览器访问和原 WebSocket。
+
+复测会在测试 Workspace 留下 PDF 和 DSH 会话。证据文件使用新路径保存，凭据和证书私钥留在部署侧。隔离运行结束后，按部署记录清理本次创建的测试资源。
+
 ### BEN-05-06 小规模导入边界取证
 
 2026-12-09，在隔离 DSH `0.2.2-rc.5` 沙盒中，Chromium 在上传前显示单文件 256 KiB、Workspace 1 MiB 和一次在途，认证接口复跑了五项边界。有效 PDF 恰好 262144 字节时保存成功，多 1 字节返回 413；暂停首个请求的请求体时第二个返回 409；同名不同内容返回 409，原件 SHA-256 不变；Workspace 剩余 1 字节时返回 507。最终共 5 个文件、1048575 字节，无新增暂存或在途。 [认证接口取证脚本](../../scripts/acceptance/ben-a02-limits.mjs) · [本地回归测试](../../deploy/images/dsh/pdf-import/host.test.mjs)
