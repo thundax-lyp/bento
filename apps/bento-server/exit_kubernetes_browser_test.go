@@ -72,14 +72,39 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	spaces := &workspace.Service{DB: db, Provider: provider, Template: provider.Template}
-	if operations, ok := browserConfig["operationsExit"].(map[string]any); ok && operations["destruction"] == true {
+	operations, _ := browserConfig["operationsExit"].(map[string]any)
+	if operations["destruction"] == true {
 		spaces.Destroyer = browserDestruction(t, provider)
+	}
+	if operations["retrieval"] != nil {
+		kubeconfig := os.Getenv("BENTO_RETRIEVAL_KUBECONFIG")
+		kubeContext := os.Getenv("BENTO_RETRIEVAL_KUBE_CONTEXT")
+		image := os.Getenv("BENTO_RETRIEVAL_IMAGE")
+		if kubeconfig == "" || kubeconfig == provider.Kubeconfig || kubeContext == "" || image == "" {
+			t.Fatal("configure a separate retrieval kubeconfig, context and reader image")
+		}
+		retriever := &environment.KubernetesRetrier{
+			Provider: provider, Image: image,
+			Runner: environment.Kubernetes{Kubeconfig: kubeconfig, Context: kubeContext, Namespace: provider.Namespace},
+		}
+		if err := retriever.VerifyRunnerIdentity(ctx); err != nil {
+			t.Fatal(err)
+		}
+		spaces.Retrier = retriever
 	}
 	server.Config.Handler, err = serverHandler(ctx, cfg, spaces)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server.StartTLS()
+	if spaces.Retrier != nil {
+		retrievalDone := make(chan struct{})
+		go func() {
+			defer close(retrievalDone)
+			spaces.RunRetrievalOperations(ctx)
+		}()
+		defer func() { cancel(); <-retrievalDone }()
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

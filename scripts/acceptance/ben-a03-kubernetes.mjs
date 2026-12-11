@@ -226,13 +226,37 @@ async function readDestructionAudit(config, workspaceId, instanceId, pvcUid, pvU
     return { ...proof, pvcUid, pvUid, instanceId, pvcAbsent: true, pvAbsent: true };
 }
 
+async function readRetrievalAudit(config, workspaceId) {
+    assert(id.test(workspaceId ?? ''), 'Invalid Workspace identifier');
+    const dsn = process.env[config.databaseEnv];
+    assert(dsn, 'Missing isolated read-only database DSN');
+    const sql = `SELECT coalesce(json_agg(row_to_json(audit)), '[]'::json) FROM (
+        SELECT r.operation_id, r.exit_operation_id, r.close_operation_id, r.volume, r.actor_id,
+            r.ticket_id, r.claimant_verification_ref, r.relative_path, r.reason, r.accepted_at,
+            r.job_uid, r.cleanup_status, r.staging_size, r.staging_sha256, e.actor_id AS exit_actor_id,
+            c.instance, c.volume AS close_volume, c.write_release_confirmed_at,
+            coalesce((SELECT json_agg(json_build_object(
+                'claim_id', q.claim_id, 'actor_id', q.actor_id, 'outcome', q.outcome,
+                'authorized_at', q.authorized_at))
+                FROM workspace_retrieval_claim q WHERE q.operation_id = r.operation_id), '[]'::json) AS claims
+        FROM workspace_retrieval_operation r
+        LEFT JOIN workspace_member_exit e ON e.operation_id = r.exit_operation_id AND e.workspace_id = r.workspace_id
+        LEFT JOIN workspace_close_operation c ON c.operation_id = r.close_operation_id
+            AND c.operation_id = e.close_operation_id AND c.workspace_id = r.workspace_id
+        WHERE r.workspace_id = '${workspaceId}'
+    ) audit`;
+    return JSON.parse(await run('psql', ['-XAtw', '-d', dsn, '-v', 'ON_ERROR_STOP=1', '-c', sql], {
+        env: { ...process.env, PGOPTIONS: '-c default_transaction_read_only=on' },
+    }));
+}
+
 try {
     const observers = {
         fence: confirmFence, 'retained-file': readRetainedFile,
-        'exit-audit': readExitAudit, 'destruction-audit': readDestructionAudit,
+        'exit-audit': readExitAudit, 'retrieval-audit': readRetrievalAudit, 'destruction-audit': readDestructionAudit,
     };
     assert(configPath && Object.hasOwn(observers, mode),
-        'Use <config.json> fence|retained-file|exit-audit|destruction-audit <identifiers>');
+        'Use <config.json> fence|retained-file|exit-audit|retrieval-audit|destruction-audit <identifiers>');
     const config = JSON.parse(await readFile(configPath, 'utf8'));
     const proof = await observers[mode](config, ...args);
     process.stdout.write(JSON.stringify(proof) + '\n');
