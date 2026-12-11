@@ -1,18 +1,20 @@
 import { createHash } from "node:crypto";
 import { open, readFile, readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [workspaceMount, evidencePath] = process.argv.slice(2);
+const [workspaceMount, evidencePath, playwrightModule] = process.argv.slice(2);
 if (!workspaceMount || !evidencePath || workspaceMount === "--help") {
     console.log(
-        "Usage: BENTO_A02_DSH_URL=<native-launch-url> node scripts/acceptance/ben-a02-limits.mjs <empty-workspace-mount> <new-evidence.json>",
+        "Usage: BENTO_A02_DSH_URL=<native-launch-url> node scripts/acceptance/ben-a02-limits.mjs <empty-workspace-mount> <new-evidence.json> [playwright-module]",
     );
     process.exit(workspaceMount === "--help" ? 0 : 2);
 }
 
 const evidence = { scenario: "BEN-05-06", result: "failed", checks: [] };
 let output;
+let browser;
 let stage = "configuration";
 function check(condition, message) {
     if (!condition)
@@ -65,20 +67,66 @@ try {
             !launch.password,
         "Use an authorized native DSH launch URL",
     );
-    const session = await fetch(launch, {
-        redirect: "manual",
-        signal: AbortSignal.timeout(10000),
-    });
-    const cookie = session.headers
-        .getSetCookie()
-        .filter((value) => value.startsWith("dsh-auth-"))
-        .map((value) => value.split(";", 1)[0])
-        .join("; ");
-    check(
-        session.status === 303 && cookie,
-        "Native login did not issue a DSH browser session",
-    );
-    await session.body?.cancel();
+    let cookie;
+    let page;
+    if (playwrightModule) {
+        stage = "native DSH Web login and Workspace selection";
+        check(
+            launch.protocol === "https:",
+            "Use HTTPS for browser verification",
+        );
+        const { chromium } = await import(
+            pathToFileURL(resolve(playwrightModule)).href
+        );
+        const certificatePin = process.env.BENTO_A02_CHROMIUM_SPKI;
+        browser = await chromium.launch({
+            executablePath: process.env.BENTO_A02_CHROMIUM_PATH,
+            args: certificatePin
+                ? ["--ignore-certificate-errors-spki-list=" + certificatePin]
+                : [],
+        });
+        evidence.browser = { version: browser.version() };
+        const context = await browser.newContext({ locale: "en-US" });
+        page = await context.newPage();
+        page.setDefaultTimeout(15_000);
+        stage = "native DSH Web login";
+        await page.goto(launch.href);
+        await page.waitForURL(launch.origin + "/");
+        const preview = page.getByRole("button", {
+            name: "Continue",
+            exact: true,
+        });
+        try {
+            await preview.click({ timeout: 5000 });
+        } catch (error) {
+            if (error.name !== "TimeoutError" || (await preview.isVisible()))
+                throw error;
+        }
+        stage = "wait for the import control in the native composer";
+        await page
+            .getByRole("button", { name: "导入 PDF", exact: true })
+            .waitFor();
+        cookie = (await context.cookies(launch.origin))
+            .filter(({ name }) => name.startsWith("dsh-auth-"))
+            .map(({ name, value }) => name + "=" + value)
+            .join("; ");
+        check(cookie, "Native login did not establish a DSH browser session");
+    } else {
+        const session = await fetch(launch, {
+            redirect: "manual",
+            signal: AbortSignal.timeout(10000),
+        });
+        cookie = session.headers
+            .getSetCookie()
+            .filter((value) => value.startsWith("dsh-auth-"))
+            .map((value) => value.split(";", 1)[0])
+            .join("; ");
+        check(
+            session.status === 303 && cookie,
+            "Native login did not issue a DSH browser session",
+        );
+        await session.body?.cancel();
+    }
     const endpoint = launch.origin + "/api/bento/workspace-pdf";
     const get = () =>
         fetch(endpoint + "/limits", {
@@ -104,6 +152,63 @@ try {
         );
         evidence.checks.push({ status, code });
     }
+    async function choosePdf(name, bytes) {
+        await page.getByLabel("选择要导入 Workspace 的 PDF").setInputFiles({
+            name,
+            mimeType: "application/pdf",
+            buffer: bytes,
+        });
+    }
+    async function browserUpload(name, bytes, message) {
+        const [response] = await Promise.all([
+            page.waitForResponse(
+                (item) =>
+                    new URL(item.url()).pathname ===
+                        "/api/bento/workspace-pdf" &&
+                    item.request().method() === "POST" &&
+                    new URL(item.url()).searchParams.get("name") === name,
+            ),
+            choosePdf(name, bytes),
+        ]);
+        await notice(message);
+        return { status: response.status(), json: () => response.json() };
+    }
+    async function notice(message) {
+        await page
+            .locator("[data-bento-pdf-status]")
+            .getByText(message, { exact: true })
+            .waitFor();
+    }
+    async function inventory(directory = workspace, prefix = "") {
+        const entries = await readdir(directory, { withFileTypes: true });
+        const records = [];
+        for (const entry of entries.sort((a, b) =>
+            a.name.localeCompare(b.name),
+        )) {
+            const path = join(directory, entry.name);
+            const name = prefix + entry.name;
+            if (entry.isDirectory()) {
+                records.push({ name, directory: true });
+                records.push(...(await inventory(path, name + "/")));
+            } else {
+                check(entry.isFile(), "Workspace contains a non-regular entry");
+                const bytes = await readFile(path);
+                records.push({
+                    name,
+                    bytes: bytes.length,
+                    sha256: digest(bytes),
+                });
+            }
+        }
+        return records;
+    }
+    async function assertIdle() {
+        const response = await get();
+        check(
+            response.ok && !(await response.json()).inFlight,
+            "An in-flight import remained after completion",
+        );
+    }
     const written = new Map();
     async function accepted(response, name, bytes) {
         check(
@@ -118,6 +223,7 @@ try {
             "Save receipt does not match the input PDF",
         );
         written.set(name, bytes);
+        evidence.checks.push({ status: response.status, ...receipt });
     }
 
     stage = "configured limits and single-file boundary";
@@ -131,18 +237,59 @@ try {
         "Unexpected small-scale acceptance limits",
     );
     evidence.limits = limits;
+    const baseline = await inventory();
+    check(
+        baseline.every(
+            (entry) => entry.directory && !entry.name.startsWith(".bento-pdf-"),
+        ),
+        "Workspace is not empty of files or has import staging",
+    );
     const maximum = pdf(limits.maxBytes, "single-file boundary");
     const small = pdf(594, "small file");
-    await accepted(
-        await post("boundary.pdf", maximum),
-        "boundary.pdf",
-        maximum,
-    );
+    const oversized = pdf(limits.maxBytes + 1, "one byte beyond");
+    if (page) {
+        const label = "单文件 256 KiB · Workspace 1 MiB · 同时 1 个";
+        await page.getByText(label, { exact: true }).waitFor();
+        evidence.browser.limitsText = label;
+        await accepted(
+            await browserUpload(
+                "boundary.pdf",
+                maximum,
+                "已保存到 /workspace/boundary.pdf",
+            ),
+            "boundary.pdf",
+            maximum,
+        );
+        const before = await inventory();
+        const oversizedRequests = [];
+        page.on("request", (request) => {
+            if (
+                request.method() === "POST" &&
+                new URL(request.url()).searchParams.get("name") ===
+                    "over-file.pdf"
+            )
+                oversizedRequests.push(request);
+        });
+        await choosePdf("over-file.pdf", oversized);
+        await notice("该 PDF 超出单文件导入上限。");
+        check(
+            oversizedRequests.length === 0,
+            "Browser posted an oversized PDF",
+        );
+        check(
+            JSON.stringify(await inventory()) === JSON.stringify(before),
+            "Browser size rejection changed the Workspace",
+        );
+        evidence.browser.oversized = { bytes: oversized.length, posts: 0 };
+    } else {
+        await accepted(
+            await post("boundary.pdf", maximum),
+            "boundary.pdf",
+            maximum,
+        );
+    }
     await rejected(
-        await post(
-            "over-file.pdf",
-            pdf(limits.maxBytes + 1, "one byte beyond"),
-        ),
+        await post("over-file.pdf", oversized),
         413,
         "file_too_large",
     );
@@ -168,6 +315,7 @@ try {
             await delay(50);
         }
         check(inFlight, "The first request did not reach the in-flight state");
+        evidence.inFlight = { whileBodyPaused: true };
         await rejected(
             await post("second.pdf", small),
             409,
@@ -178,17 +326,59 @@ try {
         controller.close();
     }
     await accepted(await first, "held.pdf", small);
-    await rejected(
-        await post("boundary.pdf", pdf(limits.maxBytes, "different content")),
-        409,
-        "file_exists",
-    );
+    stage = "same-name conflict and retry with renamed PDF";
+    const different = pdf(594, "different content");
+    if (page) {
+        const before = await inventory();
+        await rejected(
+            await browserUpload(
+                "boundary.pdf",
+                different,
+                "同名文件已存在。原文件已保留，请改名后重试。",
+            ),
+            409,
+            "file_exists",
+        );
+        check(
+            JSON.stringify(await inventory()) === JSON.stringify(before),
+            "Conflict changed the Workspace",
+        );
+        await assertIdle();
+        await accepted(
+            await browserUpload(
+                "renamed.pdf",
+                different,
+                "已保存到 /workspace/renamed.pdf",
+            ),
+            "renamed.pdf",
+            different,
+        );
+        evidence.browser.rename = {
+            original: before.find(({ name }) => name === "boundary.pdf"),
+            renamed: {
+                name: "renamed.pdf",
+                bytes: different.length,
+                sha256: digest(different),
+            },
+        };
+    } else {
+        await rejected(
+            await post("boundary.pdf", different),
+            409,
+            "file_exists",
+        );
+    }
 
     stage = "near-quota rejection and file inventory";
     for (const name of ["fill-one.pdf", "fill-two.pdf"])
         await accepted(await post(name, maximum), name, maximum);
     const padding = pdf(
-        limits.workspaceQuotaBytes - 3 * maximum.length - small.length - 1,
+        limits.workspaceQuotaBytes -
+            [...written.values()].reduce(
+                (total, bytes) => total + bytes.length,
+                0,
+            ) -
+            1,
         "quota fill",
     );
     await accepted(
@@ -196,12 +386,32 @@ try {
         "fill-three.pdf",
         padding,
     );
+    const beforeQuota = await inventory();
     await rejected(
-        await post("over-quota.pdf", small),
+        page
+            ? await browserUpload(
+                  "over-quota.pdf",
+                  small,
+                  "Workspace 导入额度不足，上限为 1 MiB。",
+              )
+            : await post("over-quota.pdf", small),
         507,
         "workspace_quota_exceeded",
     );
-    const entries = (await readdir(workspace)).sort();
+    const afterQuota = await inventory();
+    check(
+        JSON.stringify(afterQuota) === JSON.stringify(beforeQuota),
+        "Quota rejection changed files or left temporary data",
+    );
+    const directories = afterQuota.filter(({ directory }) => directory);
+    check(
+        JSON.stringify(directories) === JSON.stringify(baseline),
+        "Unexpected directories or staging remain",
+    );
+    const entries = afterQuota
+        .filter(({ directory }) => !directory)
+        .map(({ name }) => name)
+        .sort();
     check(
         JSON.stringify(entries) === JSON.stringify([...written.keys()].sort()),
         "Unexpected files or staging remain",
@@ -219,17 +429,15 @@ try {
         limits.workspaceQuotaBytes - used === 1,
         "Final Workspace usage is incorrect",
     );
-    const final = await get();
-    check(
-        final.ok && !(await final.json()).inFlight,
-        "An in-flight import remained after completion",
-    );
+    await assertIdle();
+    evidence.inFlight.afterCompletion = false;
     evidence.usage = {
         bytes: used,
         remaining: 1,
         files: entries.length,
         staging: 0,
     };
+    evidence.quotaRejection = { beforeBytes: used, afterBytes: used };
     evidence.result = "passed";
     console.log(
         "PDF limits passed: boundary, over-size, in-flight, name conflict, and quota.",
@@ -244,6 +452,7 @@ try {
     console.error(`FAIL ${stage}: ${evidence.failure.reason}`);
     process.exitCode = 1;
 } finally {
+    await browser?.close();
     if (output) {
         await output.writeFile(JSON.stringify(evidence, null, 2) + "\n");
         await output.close();
