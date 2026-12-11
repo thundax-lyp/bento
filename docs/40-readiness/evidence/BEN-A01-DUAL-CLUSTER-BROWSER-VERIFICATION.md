@@ -94,3 +94,23 @@ BENTO_TEST_CHROMIUM='<chrome-headless-shell 绝对路径>' \
 | BEN-09-01             | `TestAdmissionHTTP` 主流程执行到退出后拒绝，`SharedRoleChanges` 和 `RetainedWorkspace` 通过。同次运行的 `WorkspaceDisposition` 断言报出处置查询响应含 `reason-private`，导致整体失败。 | 目标以真实准入操作加两名受邀账号首次分配，核对获批但未打开时没有分配，未获准主体无新增会话和资源。 |
 
 正式 BEN-A01 继续受阻。核准前置齐全后，按本页[复跑步骤](#复跑)先记录平台与沙盒的初始状态。受邀账号分别登录并打开环境，读回平台成员与 Workspace 记录，以及沙盒 PVC/PV 和实例 UID。对未获准主体比较登录前后的会话与资源记录。随后回放登出前的会话和入口凭据，再登录并比较原 Workspace 与卷标识。保存脱敏浏览器结果、双集群只读记录与校验和。
+
+## 2026-12-11 本机浏览器回归收口
+
+在 Bento A 的 `/Volumes/storage/workspace/bento-a`，以 `a9d81a8f7f113c439b462d2ae439260a1313faf5` 为起点，使用本记录所附的浏览器夹具修改。沿用上节的 Go 1.25.3、Node.js 22.23.2、npm 10.9.8、独占 PostgreSQL 17.12、Playwright Core 1.66.0 与 Chrome for Testing 160.0.8195.19。只用回环 HTTPS、签名合成 OIDC 身份和受控 Provider，登录场景启动两个独立 Bento Server 进程共享本轮数据库。
+
+基线复现了 [#104](https://github.com/thundax-lyp/bento/pull/104) 的两项失败。登录夹具仅增加浏览器证书忽略参数后，TLS 握手报错消失，环境入口仍超时。复用首次分配夹具的回环 HTTPS CONNECT 转发后，Chromium 按原环境域名完成 Gateway 路径。首次分配夹具按[接口契约](../../20-interfaces/BENTO-SERVER-INTERFACE.md#workspace-与操作-api)核对 `checking_binding`。观察到卷不符后，绑定核对持续到原卷和 DSH 均已确认。本次只修改浏览器夹具和本机验证记录。
+
+| 场景      | 本机 Chromium 结果（各两轮通过）                                                                                                                                                                                                                                                                                  |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BEN-01-01 | 登录和 OIDC 回调落在不同副本，刷新保留会话。登出后两个副本都拒绝旧门户和 Gateway 会话（`401`），独立会话仍可读文件。重登签发新会话并进入原 Workspace，读回同一份磁盘夹具文件。PostgreSQL 确认同一准入身份、一个 Workspace 和两份有效会话，Provider 仅收到一次分配。                                               |
+| BEN-02-01 | 空白成员打开收到 `202` 和原操作 `Location`，另一成员查询返回 `404`。挂错卷及恢复原卷但 DSH 未就绪时，摘要无应用地址，直接申请访问返回 `404`。刷新继续显示绑定待核对，确认就绪后查询同一操作，经 Gateway 进入并读写测试文件。PostgreSQL 回读原分配键、卷、写入实例和成员归属，夹具确认每位成员只有一个卷和写入端。 |
+
+复用上节的三个环境变量，专项命令如下。四类准备失败及同一操作重试随首次分配用例一起通过。
+
+```sh
+go -C apps/bento-server test -race ./internal/server -count=2 -v \
+  -run '^(TestPortalLoginLogoutAcrossReplicasBrowser|TestPortalOpenPreparationBrowser)$'
+```
+
+核准目标上的组织 OIDC、Ingress、真实双集群、CSI 绑定和原生 DSH 仍待联验，正式 BEN-A01 验收继续受阻。
