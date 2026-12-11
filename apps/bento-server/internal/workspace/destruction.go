@@ -31,6 +31,12 @@ ALTER TABLE workspace_destruction_operation
 CREATE INDEX IF NOT EXISTS workspace_destruction_due ON workspace_destruction_operation(next_attempt_at)
  WHERE online_deleted_at IS NULL OR storage_receipt IS NULL;`
 
+const destructionWriteReleased = `w.released AND NOT w.closing AND w.binding_mismatch_at IS NULL AND c.status = 'succeeded'
+ AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
+ = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume)
+ AND (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
+ = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume)`
+
 var errDestructionConflict = errors.New("workspace or confirmation is ineligible for destruction")
 
 type destructionInput struct {
@@ -40,11 +46,12 @@ type destructionInput struct {
 
 type destructionResult struct {
 	operation
-	WorkspaceState     string `json:"workspaceState"`
-	OnlineDeletion     string `json:"onlineDeletion"`
-	StorageReclamation string `json:"storageReclamation"`
-	CapacityRecovery   string `json:"capacityRecovery"`
-	BackupState        string `json:"backupState"`
+	PendingChecks      []string `json:"pendingChecks,omitempty"`
+	WorkspaceState     string   `json:"workspaceState"`
+	OnlineDeletion     string   `json:"onlineDeletion"`
+	StorageReclamation string   `json:"storageReclamation"`
+	CapacityRecovery   string   `json:"capacityRecovery"`
+	BackupState        string   `json:"backupState"`
 }
 
 func lockedDestruction() destructionResult {
@@ -61,12 +68,20 @@ func (s Service) getDestruction(ctx context.Context, id string) (destructionResu
 
 func readDestruction(ctx context.Context, db operationReader, id string) (destructionResult, error) {
 	result := lockedDestruction()
-	var deleted, reclaimed bool
-	err := db.QueryRowContext(ctx, `SELECT operation_id, online_deleted_at IS NOT NULL, storage_receipt IS NOT NULL
- FROM workspace_destruction_operation WHERE operation_id = $1`, id).
-		Scan(&result.ID, &deleted, &reclaimed)
+	var deleted, reclaimed, released bool
+	err := db.QueryRowContext(ctx, `SELECT o.operation_id, o.online_deleted_at IS NOT NULL, o.storage_receipt IS NOT NULL,
+ COALESCE(`+destructionWriteReleased+`, false)
+ FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
+ JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id
+ LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL
+ LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
+ WHERE o.operation_id = $1`, id).
+		Scan(&result.ID, &deleted, &reclaimed, &released)
 	if deleted {
 		result.Status, result.WorkspaceState, result.OnlineDeletion = "succeeded", "destroyed", "confirmed"
+	}
+	if !deleted && !released {
+		result.PendingChecks = []string{"write_release"}
 	}
 	if reclaimed {
 		result.StorageReclamation = "confirmed"
@@ -125,7 +140,7 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
  WHERE w.workspace_id = $1 AND d.confirmation_id = $2 AND d.expires_at > clock_timestamp()
  AND r.workspace_id = w.workspace_id AND r.applicant_id = w.member_id
  AND d.scope = $6 AND d.backup_policy = $7
- AND w.released AND NOT w.closing AND w.binding_mismatch_at IS NULL AND c.status = 'succeeded'
+ AND w.binding_mismatch_at IS NULL
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume)
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
@@ -154,6 +169,10 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
 		if _, err := s.Destroyer.PrepareDestruction(ctx, stopped, result.ID); err != nil {
 			return result, errDestructionConflict
 		}
+	}
+	result, err = readDestruction(ctx, tx, result.ID)
+	if err != nil {
+		return result, err
 	}
 	return result, tx.Commit()
 }
