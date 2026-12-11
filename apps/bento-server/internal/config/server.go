@@ -22,6 +22,9 @@ type Config struct {
 	Kubernetes                              Kubernetes
 	GatewayTiming                           GatewayTiming
 	ConnectionLimit                         int
+	AlertAllocationThreshold                int
+	AlertCapacityPercent                    int
+	AlertWebhook                            string
 	Retention                               time.Duration
 	Retrieval                               *Retrieval
 	Destruction                             *Destruction
@@ -206,6 +209,29 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	alertAllocationThreshold := 3
+	if raw := getenv("BENTO_ALERT_ALLOCATION_THRESHOLD"); raw != "" {
+		alertAllocationThreshold, err = strconv.Atoi(raw)
+		if err != nil || alertAllocationThreshold < 1 {
+			return Config{}, errors.New("BENTO_ALERT_ALLOCATION_THRESHOLD must be a positive integer")
+		}
+	}
+	alertCapacityPercent := 80
+	if raw := getenv("BENTO_ALERT_CAPACITY_PERCENT"); raw != "" {
+		alertCapacityPercent, err = strconv.Atoi(raw)
+		if err != nil || alertCapacityPercent < 1 || alertCapacityPercent > 100 {
+			return Config{}, errors.New("BENTO_ALERT_CAPACITY_PERCENT must be between 1 and 100")
+		}
+	}
+	alertWebhook := getenv("BENTO_ALERT_WEBHOOK_URL")
+	if alertWebhook != "" {
+		hook, err := url.Parse(alertWebhook)
+		if err != nil || hook.Hostname() == "" || hook.User != nil || hook.Fragment != "" ||
+			(hook.Scheme != "https" && (hook.Scheme != "http" || !loopback(hook.Hostname()))) {
+			return Config{}, errors.New("BENTO_ALERT_WEBHOOK_URL must use HTTPS or a loopback HTTP development address")
+		}
+	}
+
 	fenceNamespace := getenv("BENTO_FENCE_EVIDENCE_NAMESPACE")
 	if fenceNamespace != "" && !dnsLabel.MatchString(fenceNamespace) {
 		return Config{}, errors.New("BENTO_FENCE_EVIDENCE_NAMESPACE must be a Kubernetes namespace")
@@ -225,6 +251,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 			AccessMode: mode, Port: port, PDFMaxBytes: pdfMaxBytes, PDFWorkspaceQuotaBytes: pdfQuotaBytes,
 		},
 		GatewayTiming: gatewayTiming, ConnectionLimit: connectionLimit, Retention: retention,
+		AlertAllocationThreshold: alertAllocationThreshold, AlertCapacityPercent: alertCapacityPercent, AlertWebhook: alertWebhook,
 	}
 	runnerConfig, runnerContext, readerImage := getenv("BENTO_RETRIEVAL_KUBECONFIG"), getenv("BENTO_RETRIEVAL_KUBE_CONTEXT"), getenv("BENTO_RETRIEVAL_IMAGE")
 	if runnerConfig != "" || runnerContext != "" || readerImage != "" {

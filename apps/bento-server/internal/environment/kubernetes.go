@@ -16,6 +16,9 @@ import (
 )
 
 const sandboxResource = "sandboxes.agents.x-k8s.io"
+
+var ErrStorageUnavailable = errors.New("workspace volume unavailable")
+
 const dshWorkspaceHome = "/workspace/.dsh"
 
 // Kubernetes uses Agent Sandbox v1beta1 and a dedicated kubeconfig context.
@@ -148,7 +151,7 @@ func (k Kubernetes) volume(ctx context.Context, claimName, owner string) (string
 func (k Kubernetes) boundVolume(ctx context.Context, claimName, owner string) (string, fields, error) {
 	claim, err := k.get(ctx, "pvc", claimName)
 	if err != nil {
-		return "", fields{}, err
+		return "", fields{}, volumeReadError(err)
 	}
 	if claim.Metadata.Labels["bento-owner"] == owner && claim.Metadata.UID != "" &&
 		claim.Metadata.DeletionTimestamp == nil && claim.Status.Phase == "Pending" {
@@ -159,20 +162,29 @@ func (k Kubernetes) boundVolume(ctx context.Context, claimName, owner string) (s
 	}
 	if claim.Metadata.UID == "" ||
 		claim.Metadata.DeletionTimestamp != nil || claim.Status.Phase != "Bound" || claim.Spec.VolumeName == "" {
-		return "", fields{}, errors.New("workspace PVC binding not confirmed")
+		return "", fields{}, ErrStorageUnavailable
 	}
 	pv, err := k.get(ctx, "pv", claim.Spec.VolumeName)
 	if err != nil {
-		return "", fields{}, err
+		return "", fields{}, volumeReadError(err)
 	}
 	ref := pv.Spec.ClaimRef
 	if pv.Metadata.UID == "" || pv.Metadata.DeletionTimestamp != nil || pv.Status.Phase != "Bound" {
-		return "", fields{}, errors.New("workspace PV binding not confirmed")
+		return "", fields{}, ErrStorageUnavailable
 	}
 	if ref.UID != claim.Metadata.UID || ref.Name != claimName || ref.Namespace != k.Namespace {
 		return "", fields{}, ErrBindingMismatch
 	}
 	return claim.Metadata.UID, pv, nil
+}
+
+// An API transport or authentication failure says nothing about the volume.
+func volumeReadError(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && strings.HasPrefix(string(exit.Stderr), "Error from server (NotFound):") {
+		return ErrStorageUnavailable
+	}
+	return err
 }
 
 func (k Kubernetes) Ensure(ctx context.Context, a Allocation) error {

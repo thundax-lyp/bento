@@ -114,6 +114,7 @@ type Service struct {
 	Operators      map[string]bool
 	Retention      time.Duration
 	Retrier        retrievalRunner
+	ObserveStorage func(context.Context, string, string, bool, time.Time)
 	VerifyRetained func(context.Context, environment.StopTarget) error
 }
 
@@ -194,7 +195,9 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 	if r.closing || r.released || r.destructionLocked {
 		return empty, false, "", false, pending
 	}
+	at := time.Now()
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
+
 	if r.mismatches(o, err) {
 		result, err := s.DB.ExecContext(ctx, `UPDATE default_workspace
  SET binding_mismatch_at = clock_timestamp()
@@ -207,6 +210,9 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 			}
 		}
 		return empty, false, "", false, true
+	}
+	if s.ObserveStorage != nil && ((err == nil && o.Confirms(r.Allocation)) || (r.instance.Valid && errors.Is(err, environment.ErrStorageUnavailable)) || environment.PreparationStage(err) == environment.VolumeMountFailed) {
+		s.ObserveStorage(ctx, r.WorkspaceID, r.version.String, err != nil, at)
 	}
 	if err != nil || !o.Confirms(r.Allocation) {
 		if !r.instance.Valid && !pending {

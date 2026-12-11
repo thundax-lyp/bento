@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,12 +11,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"time"
 
 	_ "github.com/lib/pq"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/gateway"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/operations"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/web"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
@@ -87,7 +90,7 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(385087427)"); err != nil {
 		return err
 	}
-	for _, schema := range []string{auth.Schema, workspace.Schema, gateway.Schema} {
+	for _, schema := range []string{auth.Schema, workspace.Schema, gateway.Schema, operations.Schema} {
 		if _, err := tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
@@ -150,6 +153,17 @@ func serverHandler(lifecycle context.Context, cfg config.Config, spaces *workspa
 	}
 	portal := http.NewServeMux()
 	identity.Register(portal)
+	monitor := operations.Monitor{DB: spaces.DB, ConnectionLimit: cfg.ConnectionLimit, AllocationThreshold: cmp.Or(cfg.AlertAllocationThreshold, 3), CapacityPercent: cmp.Or(cfg.AlertCapacityPercent, 80), Webhook: cfg.AlertWebhook}
+	monitor.Register(portal, identity.ReadSession)
+	spaces.ObserveStorage = func(ctx context.Context, workspaceID, version string, failing bool, at time.Time) {
+		monitor.Observe(ctx, "storage_unavailable", workspaceID, version, failing, at)
+	}
+	proxy.ObserveUpstream = func(ctx context.Context, workspaceID, version string, failing bool, at time.Time) {
+		monitor.Observe(ctx, "proxy_unavailable", workspaceID, version, failing, at)
+	}
+	go monitor.Run(lifecycle, cfg.Timeouts.Get(config.OperationInterval))
+	go monitor.RunDelivery(lifecycle)
+
 	web.RegisterPortal(portal, identity, roles, spaces.AllocationEnabled)
 	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
