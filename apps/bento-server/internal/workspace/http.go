@@ -92,6 +92,10 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 			switch {
 			case errors.Is(err, auth.ErrMemberRevoked):
 				w.WriteHeader(http.StatusUnauthorized)
+			case allocationPaused(err):
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": allocationPausedCode})
 			case errors.Is(err, errReopenConflict):
 				w.WriteHeader(http.StatusConflict)
 			case err != nil:
@@ -105,7 +109,7 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 			return
 		}
 		r, err := s.load(ctx, id)
-		body := any(summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"})
+		var body any
 		switch {
 		case err != nil && !missing(err):
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -161,6 +165,17 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 				}
 				body = result
 			}
+		default:
+			enabled, err := s.allocationEnabled(ctx)
+			if err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			state := summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"}
+			if !enabled {
+				state.EnvironmentState = "allocation_paused"
+			}
+			body = state
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)

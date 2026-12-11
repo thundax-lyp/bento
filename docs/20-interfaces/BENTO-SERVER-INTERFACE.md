@@ -38,6 +38,7 @@ Gateway 按环境会话中的成员合并计量 SSE 和 WebSocket。已声明 SS
 | `GET /api/v1/operations/{operationId}`          | 操作 ID           | `200` 返回授权范围内的操作状态、结果或可公开的失败原因。          |
 
 - Workspace 摘要包含 `workspaceId`（尚未初始化时可为空）、`workspaceState`、`environmentState` 和就绪且已授权时的 `appUrl`。首次分配待确认或准备失败时，摘要还返回 `openOperationId`，用于刷新页面后继续查询已持久化的打开操作。该地址标识环境，不携带访问凭据。用户实际打开时由门户发起 `access` 取得一次性入口。内部实例引用、存储地址和启动凭据只保存在服务端。
+- Kubernetes 暂停新分配时，未初始化摘要返回 `workspaceState: uninitialized` 和 `environmentState: allocation_paused`。需要登记新 Workspace 的打开请求返回 `503` 和 JSON `{"code":"workspace_allocation_paused"}`，无 `Location`，可在恢复分配后用原键重试。已登记 Workspace 的原操作查询、重投、重开、授权访问和取回继续按原契约执行。
 - Workspace 关停期间及确认后，摘要在有对应记录时返回 `closeKind`（`stop` 或 `release`）。两种操作共用 `closing` 和 `released` 环境状态。`closing` 期间摘要返回原关停的 `closeOperationId`，门户可在回执丢失或刷新后查询同一操作。`released` 表示计算已关停且旧写入权已回收，原 Workspace 及 PVC/PV 继续保留。门户按 `closeKind` 分别显示停止和释放。
 - 操作返回包含 `operationId`、`kind`、`status` 和适用的结果。`202` 响应带 `Location` 指向状态查询入口，表示记录已持久化。状态可为 `accepted`、`in_progress`、`pending_confirmation`、`preparation_failed`（仅首次打开）、`succeeded` 或 `failed`。打开操作返回 `succeeded` 后，门户重新读取默认 Workspace 摘要，并用返回的 `workspaceId` 发起 `access`。
 - 首次分配中，服务端读回属于原分配的 PVC/PV、Sandbox 与 Pod 挂载配置，且尚在确认运行时就绪时，Workspace 摘要和打开操作返回可选的 `preparationPhase: checking_runtime`。打开操作仍为 `pending_confirmation`。只有服务端确认实际挂载与 DSH 就绪并复核持久绑定后，用户才可取得环境入口。

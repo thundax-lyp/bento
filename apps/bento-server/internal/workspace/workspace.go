@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS workspace_destruction_request (
  applicant_id text NOT NULL, reason text NOT NULL, idempotency_key text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (workspace_id, applicant_id, idempotency_key)
-);` + destructionConfirmationSchema + retrievalSchema + retrievalClaimSchema + destructionSchema
+);` + destructionConfirmationSchema + retrievalSchema + retrievalClaimSchema + destructionSchema + allocationAdmissionSchema
 
 type Service struct {
 	DB             *sql.DB

@@ -325,3 +325,41 @@ test("an open conflict reconciles the in-flight close and leaves access disabled
     ]);
     assert.equal(page.navigation.length, 1);
 });
+
+test("maintenance disables first allocation until the portal refreshes an enabled summary", async () => {
+    const page = await portal([
+        { path: workspace, body: { workspaceState: "uninitialized", environmentState: "allocation_paused" } },
+        { path: workspace, body: { workspaceState: "uninitialized", environmentState: "absent" } },
+    ]);
+    assert.match(page.status.textContent, /环境维护中/);
+    assert.equal(page.open.disabled, true);
+    assert.equal(page.refresh.hidden, false);
+    await page.refresh.onclick();
+    assert.equal(page.open.disabled, false);
+    assert.deepEqual(page.requests, [
+        ["GET", workspace, undefined],
+        ["GET", workspace, undefined],
+    ]);
+});
+
+test("maintenance beginning after page load blocks a stale open and preserves the key", async () => {
+    const absent = { workspaceState: "uninitialized", environmentState: "absent" };
+    const page = await portal([
+        { path: workspace, body: absent },
+        { path: opening, status: 503, body: { code: "workspace_allocation_paused" } },
+        { path: workspace, body: absent },
+        { path: opening, status: 202, location: operation },
+        ...success(),
+    ]);
+    await page.open.onclick();
+    assert.match(page.status.textContent, /环境维护中/);
+    assert.equal(page.open.disabled, true);
+    assert.equal(page.refresh.hidden, false);
+    await page.refresh.onclick();
+    await page.open.onclick();
+    assert.deepEqual(page.requests.filter(([, path]) => path === opening), [
+        ["POST", opening, "generated-1"],
+        ["POST", opening, "generated-1"],
+    ]);
+    assert.equal(page.navigation.length, 1);
+});
