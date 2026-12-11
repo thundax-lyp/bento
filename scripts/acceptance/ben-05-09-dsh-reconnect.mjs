@@ -11,7 +11,7 @@ const [module, portal, listener, issuer, kubeconfig] = process.argv.slice(2);
 const namespace = 'bento-c-ben0509';
 const writer = namespace + '-writer';
 const healthy = namespace + '-healthy';
-const apiNode = namespace + '-api';
+const partitionRule = JSON.parse(process.env.BENTO_BEN0509_PARTITION_RULE);
 const receipts = namespace + '-evidence';
 const workspacePath = '/api/v1/workspaces/default';
 const marker = 'ben0509-' + randomUUID();
@@ -59,12 +59,7 @@ function sameVolume(before, after) {
 }
 
 function switchPartition(action) {
-    const ip = name => docker('inspect', '-f',
-        '{{with index .NetworkSettings.Networks "' + namespace + '"}}{{.IPAddress}}{{end}}', name);
-    const apiIP = ip(apiNode);
-    assert.match(apiIP, /^\d+\.\d+\.\d+\.\d+$/);
-    assert.equal(ip(writer), get('node', writer).status.addresses.find(a => a.type === 'InternalIP').address);
-    docker('exec', writer, 'iptables', '-w', action, 'OUTPUT', '-d', apiIP, '-p', 'tcp', '--dport', '6443', '-j', 'DROP');
+    docker('exec', writer, 'iptables', '-w', action, ...partitionRule);
 }
 
 const { chromium } = await import(pathToFileURL(module).href);

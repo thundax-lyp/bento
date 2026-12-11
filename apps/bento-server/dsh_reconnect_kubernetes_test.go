@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -122,8 +123,15 @@ func TestNativeDSHReconnectKubernetes(t *testing.T) {
 	go func() { spaces.RunReopenOperations(ctx); done <- struct{}{} }()
 	defer func() { cancel(); <-done; <-done }()
 
+	rule := reconnectPartitionRule(t, ctx, args, name, writer)
+	encodedRule, err := json.Marshal(rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-05-09-dsh-reconnect.mjs",
 		module, origin, portal.Listener.Addr().String(), issuer.URL, kubeconfig)
+	cmd.Env = append(os.Environ(), "BENTO_BEN0509_PARTITION_RULE="+string(encodedRule))
 	result, err := cmd.CombinedOutput()
 	t.Logf("%s", result)
 	if err != nil {
@@ -133,6 +141,56 @@ func TestNativeDSHReconnectKubernetes(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM workspace_close_operation").Scan(&stops); err != nil || stops != 2 {
 		t.Fatalf("expected exactly two explicit close operations, got %d: %v", stops, err)
 	}
+}
+
+func reconnectPartitionRule(t *testing.T, ctx context.Context, kubeArgs []string, network, writer string) []string {
+	t.Helper()
+	networkIP := func(container string) string {
+		format := "{{with index .NetworkSettings.Networks \"" + network + "\"}}{{.IPAddress}}{{end}}"
+		out, err := exec.CommandContext(ctx, "docker", "inspect", "-f", format, container).Output()
+		if err != nil {
+			t.Fatalf("inspect dedicated container %s: %v", container, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	apiIP := networkIP(network + "-api")
+	nodeArgs := append(kubeArgs, "get", "node", writer, "-o", "jsonpath={.status.addresses[?(@.type=='InternalIP')].address}")
+	out, err := exec.CommandContext(ctx, "kubectl", nodeArgs...).Output()
+	if err != nil || net.ParseIP(apiIP).To4() == nil || networkIP(writer) != string(out) {
+		t.Fatal("control plane and writer must belong to the dedicated Docker network")
+	}
+
+	tag := "ben0509-" + rand.Text()
+	rule := []string{"OUTPUT", "-d", apiIP, "-p", "tcp", "--dport", "6443", "-m", "comment", "--comment", tag, "-j", "DROP"}
+	// CommandContext can kill Node before its finally block. Only the parent
+	// owns this tagged rule's fallback cleanup, using a fresh deadline.
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		list := func() ([]byte, error) {
+			return exec.CommandContext(cleanupCtx, "docker", "exec", writer, "iptables", "-w", "-S", "OUTPUT").Output()
+		}
+		out, err := list()
+		if err != nil {
+			t.Errorf("inspect partition rule after browser exit: %v", err)
+			return
+		}
+		if !bytes.Contains(out, []byte(tag)) {
+			return
+		}
+		remove := append([]string{"exec", writer, "iptables", "-w", "-D"}, rule...)
+		if err := exec.CommandContext(cleanupCtx, "docker", remove...).Run(); err != nil {
+			t.Errorf("remove partition rule after browser exit: %v", err)
+			return
+		}
+		out, err = list()
+		if err != nil || bytes.Contains(out, []byte(tag)) {
+			t.Errorf("partition rule removal was not confirmed: %v", err)
+			return
+		}
+		t.Log("parent removed and verified its partition rule after browser exit")
+	})
+	return rule
 }
 
 func dialReconnectPod(node, ip, port string) (net.Conn, error) {

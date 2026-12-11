@@ -45,3 +45,9 @@ go -C apps/bento-server test -run '^TestNativeDSHReconnectKubernetes$' -count=1 
 | 全程同一 PVC UID / PV UID | `5085d049-71c5-4309-a59d-2be86d948d3d` / `4638794b-f23a-4ff3-9a42-5a578cb72ad5` |
 | 两次关停操作 ID           | `e10bf986-9cef-43f0-ba2f-1948e785e08a` / `d3353572-8ec6-47ee-8b49-411f2a1b4694` |
 | 同一附件 SHA-256          | `76dd94b42a771bf048ab6df6f4241a563f33bac332cfff0c061d2e5811df494d`              |
+
+## 隔离清理回归
+
+2026-12-11，在新的工作负载和回执命名空间启动同一联验。等待独占写入节点的 `iptables -w -S OUTPUT` 出现本次唯一 `ben0509-` 标签，通过脚本名和本轮 kubeconfig 确认 Node 子进程后对该进程执行 `SIGKILL`。Go 用例收到 `signal: killed` 后，以独立超时移除并回读该规则。再次在节点执行 `iptables -w -S OUTPUT` 确认标签消失，控制面记录写入节点保持 `Ready=True`。
+
+12:49（北京时间），含父进程清理的完整联验在新 Workspace `97589d51-7251-4264-8c46-b86c54089ca2` 上通过，用时 155.48 秒。Pod UID 依次为 `7af7b325-3e0d-477c-a3f0-288cf3373829`、`b63e548e-a809-49a4-a7df-4260565aeda5`、`e63cda9a-a8a9-4298-ad62-2bd1cfbf37ec`。共同 PVC/PV UID 为 `72a78aa2-0bd3-4846-b813-2d84bb3a4536` / `b705f69e-8d81-4e52-a0f6-5b6e496b5fe1`。各 Pod 的 DSH 版本均为 `0.2.2-rc.5`，同一附件 SHA-256 为 `b401c5e1e8da802b0d8199abc41885117af339a13103670c64d7597b76d70395`。
