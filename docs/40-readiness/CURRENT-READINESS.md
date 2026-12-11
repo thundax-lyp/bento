@@ -192,10 +192,10 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | 验收组  | 开发与验收状态 | 当前结论                                                                   | 待验缺口                                                | 证据或验收入口                                                                                                                                                                                                 |
 | ------- | -------------- | -------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BEN-A01 | 已实现／通过   | 核准双 K3s、Keycloak、CSI 与原生 DSH 路径八项通过（流式模型夹具）          | 真实模型和生产 OIDC、入口、私网权限、CSI 均需要单独复验 | [证据](evidence/BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)                                                                                                              |
-| BEN-A02 | 已实现／受阻   | 隔离覆盖原卷重开、旧端回收；非默认档位 Kubernetes 导入联验通过             | 核准网络、权限、入口流式转发、CSI 观察器与配额          | [PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)、[BEN-05-05](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)、[BEN-05-06](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) |
+| BEN-A02 | 已实现／通过   | 核准双集群验证 PDF 定位、原卷重开、写入权回收和限额保护                    | 生产入口、CSI、跨节点恢复、生产配额和覆盖及中断复验     | [PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)、[BEN-05-05](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)、[BEN-05-06](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) |
 | BEN-A03 | 部分实现／受阻 | 独立隔离通过正常退出、原卷取回与领取、销毁锁拒绝、同一卷在线删除和对照读回 | 正式目标环境、真实运营对外交付、物理容量核算和备份      | [运营退出](evidence/BEN-A03-EXIT-VERIFICATION.md)、[BEN-09-06](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)、[BEN-10-01](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)                 |
 
-汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **1/3 通过**。
+汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **2/3 通过**。
 
 ## 按批次查看 · 首批 Kubernetes 生产
 
