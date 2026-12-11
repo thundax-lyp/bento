@@ -26,6 +26,22 @@
 - Workspace `eb7359b6-ec3b-414a-a651-a82248b939d5` 与 PVC/PV UID `30d91218-7192-4f93-8213-21275f57a0c4` / `5e59e64d-f8c8-41c3-ac85-52f95c8db955` 保持。新 Pod UID 为 `3dfff877-a26e-4537-adf9-f1c1ed84d1ac`。对照成员保持原 Workspace、Pod、PVC/PV 和 `101` WebSocket。两个卷均读回 589 字节 PDF，SHA-256 为 `0f3532d1a35757210ffc8a996a664de736aece393ed2ca1d20860ba8ed1a17cf`。
 - `retained-03.json` SHA-256 为 `2863d806e268ed2900ea8960053d2530c6dcde39d9ca6714e6b74321174ad909`。
 
+基线销毁轮确认了待销毁锁和 CSI 回收，但在线删除后默认查询仍投影原锁，门户按钮无法发出首次打开请求。独立 PostgreSQL 上的 `TestAdmissionHTTP/WorkspaceDisposition` 用基线查询复现 `destruction_locked`。在 `788a0261973f00260ad761dfd6ae2d7a99cd927f` 的候选实现上，完整 `TestAdmissionHTTP` 通过，覆盖待确认时保留原锁、确认后查询可首次打开、GET 无分配副作用、旧 Workspace 访问被拒和原卷重开。
+
+销毁轮以该候选提交在全新专用数据库上于 17:54:01–17:57:32（北京时间）通过六组检查。
+
+- 原 Workspace `4445930f-ba40-4907-aa80-3962c66028e6`、PVC/PV UID `b68aab3e-a428-4379-a3e2-3ffcce1dfbcb` / `ef06d464-e221-4ab0-be32-9109af220a46` 的原生 DSH 写入了 PDF、会话历史、附件和主题配置标记。旧写入权回收后，待销毁重新准入与 Keycloak 登录成功，默认查询仍显示锁定，打开返回 `409`、获取原环境入口返回 `404`。原退出 `ce97d85b-6c0f-431a-a5af-02c5962c0b61`、销毁 `3e081e0b-13fe-46dc-b979-86cf58b999ca` 及原卷绑定保持。
+- 只给执行器开放这一合成 claim 的删除权限。HostPath 观察器确认原 PVC、PV、CSI 目录消失和匹配的 DeleteVolume 成功，CSI 事件摘要为 `3fe77633e82f54c1a7328d8b9e8bac886fd6e5c7ebf8507c087af826c741aec3`。在线删除与 CSI 回收均为 `confirmed`，容量和备份仍待确认。
+- 在线删除确认后，运营按原批准条件重投恢复并以同一 Keycloak 身份创建新会话，默认查询显示 `uninitialized`。从门户首次打开得到 Workspace `6a43c61e-e872-4caf-ae0e-98147df25d2c`、分配键 `c9a5c6c4-52aa-4f5b-a453-57c6dda73721`、PVC/PV UID `c1a711b4-2957-4f91-b98b-f8cc91d89fd1` / `49e6891a-e92c-4fd9-9349-707bbdf3fc80`。原退出与销毁各有一笔且仍可回读，新卷没有原 PDF、会话历史、附件和主题配置标记。对照成员保持原绑定、`101` WebSocket 与 PDF 摘要。
+- `destroy-fixed.json` SHA-256 为 `7576fc96e899d78a3a8b1ed95a5095832f19e0ba4fdc5d7a7163d48a11a87317`。
+
+候选提交的保留轮在 18:00:45–18:03:40（北京时间）于另一全新数据库通过五组检查。开卷使用 Workspace `2ec6388b-d7ea-4409-b372-8de15b4a5880` 和原 PVC/PV UID `d5748d24-cea7-48d2-bee4-36e251ec892b` / `fb0b589e-a837-4023-a40c-a9a0a681ab80`。PostgreSQL 只记录一笔原退出及一笔匹配的重开，旧票据仍被拒绝。DSH WebSocket 建立后曾收到一次文件读回 `502`，同一绑定上重试一次通过并验证摘要，未重投开卷。对照成员保持原绑定、WebSocket 和文件。前一轮同类 `502` 导致读回断言未完成，根因待定位。
+
+- `retained-retry.json` SHA-256 为 `d356fa3bc009714577e2c1794cb5d17ba983dfaf778e16da7167ba1cfd6cb3e6`。
+- 原始证据位于 server-007 的 `~/bento-dev/bento-l3/evidence/ben-09-05-mvp-80ecf90/`，包括候选两轮浏览器 JSON、基线失败记录、现场拓扑、CSI 回执和 PostgreSQL 回归日志。以 `sha256sum -c SHA256SUMS --quiet` 核对。
+
+BEN-09-05 的四个功能场景在核准 MVP 环境通过。P03 的生产组织 OIDC、生产部署、运营批准与恢复策略仍待验。
+
 ## 核准 MVP 环境复跑
 
 沿用 [BEN-09-03 的双集群正常入口部署](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md#核准-mvp-环境的复跑入口)。使用本轮独占集群、入口、Keycloak realm 和 PostgreSQL。两个场景分别使用独立的目标成员、对照成员和运营账号。为目标与对照成员配置实际原生 DSH 和 RWOP Workspace。销毁场景使用支持 CSI 回收的 `Delete` StorageClass。

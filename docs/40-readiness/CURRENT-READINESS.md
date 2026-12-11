@@ -146,7 +146,7 @@
 | BEN-09-02  | 同邮箱不同身份             | P03                                     | 已实现   | 受阻     | 隔离 HTTPS 验证同邮箱的不同发行方身份隔离              | 核准发行方与真实组织身份                     | [证据](evidence/BEN-09-02-IDENTITY-VERIFICATION.md)             |
 | BEN-09-03  | 正常退出                   | A03（正常退出） / P03（全量）           | 已实现   | 受阻     | 核准 MVP 正常退出通过，实测断连、保留原卷与审计取回    | 核准生产保留期限与运营策略后在生产环境联验   | [证据](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)       |
 | BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 已实现   | 受阻     | 隔离双集群已验证活动断连、迟到绑定、销毁等待和回执恢复 | 未挂载关停的可信释放、生产后端与多副本       | [证据](evidence/BEN-09-04-EXIT-VERIFICATION.md)                 |
-| BEN-09-05  | 重投与重新加入             | P03                                     | 已实现   | 受阻     | 隔离 HTTPS 验证重投与运营显式恢复入口                  | 目标组织 OIDC、运营授权及恢复链路            | [证据](evidence/BEN-09-05-REJOIN-VERIFICATION.md)               |
+| BEN-09-05  | 重投与重新加入             | P03                                     | 已实现   | 受阻     | 核准 MVP 四项通过，修复销毁后首次打开                  | 生产组织 OIDC、部署和运营恢复策略            | [证据](evidence/BEN-09-05-REJOIN-VERIFICATION.md)               |
 | BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 已实现   | 受阻     | 分轮隔离验证原卷取回、HTTPS 领取、合成交接记录和拒绝   | 核准组织渠道、真实外部回执和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
 
 ### BEN-10 Workspace 销毁
