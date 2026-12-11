@@ -28,11 +28,7 @@ func (s Service) advanceDestruction(ctx context.Context) error {
 	var eligible bool
 	err = tx.QueryRowContext(ctx, `SELECT o.operation_id, o.target, c.operation_id,
  w.workspace_id, d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume,
- COALESCE(w.released AND NOT w.closing AND w.binding_mismatch_at IS NULL AND c.status = 'succeeded'
- AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
- = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume)
- AND (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
- = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume), false)
+ COALESCE(`+destructionWriteReleased+`, false)
  FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
  JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id AND d.workspace_id = w.workspace_id
  JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL

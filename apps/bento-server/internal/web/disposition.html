@@ -164,6 +164,9 @@ function show(data) {
     exitStatus.textContent = "无退出记录";
   }
   if (data.destruction) {
+    if (data.destruction.pendingChecks?.includes("write_release")) {
+      field("销毁进度", "等待回收旧写入权");
+    }
     field("在线删除", states[data.destruction.onlineDeletion]);
     field("CSI 回收", states[data.destruction.storageReclamation]);
     field("容量恢复", states[data.destruction.capacityRecovery]);

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
@@ -47,6 +47,18 @@ func (b *destructionBindingBarrier) Destroy(ctx context.Context, target environm
 	return result, err
 }
 
+type destructionStopBarrier struct {
+	environment.Kubernetes
+	allowStop atomic.Bool
+}
+
+func (b *destructionStopBarrier) Stop(ctx context.Context, target environment.StopTarget) (environment.StopState, error) {
+	if !b.allowStop.Load() {
+		return environment.StopPending, nil
+	}
+	return b.Kubernetes.Stop(ctx, target)
+}
+
 func TestDestructionBindingKubernetesHTTPS(t *testing.T) {
 	configPath := os.Getenv("BENTO_BEN1002_KUBECONFIG")
 	if configPath == "" {
@@ -57,6 +69,14 @@ func TestDestructionBindingKubernetesHTTPS(t *testing.T) {
 			testDestructionKubernetesHTTPS(t, configPath, "bento-l3-ben1002", os.Getenv("BENTO_BEN1002_DATABASE_URL"), "ben1002", stage)
 		})
 	}
+}
+
+func TestDestructionWriteReleaseKubernetesHTTPS(t *testing.T) {
+	kubeconfig := os.Getenv("BENTO_BEN1003_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("set BENTO_BEN1003_KUBECONFIG for the disposable BEN-10-03 stack")
+	}
+	testDestructionKubernetesHTTPS(t, kubeconfig, "bento-a-ben1003", os.Getenv("BENTO_BEN1003_DATABASE_URL"), "ben1003", "write-release")
 }
 
 func TestDestructionReconciliationKubernetesHTTPS(t *testing.T) {
@@ -149,6 +169,10 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		members[auth.Identity{Issuer: issuer.URL, Subject: member}] = member
 	}
 	spaces := &workspace.Service{DB: db, Provider: kube, Template: kube.Template, Destroyer: barrier}
+	stopBarrier := &destructionStopBarrier{Kubernetes: kube}
+	if stage == "write-release" {
+		spaces.Provider = stopBarrier
+	}
 	cfg := config.Config{Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL, ClientID: "bento", ClientSecret: "test",
 		Members: members, Operators: map[string]bool{"operator": true}, Retention: time.Hour, Kubernetes: testKubernetesConfig(kube)}
 	handler, err := serverHandler(ctx, cfg, spaces)
@@ -202,6 +226,10 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if want == http.StatusAccepted && strings.HasSuffix(path, "/destroy") &&
+			resp.Header.Get("Location") != "/api/v1/operations/"+fmt.Sprint(result["operationId"]) {
+			t.Fatalf("unexpected destruction Location: %q", resp.Header.Get("Location"))
 		}
 		return result
 	}
@@ -298,6 +326,140 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 	destroy(bob, "member", fresh, 403)
 	assertUnlocked()
 	exit := send(ops, "POST", "/api/v1/ops/members/alice/exit", "exit", map[string]string{"reason": "exit"}, 202)
+	disk := func(args ...string) string {
+		t.Helper()
+		return run("", append([]string{"-n", "default", "exec", "csi-hostpathplugin-0", "-c", "hostpath", "--"}, args...)...)
+	}
+	if stage == "write-release" {
+		exitID := exit["operationId"].(string)
+		exitPath := "/api/v1/operations/" + exitID
+		destroy(ops, "expired", expired, 409)
+		assertUnlocked()
+		execSQL := func(query string, args ...any) {
+			t.Helper()
+			if _, err := db.ExecContext(ctx, query, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		owner := run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.labels.bento-owner}")
+		run("", "label", "pvc", original.claim, "bento-owner=wrong-owner", "--overwrite")
+		destroy(ops, "wrong-owner", fresh, 409)
+		assertUnlocked()
+		run("", "label", "pvc", original.claim, "bento-owner="+owner, "--overwrite")
+
+		// Seed an already-extracted, unpublished copy to exercise the drain gate.
+		execSQL(`INSERT INTO workspace_retrieval_operation
+ (operation_id, workspace_id, exit_operation_id, close_operation_id, volume, actor_id, idempotency_key,
+ ticket_id, claimant_verification_ref, relative_path, reason, accepted_at, execution_status, cleanup_status,
+ finished_at, staging_bytes)
+ SELECT 'old-copy', c.workspace_id, e.operation_id, c.operation_id, c.volume, 'operator', 'staged',
+ 'ticket', 'claimant', 'proof', 'fixture', now(), 'extracted', 'confirmed', now(), decode('01','hex')
+ FROM workspace_member_exit e JOIN workspace_close_operation c ON c.operation_id=e.close_operation_id
+ WHERE e.operation_id=$1`, exitID)
+		barrier.ready.Store(true)
+		close(startDestroyWorker)
+		accepted := destroy(ops, "fresh", fresh, 202)
+		operation := accepted["operationId"].(string)
+		checkPending := func(got map[string]any) {
+			t.Helper()
+			if got["workspaceState"] != "destruction_locked" || fmt.Sprint(got["pendingChecks"]) != "[write_release]" {
+				t.Fatalf("expected durable lock waiting for write release: %v", got)
+			}
+		}
+		checkPending(accepted)
+		replay := destroy(ops, "fresh", fresh, 202)
+		checkPending(replay)
+		if replay["operationId"] != operation {
+			t.Fatalf("replay changed operation: %v", replay)
+		}
+		operationPath := "/api/v1/operations/" + operation
+		checkPending(send(ops, "GET", operationPath, "", nil, 200))
+		checkPending(send(ops, "GET", opsPath+"/disposition", "", nil, 200)["destruction"].(map[string]any))
+		waitingExit := send(ops, "GET", exitPath, "", nil, 200)
+		checkPending(waitingExit)
+		if waitingExit["status"] != "pending_confirmation" || waitingExit["writeReleased"] != false {
+			t.Fatalf("exit reported release before evidence: %v", waitingExit)
+		}
+		send(ops, "POST", "/api/v1/ops/member-exits/"+exitID+"/restore", "",
+			map[string]string{"issuer": issuer.URL, "subject": "alice", "reason": "verify durable destruction lock"}, 200)
+		restored := isolationLogin(t, portal, issuer.URL, "alice", "", 200)
+		send(restored, "POST", "/api/v1/workspaces/default/open", "locked", nil, 409)
+		send(ops, "POST", opsPath+"/retrievals", "blocked",
+			map[string]string{"ticketId": "new", "claimantVerificationRef": "claimant", "relativePath": "proof", "reason": "test lock"}, 409)
+		claim := func(key string) {
+			send(ops, "POST", "/api/v1/ops/retrievals/old-copy/claims", key,
+				map[string]string{"ticketId": "ticket", "claimantVerificationRef": "claimant"}, 409)
+		}
+		claim("awaiting-release")
+		assertBlockedWorker := func() {
+			t.Helper()
+			execSQL("UPDATE workspace_destruction_operation SET next_attempt_at=now() WHERE operation_id=$1", operation)
+			wait("destruction worker retry without target pin or deletion", func() bool {
+				var retried, pinned bool
+				if err := db.QueryRowContext(ctx, `SELECT next_attempt_at > now(), target IS NOT NULL
+ FROM workspace_destruction_operation WHERE operation_id=$1`, operation).Scan(&retried, &pinned); err != nil {
+					t.Fatal(err)
+				}
+				if pinned || barrier.attempts.Load() != 0 {
+					t.Fatal("destruction reached Provider deletion before its gates passed")
+				}
+				return retried
+			})
+			if getVolume(original.claim) != original || run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.deletionTimestamp}") != "" ||
+				disk("cat", "/csi-data-dir/"+original.handle+"/proof") != "original-proof" {
+				t.Fatal("locked Workspace lost its original PVC")
+			}
+		}
+		assertBlockedWorker()
+		var originalWriter string
+		if err := db.QueryRowContext(ctx, "SELECT instance FROM default_workspace WHERE workspace_id=$1", workspaceID).Scan(&originalWriter); err != nil {
+			t.Fatal(err)
+		}
+		pod := run("", "get", "pods", "-o", "jsonpath={.items[?(@.metadata.uid=='"+originalWriter+"')].metadata.name}")
+		run("", "exec", pod, "-c", "dsh", "--", "sh", "-ec", "printf still-writable > /workspace/after-lock")
+		if disk("cat", "/csi-data-dir/"+original.handle+"/after-lock") != "still-writable" {
+			t.Fatal("the old writer did not retain access while stop was pending")
+		}
+		t.Log("original Pod still wrote to the CSI volume: one durable lock, same HTTPS operation, reopen/retrieval/claim refused, zero delete calls")
+
+		stopBarrier.allowStop.Store(true)
+		wait("matching writer release", func() bool {
+			return send(ops, "GET", exitPath, "", nil, 200)["writeReleased"] == true
+		})
+		if status := send(ops, "GET", operationPath, "", nil, 200); status["pendingChecks"] != nil || status["workspaceState"] != "destruction_locked" {
+			t.Fatalf("matching release should clear only the wait check: %v", status)
+		}
+		claim("released-but-locked")
+		assertBlockedWorker()
+		t.Log("confirmed original CRI/CSI fence: still zero delete calls while retrieval staging remains")
+
+		retrievalCtx, stopRetrieval := context.WithCancel(ctx)
+		retrievalDone := make(chan struct{})
+		go func() { defer close(retrievalDone); spaces.RunRetrievalOperations(retrievalCtx) }()
+		defer func() { stopRetrieval(); <-retrievalDone }()
+		wait("real Provider to delete after staging cleanup", func() bool {
+			return run("", "get", "pvc", original.claim, "--ignore-not-found", "-o", "name") == "" &&
+				run("", "get", "pv", original.pv, "--ignore-not-found", "-o", "name") == ""
+		})
+		disk("sh", "-ec", `test -d /csi-data-dir && test ! -e "/csi-data-dir/$1"`, "sh", original.handle)
+		send(restored, "POST", "/api/v1/workspaces/default/open", "still-locked", nil, 409)
+		var stable bool
+		if err := db.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM workspace_destruction_operation) = 1
+ AND (SELECT count(*) FROM workspace_retrieval_operation WHERE staging_bytes IS NULL) = 1
+ AND NOT EXISTS (SELECT 1 FROM workspace_reopen_operation)
+ AND EXISTS (SELECT 1 FROM workspace_destruction_operation WHERE operation_id=$1
+ AND target->>'VolumeHandle'=$2 AND target->'Released'->>'Volume'=$3)`,
+			operation, original.handle, original.uid+"/"+original.pvUID).Scan(&stable); err != nil || !stable {
+			t.Fatalf("cleanup, pinned target or Workspace changed unexpectedly: %v (%v)", stable, err)
+		}
+		if barrier.attempts.Load() == 0 || getVolume(neighbor.claim) != neighbor ||
+			disk("cat", "/csi-data-dir/"+neighbor.handle+"/proof") != "neighbor-proof" {
+			t.Fatal("missing deletion attempt or neighboring binding changed")
+		}
+		t.Log("retrieval worker cleared staging; Kubernetes deleted the pinned original PVC and preserved the neighboring binding")
+		return
+	}
 	wait("confirmed old writer release", func() bool {
 		return send(ops, "GET", "/api/v1/operations/"+exit["operationId"].(string), "", nil, 200)["writeReleased"] == true
 	})
@@ -323,10 +485,6 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		}
 	}
 	owner := run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.labels.bento-owner}")
-	disk := func(args ...string) string {
-		t.Helper()
-		return run("", append([]string{"-n", "default", "exec", "csi-hostpathplugin-0", "-c", "hostpath", "--"}, args...)...)
-	}
 	createReplacement := func() volume {
 		t.Helper()
 		run(fmt.Sprintf(`{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":%q,"labels":{"bento-owner":%q}},"spec":{"storageClassName":%q,"accessModes":["ReadWriteOncePod"],"resources":{"requests":{"storage":"1Gi"}}}}`, original.claim, owner, kube.StorageClass), "create", "-f", "-")
