@@ -351,6 +351,7 @@ try {
             return { alice: aliceBinding, bob: bobBinding };
         });
         async function converse(page, socket) {
+            await page.bringToFront();
             if (config.dsh.continueSelector) {
                 const preview = page.locator(config.dsh.continueSelector);
                 try {
@@ -364,6 +365,7 @@ try {
             if (config.dsh.workspaceSelector && !await composer.isVisible()) {
                 await page.locator(config.dsh.workspaceSelector).first().click();
             }
+            await composer.click();
             await composer.pressSequentially(`Reply with exactly this plain text and no other text: ${marker}`);
             if (config.dsh.sendSelector) {
                 await page.locator(config.dsh.sendSelector).click();
