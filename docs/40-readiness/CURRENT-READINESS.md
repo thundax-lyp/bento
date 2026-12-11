@@ -147,7 +147,7 @@
 | BEN-09-03  | 正常退出                   | A03（正常退出） / P03                   | 已实现   | 受阻     | 隔离浏览器及 K3s 验证断连、保留原卷与授权取回          | 目标保留期限、到期处置及对外交付联合证据     | [证据](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)       |
 | BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 已实现   | 受阻     | 隔离浏览器验证活动连接、首次分配和后端失联时的退出处理 | 真实后端及目标多副本退出联验                 | [证据](evidence/BEN-09-04-EXIT-VERIFICATION.md)                 |
 | BEN-09-05  | 重投与重新加入             | P03                                     | 已实现   | 受阻     | 隔离 HTTPS 验证重投与运营显式恢复入口                  | 目标组织 OIDC、运营授权及恢复链路            | [证据](evidence/BEN-09-05-REJOIN-VERIFICATION.md)               |
-| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 部分实现 | 受阻     | 隔离验证授权只读取回与领取，覆盖部分拒绝分支           | 运营对外交付、完整拒绝范围和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
+| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 部分实现 | 受阻     | 隔离联验原 PVC 取回、HTTPS 领取和三种拒绝              | 核准组织渠道、真实外部回执和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
 
 ### BEN-10 Workspace 销毁
 
@@ -193,7 +193,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | ------- | -------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BEN-A01 | 已实现／受阻   | 隔离双集群覆盖准入、双账号分配、重登、原生 DSH 对话及跨账号隔离                   | 核准身份、入口、模型、长连接、PVC 与实例                    | [证据](evidence/BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md)                                                                                                                                                  |
 | BEN-A02 | 已实现／受阻   | 隔离与预跑覆盖 PDF 导入、停止和释放后重开、旧端回收与原卷；隔离验证小规模导入边界 | 核准网络、权限、入口流式转发、CSI 观察器与配额              | [PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)、[BEN-05-05](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)、[BEN-05-06](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) |
-| BEN-A03 | 部分实现／受阻 | 隔离验证正常退出、保留、授权取回及超期拒绝；独立验证销毁锁定和分项回收            | 目标运营对外交付、真实 DSH 数据、取回后销毁、实际容量和备份 | [运营退出](evidence/BEN-A03-EXIT-VERIFICATION.md)、[BEN-09-06](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)、[BEN-10-01](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)                 |
+| BEN-A03 | 部分实现／受阻 | 隔离验证正常退出和保留，联验原 PVC 授权取回、HTTPS 领取及拒绝，独立验证分项回收   | 目标运营对外交付、真实 DSH 数据、取回后销毁、实际容量和备份 | [运营退出](evidence/BEN-A03-EXIT-VERIFICATION.md)、[BEN-09-06](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)、[BEN-10-01](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)                 |
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **0/3 通过**。
 
