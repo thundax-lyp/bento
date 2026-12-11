@@ -116,9 +116,11 @@ export function destructionFlow({ portal, status, check, timeout }) {
             const stored = await read(member, response.headers().location);
             check(stored.requestId === requestId && stored.workspaceId === workspaceId && stored.reason === reason,
                 'Destruction request readback did not match');
-            return { requestId, workspaceId };
+            await post(member, '/api/v1/ops/workspaces/' + workspaceId + '/destroy',
+                { confirmationId: randomUUID(), reason }, 403, randomUUID());
+            return { requestId, workspaceId, directDestructionStatus: 403 };
         },
-        async destroy(operator, workspaceId, memberId) {
+        async destroy(operator, workspaceId, memberId, onLocked) {
             const path = '/api/v1/ops/workspaces/' + workspaceId;
             const approval = await post(operator, path + '/destruction-confirmations', {
                 requestId, memberId, scope: 'workspace_and_dsh', backupPolicy: 'retain_separately',
@@ -131,6 +133,7 @@ export function destructionFlow({ portal, status, check, timeout }) {
             check(operationId && response.headers().location === operationPath &&
                 workspaceState === 'destruction_locked' && onlineDeletion === 'pending_confirmation',
                 'Destruction did not persist the initial lock');
+            const lockChecks = onLocked ? await onLocked(operationPath) : undefined;
             let result;
             const deadline = Date.now() + timeout;
             do {
@@ -144,9 +147,9 @@ export function destructionFlow({ portal, status, check, timeout }) {
             check(result.onlineDeletion === 'confirmed' && result.storageReclamation === 'confirmed',
                 'Online deletion and CSI reclamation were not confirmed');
             check(result.status === 'succeeded' && result.workspaceState === 'destroyed', 'Unexpected destruction terminal state');
-            return { requestId, confirmationId, ...result };
+            return { requestId, confirmationId, ...result, lockChecks };
         },
-        async verifyDisposition(operator, audit) {
+        async verifyDisposition(operator, audit, retrieval, lockChecks) {
             const path = '/api/v1/ops/workspaces/' + audit.workspaceId + '/disposition';
             const result = await read(operator, path);
             const { destruction, lastObservedAt } = result;
@@ -158,6 +161,13 @@ export function destructionFlow({ portal, status, check, timeout }) {
                 destruction.backupState === 'pending_confirmation' &&
                 result.operations.some(item => item.kind === 'destroy' && item.operationId === audit.operationId &&
                     item.actorId === audit.operatorId), 'Disposition does not match the original destruction audit');
+            if (retrieval) {
+                const copy = result.operations.find(item => item.operationId === retrieval.operationId);
+                check(copy?.kind === 'retrieval' && copy.actorId === audit.operatorId && copy.exitOperationId === audit.exitId &&
+                    copy.claims?.some(item => item.claimId === retrieval.claimId && item.outcome === 'server_write_completed') &&
+                    copy.claims.some(item => item.claimId === lockChecks.deniedClaimId && item.outcome === 'eligibility_denied'),
+                'Disposition does not preserve both retrieval claims on the original exit');
+            }
             const newest = Math.max(...[audit.writeReleaseConfirmedAt, audit.onlineDeletedAt, audit.csi.CompletedAt].map(Date.parse));
             check(Date.parse(lastObservedAt) === newest, 'Disposition timestamp does not match the latest durable observation');
             return lastObservedAt;

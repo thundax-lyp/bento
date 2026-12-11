@@ -191,6 +191,7 @@ async function readDestructionAudit(config, workspaceId, instanceId, pvcUid, pvU
         'operationId', o.operation_id, 'operatorId', o.actor_id, 'memberId', d.member_id,
         'workspaceId', o.workspace_id, 'exitId', e.operation_id, 'closeId', e.close_operation_id,
         'requestId', r.request_id, 'confirmationId', d.confirmation_id, 'pvName', o.target->>'PVName',
+        'requestedAt', r.created_at, 'confirmedAt', d.created_at, 'lockedAt', o.accepted_at,
         'writeReleaseConfirmedAt', c.write_release_confirmed_at,
         'onlineDeletedAt', o.online_deleted_at, 'csi', o.storage_receipt)
         FROM workspace_destruction_operation o
@@ -233,11 +234,11 @@ async function readRetrievalAudit(config, workspaceId) {
     const sql = `SELECT coalesce(json_agg(row_to_json(audit)), '[]'::json) FROM (
         SELECT r.operation_id, r.exit_operation_id, r.close_operation_id, r.volume, r.actor_id,
             r.ticket_id, r.claimant_verification_ref, r.relative_path, r.reason, r.accepted_at,
-            r.job_uid, r.cleanup_status, r.staging_size, r.staging_sha256, e.actor_id AS exit_actor_id,
+            r.job_uid, r.cleanup_status, r.finished_at, r.staging_size, r.staging_sha256, e.actor_id AS exit_actor_id,
             c.instance, c.volume AS close_volume, c.write_release_confirmed_at,
             coalesce((SELECT json_agg(json_build_object(
                 'claim_id', q.claim_id, 'actor_id', q.actor_id, 'outcome', q.outcome,
-                'authorized_at', q.authorized_at))
+                'authorized_at', q.authorized_at, 'finished_at', q.finished_at))
                 FROM workspace_retrieval_claim q WHERE q.operation_id = r.operation_id), '[]'::json) AS claims
         FROM workspace_retrieval_operation r
         LEFT JOIN workspace_member_exit e ON e.operation_id = r.exit_operation_id AND e.workspace_id = r.workspace_id
