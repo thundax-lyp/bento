@@ -1,8 +1,9 @@
-package main
+package server
 
 import (
 	"context"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -66,13 +67,13 @@ func TestPDFWriteFailureBrowser(t *testing.T) {
 	domain := "ben0503.localhost:" + port
 	host := "portal." + domain
 	provider := &pdfFailureProvider{domain: domain, prefix: prefix}
-	cfg := config{
-		origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members: map[auth.Identity]string{
+	cfg := config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members: map[auth.Identity]string{
 			{Issuer: idp.URL, Subject: "alice"}: "alice",
 			{Issuer: idp.URL, Subject: "bob"}:   "bob",
 		},
-		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: domain},
+		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: domain},
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
@@ -83,8 +84,8 @@ func TestPDFWriteFailureBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	portal.StartTLS()
-	cmd := exec.CommandContext(ctx, "node", "scripts/acceptance/ben-05-03-browser.mjs", cfg.origin, idp.URL)
-	cmd.Dir = "../.."
+	cmd := exec.CommandContext(ctx, "node", "scripts/acceptance/ben-05-03-browser.mjs", cfg.Origin, idp.URL)
+	cmd.Dir = "../../../.."
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)

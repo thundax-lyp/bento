@@ -8,9 +8,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 var ErrRestoreConflict = errors.New("member exit cannot be restored")
@@ -44,7 +44,7 @@ func (a *Auth) RegisterAdmission(mux *http.ServeMux, roles RoleReader, requireOp
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), a.Timeouts.Get(config.AuthQuery))
 		defer cancel()
 		reason := strings.TrimSpace(input.Reason)
 		var member string

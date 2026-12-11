@@ -14,7 +14,7 @@
 
 ```sh
 BENTO_AUTH_TEST_DATABASE_URL='<isolated PostgreSQL DSN>' \
-  go -C apps/bento-server test -race -count=2 -v -run '^TestPortalLoginFailures$' .
+  go -C apps/bento-server test -race -count=2 -v -run '^TestPortalLoginFailures$' ./internal/server
 ```
 
 日志应列出各子用例及 `PASS`。缺少数据库连接串时测试跳过，跳过不计为验证。此次执行使用独立临时 PostgreSQL 17 实例，两轮各八个子用例通过。`npm run check` 通过。以 `timezone=UTC` 连接同一数据库后，`go -C apps/bento-server test -race -count=1 ./...` 全包通过。数据库沿用本机时区时，已有处置测试的 UTC 字符串断言失败。
@@ -37,3 +37,7 @@ BENTO_AUTH_TEST_DATABASE_URL='<isolated PostgreSQL DSN>' \
 ## 目标环境验收
 
 A01 和 A04 现场验收仍受阻。需在核准的门户、发行方和 Kubernetes Provider 上复验四类场景，记录环境和组件版本、用户可见结果、会话及绑定快照、实际沙盒新增量与恢复结果。
+
+## 历史验收记录
+
+BEN-01-02 已通过隔离 PostgreSQL 和真实 Bento HTTPS 路由验证。四类登录失败均未新增会话、绑定或 Provider 分配，身份服务恢复后已准入成员可重新登录并访问原 Workspace。A01 和 A04 仍需目标环境取证。

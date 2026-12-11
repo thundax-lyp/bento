@@ -1,0 +1,45 @@
+# Select only for an isolated test deployment.
+# Inject BENTO_DATABASE_URL and BENTO_OIDC_CLIENT_SECRET separately.
+platform:
+    listen_addr: 127.0.0.1:8080
+    portal_origin: https://portal.test.example
+    env_domain: workspace.test.example
+
+identity:
+    oidc_issuer: http://127.0.0.1:9000/realms/bento-test
+    oidc_client_id: bento-test
+    members_file: /run/bento-test/members.json
+    oidc_state_ttl: 15s
+    portal_session_ttl: 1m
+
+workspace:
+    kubeconfig: /run/bento-test/kubeconfig
+    kube_context: sandbox-test
+    kube_namespace: bento-test
+    sandbox_template: bento-dsh-test
+    dsh_image: bento-dsh:test
+    storage_class: replace-with-test-class
+    capacity: 1Gi
+    access_mode: ReadWriteOncePod
+    pdf_max_bytes: 262144
+    pdf_workspace_quota_bytes: 1048576
+
+gateway:
+    ticket_ttl: 8s
+    exchange_timeout: 3s
+    session_ttl: 30s
+    connection_check_interval: 2s
+
+lifecycle:
+    worker_interval: 500ms
+    operation_retry_delay: 2s
+
+exit:
+    retention: 90s
+
+retrieval:
+    execution_timeout: 30s
+    cleanup_retry_delay: 2s
+
+destruction:
+    confirmation_ttl: 15s

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -56,6 +57,15 @@ func TestDestructionRequestHTTP(t *testing.T) {
 		},
 	}}
 	service.Retention = time.Hour
+	service.Timeouts, err = config.LoadTiming(func(key string) string {
+		if key == "BENTO_DESTRUCTION_CONFIRMATION_TTL" {
+			return "45s"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	service.KnownMember = func(_ context.Context, _ *sql.Tx, member string) (bool, error) {
 		return member == "alice", nil
 	}
@@ -144,7 +154,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
  AND allocation_key = 'alice-key' AND template = 'v1' AND instance = 'pod'
  AND binding_version = 'version' AND volume = 'original'
  AND scope = 'workspace_and_dsh' AND backup_policy = 'retain_separately'
- AND expires_at = $3 AND expires_at = created_at + interval '5 minutes')
+ AND expires_at = $3 AND expires_at = created_at + interval '45 seconds')
  FROM workspace_destruction_confirmation`, confirmation.ID, stored.ID, confirmation.ExpiresAt).Scan(&persisted); err != nil || !persisted {
 		t.Fatalf("unexpected persisted confirmation: matches=%v err=%v", persisted, err)
 	}

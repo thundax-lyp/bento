@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -53,16 +54,16 @@ func TestSameEmailIdentityIsolation(t *testing.T) {
 		if err := os.WriteFile(path, body, 0600); err != nil {
 			t.Fatal(err)
 		}
-		members, err := loadMembers(path, issuer)
+		members, err := config.LoadMembers(path, issuer)
 		if err != nil {
 			t.Fatal(err)
 		}
 		srv := httptest.NewUnstartedServer(nil)
 		host := srv.Listener.Addr().String()
-		cfg := config{
-			origin: "https://" + host, portalHost: host, issuer: issuer, clientID: "bento", clientSecret: "test",
-			members: members, operators: map[string]bool{operator: true}, retention: time.Hour,
-			kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+		cfg := config.Config{
+			Origin: "https://" + host, PortalHost: host, Issuer: issuer, ClientID: "bento", ClientSecret: "test",
+			Members: members, Operators: map[string]bool{operator: true}, Retention: time.Hour,
+			Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 		}
 		handler, err := serverHandler(t.Context(), cfg, &workspace.Service{DB: db, Provider: provider, Template: "test"})
 		if conflict {

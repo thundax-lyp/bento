@@ -51,3 +51,15 @@ PDF 导入和读回用已登录浏览器上下文的请求接口。遇到导入�
 - CSI 卷句柄 · `0187ac6e-f513-11f1-8967-aa4dd2a71225`
 
 BEN-10-01 开发状态为「已实现」。`capacityRecovery` 和 `backupState` 均为 `pending_confirmation`。核准目标拓扑和依赖的正式验收为「受阻」。
+
+## 历史验收记录
+
+复跑历史 Provider 删除需要独占 K3s、HostPath CSI、`destroy-test` 模板及 `bento-destroy-rwop` StorageClass。设置 `BENTO_DESTRUCTION_TEST_KUBECONFIG`、`BENTO_STOP_TEST_NODE` 和 `BENTO_DESTRUCTION_TEST_NAMESPACE`，命名空间须以 `bento-destruction-test-` 开头。从仓库根运行。
+
+```sh
+go -C apps/bento-server test ./internal/environment -run '^TestKubernetesDestroyWithLocalCSI$' -count=1 -v
+```
+
+2026-12-09，基于 `89d0d25` 的 [Provider 销毁测试](../../../apps/bento-server/internal/environment/destruction_integration_test.go)在独立 K3s v1.34.1 命名空间使用 CSI HostPath v1.17.1 验证。删除前核对原卷上的 Workspace 文件和 DSH 历史、附件与配置测试文件，删除后确认原 PVC/PV 和 CSI 后端目录消失，另一账号仍能读回对照文件。未确认写入权回收、取回未清理、有 Pod 引用、绑定或路径不符、同名换卷及 Retain 策略均被拒绝。PVC 已提交删除但仍存在时，重试保持待确认。真实 DSH 数据、目标双集群、容量计量和备份仍待验。
+
+- **BEN-A03 销毁及隔离**。成员申请、拒绝成员直接销毁、授权人员受理并锁定；确认 Workspace 和 DSH 数据实际删除、容量收回，其他成员数据仍可读。 隔离 HTTPS 已验证申请到锁定、重开及取回拒绝。隔离 K3s 的持久工作器已按原操作删除原卷，HTTPS 分别确认在线删除和 CSI 回收，另一账号文件可读。真实 DSH 数据、取回后联合销毁、实际容量及备份待验。

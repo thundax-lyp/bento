@@ -35,12 +35,12 @@ func TestFenceReceiptRejectsMissingStaleAndForeignEvidence(t *testing.T) {
 			tc.change(&e)
 			raw, _ := json.Marshal(e)
 			receipt, _ := json.Marshal(object{"data": object{"evidence": string(raw)}})
-			if _, err := readFenceReceipt(receipt, target, now); (err == nil) != tc.ok {
+			if _, err := readFenceReceipt(receipt, target, now, 30*time.Second); (err == nil) != tc.ok {
 				t.Fatalf("unexpected receipt result: %v", err)
 			}
 		})
 	}
-	if _, err := readFenceReceipt([]byte(`{"data":{}}`), target, now); err == nil {
+	if _, err := readFenceReceipt([]byte(`{"data":{}}`), target, now, 30*time.Second); err == nil {
 		t.Fatal("missing ConfigMap data was treated as confirmation")
 	}
 	if (Kubernetes{}).ConfigMapFenceProbe("") != nil {

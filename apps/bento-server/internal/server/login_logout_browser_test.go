@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bufio"
@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net"
 	"net/http"
@@ -159,7 +160,7 @@ func TestPortalLoginLogoutAcrossReplicasBrowser(t *testing.T) {
 	portal.Config.Handler = roundRobinReplicas(replicas)
 	portal.StartTLS()
 
-	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-01-01-login.mjs", module, portal.URL, idp.URL)
+	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-01-01-login.mjs", module, portal.URL, idp.URL)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
@@ -265,13 +266,13 @@ func TestPortalLoginReplicaProcess(t *testing.T) {
 	}
 	defer db.Close()
 	host, _ := strings.CutPrefix(settings.Origin, "https://")
-	cfg := config{
-		origin: settings.Origin, portalHost: host, issuer: settings.Issuer, clientID: "bento", clientSecret: "test",
-		members:   map[auth.Identity]string{{Issuer: settings.Issuer, Subject: "admitted"}: loginFixtureMember},
-		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+	cfg := config.Config{
+		Origin: settings.Origin, PortalHost: host, Issuer: settings.Issuer, ClientID: "bento", ClientSecret: "test",
+		Members:   map[auth.Identity]string{{Issuer: settings.Issuer, Subject: "admitted"}: loginFixtureMember},
+		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 	}
 	if settings.AllocationURL != "" {
-		cfg.members[auth.Identity{Issuer: settings.Issuer, Subject: "waiting"}] = failoverWaitingMember
+		cfg.Members[auth.Identity{Issuer: settings.Issuer, Subject: "waiting"}] = failoverWaitingMember
 	}
 	spaces := &workspace.Service{DB: db, Provider: &loginBrowserProvider{
 		target: settings.Target, launchToken: settings.LaunchToken, allocationURL: settings.AllocationURL,

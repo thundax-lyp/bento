@@ -71,3 +71,11 @@ BEN-05-02 start=2026-12-11T10:43:33+08:00 host=server-007 node=bento-l4-ben0502 
 | 同路径与前后 SHA-256 | `/workspace/reopen-proof.txt` · `7f8abba1851797673cd5cea5b748f07d1c6196d26dfc7c3016258c3a105bd833`                                               |
 
 PVC GET 被拒绝与两次错绑观测均通过同一操作重投，保持待确认且 access 为 HTTP 404。Kubernetes 保留原 PVC/PV 且未创建写入 Pod。恢复后同一操作完成，access 为 HTTP 200。
+
+## 历史验收记录
+
+历史 Provider 重开使用[Provider 回归入口](BEN-04-01-STOP-REOPEN-VERIFICATION.md#历史验收记录)。
+
+2026-12-09，基于 `89f47e3` 的 Kubernetes 重开候选改动通过[隔离验收](../../../apps/bento-server/internal/environment/stop_integration_test.go)。K3s v1.34.1、Agent Sandbox v1.0.10 与 CSI HostPath v1.17.1 上，先确认旧写入端停止，再用同一预留重开，获得新 Pod UID 和绑定版本，原 PVC/PV 与原路径的测试文件 SHA-256 不变。重试复用新绑定；缺卷、同名替换卷和旧证据不匹配均保持关闭。测试文件由容器内写入，目标 CSI、HTTP 生命周期装配和原生 DSH 浏览器 PDF 路径仍待验证。
+
+2026-12-11，BEN-05-02 通过隔离 Kubernetes、PostgreSQL 和 Server HTTP 重开验收。原卷暂不可观测或 Server 收到错绑观测时，重开保持待确认且 Gateway 不签发入口。同键重投沿用原操作，恢复后新写入端挂载原 PVC/PV 并读回同路径同摘要文件。A04 目标环境仍受阻。

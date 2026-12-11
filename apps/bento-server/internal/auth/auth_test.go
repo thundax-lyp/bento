@@ -81,7 +81,7 @@ func TestLoginLifecycle(t *testing.T) {
 	}))
 	defer idp.Close()
 	aliceID, bobID := "member-a-"+rand.Text(), "member-b-"+rand.Text()
-	members := map[Identity]string{{idp.URL, "alice"}: aliceID, {idp.URL, "bob"}: bobID}
+	members := map[Identity]string{{Issuer: idp.URL, Subject: "alice"}: aliceID, {Issuer: idp.URL, Subject: "bob"}: bobID}
 	ctx := context.Background()
 	var revoked Session
 	service := func() *Auth {

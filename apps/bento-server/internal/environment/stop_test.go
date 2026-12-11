@@ -32,7 +32,7 @@ func TestFenceRequiresBothFreshMatchingObservations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := FenceEvidence{Target: target, ObservedAt: now, RuntimeStopped: true, StorageFenced: true}
 			tc.change(&e)
-			if e.confirms(target, now) != tc.ok {
+			if e.confirms(target, now, 30*time.Second) != tc.ok {
 				t.Fatalf("confirmation did not match expected %v", tc.ok)
 			}
 		})

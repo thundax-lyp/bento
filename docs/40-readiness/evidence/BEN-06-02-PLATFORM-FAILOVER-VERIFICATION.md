@@ -14,7 +14,7 @@
 BENTO_AUTH_TEST_DATABASE_URL='<专属测试数据库 DSN>' \
 BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
 BENTO_TEST_CHROMIUM='<完整 Chromium 可执行文件的绝对路径>' \
-  go -C apps/bento-server test -race . \
+  go -C apps/bento-server test -race ./internal/server \
     -run '^Test(PlatformFailoverBrowser|PortalLoginLogoutAcrossReplicasBrowser)$' -count=2 -v
 kubectl kustomize deploy/kubernetes/platform
 npm run check
@@ -44,3 +44,7 @@ Go 1.25.3、Node.js 22.23.2、Playwright Core 1.61.1、Chrome for Testing 158.0.
 [平台 Deployment](../../../deploy/kubernetes/platform/server.yaml) 按三个 Bento 副本和三个节点配置调度约束。[Ingress](../../../deploy/kubernetes/platform/ingress.yaml) 使用目标环境提供的高可用 IngressClass。部署 overlay 应使用跨节点的至少两个实际入口代理实例，将门户和环境通配域指向同一高可用前端，保持原始 Host、TLS 和流式代理。前端应移除失效代理，入口控制器应只向就绪的 Bento Service 端点发送新请求。分别用控制器端点、Bento EndpointSlice 和逐请求记录确认故障域与路径，避免将同一进程的不同处理器计为两个实例。
 
 在核准负载下分别停止处理中的 Bento Pod 和承载流量的入口代理 Pod，两轮间恢复完整容量。复用同一 HTTPS 用户入口和对账步骤，额外保存实际 Ingress、Bento、Sandbox、Pod 和 PVC UID、已确认文件校验值及后端实际与受控实例数。分别记录入口恢复、Workspace 访问恢复和已确认写入恢复点，再与核准指标比较。生产目标验证需用真实 DSH、受信证书及管理路径。
+
+## 历史验收记录
+
+BEN-06-02 的两类进程故障均已通过隔离 HTTPS 浏览器复验。健康路径处理新请求、完成原登录尝试、保留已授权会话，并用原 ID 完成未决分配。核准部署的真实入口、沙盒和生产负载时延仍待取证。

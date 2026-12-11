@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,6 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
-	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
 
@@ -66,11 +66,11 @@ func TestPortalOIDCInstanceFailoverBrowser(t *testing.T) {
 	portal := httptest.NewUnstartedServer(nil)
 	t.Cleanup(portal.Close)
 	host := portal.Listener.Addr().String()
-	handler, err := serverHandler(ctx, config{
-		origin: "https://" + host, portalHost: host, issuer: issuer.URL,
-		clientID: "bento", clientSecret: "test",
-		members:   map[auth.Identity]string{{Issuer: issuer.URL, Subject: "admitted"}: loginFixtureMember},
-		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+	handler, err := serverHandler(ctx, config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL,
+		ClientID: "bento", ClientSecret: "test",
+		Members:   map[auth.Identity]string{{Issuer: issuer.URL, Subject: "admitted"}: loginFixtureMember},
+		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 	}, &workspace.Service{DB: db, Template: "test", Provider: record})
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ SELECT (SELECT count(*) FROM bento_login_sessions),
 	controlServer := httptest.NewServer(control)
 	t.Cleanup(controlServer.Close)
 
-	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-06-06-oidc-failover.mjs",
+	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-06-06-oidc-failover.mjs",
 		module, portal.URL, issuer.URL, controlServer.URL)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)

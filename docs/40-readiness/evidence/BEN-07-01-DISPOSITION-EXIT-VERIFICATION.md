@@ -25,10 +25,10 @@ Provider 核对原写入进程和卷卸载后，Worker 在原关停事务写入�
     }
     ```
 
-3. 设置独占的连接参数并运行 [真实 Provider 浏览器入口](../../../apps/bento-server/exit_kubernetes_browser_test.go)。使用新证据路径。关闭可选的销毁步骤。
+3. 设置独占的连接参数并运行 [真实 Provider 浏览器入口](../../../apps/bento-server/internal/server/exit_kubernetes_browser_test.go)。使用新证据路径。关闭可选的销毁步骤。
 
     ```sh
-    go -C apps/bento-server test -run '^TestWorkspaceExitKubernetesBrowser$' -count=1 -v .
+    go -C apps/bento-server test -run '^TestWorkspaceExitKubernetesBrowser$' -count=1 -v ./internal/server
     npm run check
     ```
 
@@ -61,3 +61,11 @@ BEN-07-01 脚本由 `dispositionAudit` 显式启用。原 `runOperationsExit` �
 `TestAdmissionHTTP/WorkspaceDisposition` 的替换 Workspace 分配调用次数断言在候选与基线均失败。基线通过 Go overlay 恢复本次涉及的四个 Go 文件，用独立 PostgreSQL 库执行 `go test -race -count=5 -run '^TestAdmissionHTTP/WorkspaceDisposition$' .`，五次都记录同一替换分配键的两次 Ensure 调用。并行运行不同测试包共用一个测试库时出现一次 auth migration 冲突，串行复跑 auth 通过。
 
 A04 核准环境的实际部署拓扑、运营角色、在线删除及 CSI 回收、容量与备份留待验收。
+
+## 历史验收记录
+
+2026-12-10，BEN-07-01 只读查询在隔离 PostgreSQL 17 和 HTTPS 上通过 [门户与查询验收](../../../apps/bento-server/internal/server/disposition_test.go)。通过测试 OIDC 发行方登录并使用 Bento 会话，验证运营门户入口、Workspace 归属及绑定、退出待确认、写入权释放后的保留、销毁锁定、在线删除与 CSI 回收的独立状态，以及原操作按 ID 回读。无会话和已撤权会话返回 `401`，普通成员的页面与查询请求返回 `403`，授权运营查不存在的 Workspace 返回 `404`。含测试文件路径、领取人核验引用和处置原因的种子记录仅返回公开投影，缺观测时间返回 `null`，实际容量和备份继续待确认。
+
+2026-12-10，运营查询门户接入正常退出。隔离 Chromium 通过实际 HTTPS、签名测试 OIDC 和 PostgreSQL 17 核对 Workspace 与归属成员、输入原因、取消及确认退出。普通成员无门户入口，直接访问页面或退出 API 返回 `403`；运营会话的跨站提交返回 `403`。查询失败可重新查询，提交已持久化但返回 `503` 时以原原因和幂等键重试，取得受理回执后回读同一操作。回读失败可单独重试，数据库审计核对原操作 ID、操作者、成员和原因。[浏览器验收入口](../../../apps/bento-server/internal/server/exit_browser_test.go)
+
+2026-12-11，BEN-07-01 在 C 线独占 HTTPS、签名测试 OIDC、PostgreSQL、K3s 和 HostPath CSI 上完成联验。运营从页面提交授权退出，按原 ID 回读。节点确认原 Pod 停止且原卷卸载后，页面与 HTTP 查询展示后端确认时间和保留结果，审计关联操作者、成员、原关停及原资源。确认前的时间为空。A04 核准目标拓扑、运营角色、在线删除及 CSI 回收、容量和备份留待验收。

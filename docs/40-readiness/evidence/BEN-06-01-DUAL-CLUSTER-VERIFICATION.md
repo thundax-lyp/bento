@@ -41,3 +41,7 @@
 本次实验补齐平台运行镜像、Deployment、Service 和管理路径取证命令。既有证据的 Provider 和 Gateway 目标解析继续沿用。按本次实验装配复跑的目标 Server Pod 身份与受信 API、两个首次分配的持久绑定及对应私网流记录仍缺，核准目标的验收状态保持受阻。
 
 本地验证覆盖 `npm run check`、平台与沙盒 Kustomize 渲染、管理脚本语法和参数校验。Go 1.25.3 交叉构建的 Linux ARM64 Server 在缓存的 K3s 运行镜像中以 UID 10001 执行到启动配置校验。同条件下 `kubectl version --client` 返回 v1.34.1+k3s1。候选镜像的完整构建和装配后的运行结果仍待验证。
+
+## 历史验收记录
+
+BEN-06-01 的平台运行镜像、Deployment、Service、HTTPS 入口和沙盒 RBAC 已可装配。隔离 A01 已记录实际浏览器、双账号原生 DSH 与 PVC/PV/Pod 绑定，独立 Provider 演练记录了短期身份访问管理 API 和 Pod 私网端口。核准目标须在同一候选部署联合取证，验收仍受阻。

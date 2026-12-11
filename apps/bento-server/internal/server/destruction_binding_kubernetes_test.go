@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,8 +149,8 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		members[auth.Identity{Issuer: issuer.URL, Subject: member}] = member
 	}
 	spaces := &workspace.Service{DB: db, Provider: kube, Template: kube.Template, Destroyer: barrier}
-	cfg := config{origin: "https://" + host, portalHost: host, issuer: issuer.URL, clientID: "bento", clientSecret: "test",
-		members: members, operators: map[string]bool{"operator": true}, retention: time.Hour, kubernetes: kube}
+	cfg := config.Config{Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL, ClientID: "bento", ClientSecret: "test",
+		Members: members, Operators: map[string]bool{"operator": true}, Retention: time.Hour, Kubernetes: testKubernetesConfig(kube)}
 	handler, err := serverHandler(ctx, cfg, spaces)
 	if err != nil {
 		t.Fatal(err)

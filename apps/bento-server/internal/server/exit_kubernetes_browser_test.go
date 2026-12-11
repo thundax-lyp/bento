@@ -1,9 +1,10 @@
-package main
+package server
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -65,9 +66,9 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 		subjects[account] = account
 		members[auth.Identity{Issuer: issuer.URL, Subject: account}] = "ben-a03-" + account
 	}
-	cfg := config{
-		origin: "https://" + host, portalHost: host, issuer: issuer.URL, clientID: "bento", clientSecret: "test",
-		members: members, operators: map[string]bool{"ben-a03-operator": true}, retention: time.Hour, kubernetes: provider,
+	cfg := config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL, ClientID: "bento", ClientSecret: "test",
+		Members: members, Operators: map[string]bool{"ben-a03-operator": true}, Retention: time.Hour, Kubernetes: testKubernetesConfig(provider),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
@@ -120,7 +121,7 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 		defer func() { cancel(); <-destroyDone }()
 	}
 
-	browserConfig["portalOrigin"] = cfg.origin
+	browserConfig["portalOrigin"] = cfg.Origin
 	browserConfig["idpOrigin"] = issuer.URL
 	browserConfig["environmentSuffix"] = "." + provider.AppDomain
 	browserConfig["fixtureSubjects"] = subjects
@@ -134,7 +135,7 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, "node", "scripts/acceptance/ben-a01.mjs", "--operations-exit", resolvedConfig, evidence)
-	cmd.Dir = "../.."
+	cmd.Dir = "../../../.."
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {

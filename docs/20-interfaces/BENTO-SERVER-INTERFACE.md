@@ -1,6 +1,6 @@
 # Bento Server 接口
 
-本文维护 Bento 门户、服务和 Provider 之间的 MVP 接口契约。当前 HTTP 入口由 [Bento Server](../../apps/bento-server/main.go) 装配。组件与数据归属见 [Bento Server 设计](../30-designs/BENTO-SERVER-DESIGN.md)，实现状态、适用的验收环境和证据见 [当前 Readiness](../40-readiness/CURRENT-READINESS.md)。
+本文维护 Bento 门户、服务和 Provider 之间的 MVP 接口契约。当前 HTTP 入口由 [Bento Server](../../apps/bento-server/internal/server/server.go) 装配。组件与数据归属见 [Bento Server 设计](../30-designs/BENTO-SERVER-DESIGN.md)，实现状态、适用的验收环境和证据见 [当前 Readiness](../40-readiness/CURRENT-READINESS.md)。
 
 ## 公共约定
 
@@ -64,6 +64,8 @@ BEN-12-02 首期的竞争范围是同一 Workspace 中由 PDF 扩展受理的导
 
 `GET /api/bento/workspace-pdf/mutation?path=…` 回读源文件，可用 `to` 同时回读目标。结果中的 `source` 和 `destination` 使用 `null` 表示路径空缺，`kind: other` 表示路径上已有其他条目。可操作的 PDF 带 `path`、`bytes`、`sha256`、文件身份 `identity` 和版本 `version`。同一路径 POST 提交源路径和所观察的 `version`，改名须带 `to`，删除省略 `to`。200 确认完成，409 区分在途、版本变化和重名。错误代码 `mutation_failed` 表示明确失败，`mutation_unconfirmed` 和无明确回执进入待确认。浏览器随即保留目标信息供显式回读，不自动重投。回读结论限定于查询时的卷状态。
 
+PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`、`BENTO_PDF_WORKSPACE_QUOTA_BYTES` 指定，单位为字节，默认 `262144`、`1048576`。Bento 向新建或按生命周期重建的 Kubernetes 沙盒传入这两个值，既有 Pod 沿用启动参数。面向浏览器的限制以 `GET /api/bento/workspace-pdf/limits` 返回值为准，导入保持一次在途。
+
 ## 运营操作
 
 以下为 MVP 路径和语义草案。运营页面调用同一权限与状态契约。操作者身份来自有效会话。成员准入使用可信 OIDC 的 issuer 和 subject。
@@ -107,6 +109,10 @@ BEN-12-02 首期的竞争范围是同一 Workspace 中由 PDF 扩展受理的导
 - 后续物理删除执行器持有同一 `default_workspace` 行锁时，按 `workspace_id` 查询 `workspace_retrieval_operation`。存在 `accepted`、`running`、`cleanup_pending`，或 `cleanup_status = 'pending_confirmation'`，或 `staging_bytes IS NOT NULL` 时，继续等待。对于启动过的任务，可回读 `job_uid`、`cleanup_status` 和 `finished_at`。暂存清空是 PostgreSQL 逻辑删除，数据库备份和底层存储清理按对应存储策略处置。
 - 审计记录关联操作者、目标、原因、授权范围、申请或工单、操作 ID、时间和结果。对外结果区分在线删除、容量回收与备份状态。内部卷标识、领取身份核验材料和交付凭据按用途限制访问。
 - 待验证：目标环境的运营角色配置、工单和交付渠道、确认有效期、临时只读任务权限与清理、PVC 及底层存储处置证据。
+
+接口中的运行时限与生产观察期限分别记录在[超时与时间配置盘点](../30-designs/TIMEOUT-AND-TIMING.md)。退出保留期限使用 `BENTO_WORKSPACE_RETENTION`，默认 `720h`。退出事务按撤权生效时间计算并持久化截止时点，后续副本依据原记录判断取回资格。
+
+Gateway 从运行环境读取 `BENTO_GATEWAY_TICKET_TTL`、`BENTO_GATEWAY_SESSION_TTL`、`BENTO_GATEWAY_EXCHANGE_TIMEOUT` 和 `BENTO_GATEWAY_CONNECTION_CHECK_INTERVAL`，默认分别为 `1m`、`8h`、`10s` 和 `10s`。使用正整秒时长，空值沿用默认值。测试与生产分别注入配置，同一部署的各副本使用一致配置。Kubernetes 通过 `bento-server-config` 注入；票据和会话共享记录中的原截止点在签发时确定。
 
 ## Provider 调用边界
 

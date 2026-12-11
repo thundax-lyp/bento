@@ -16,4 +16,10 @@ HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实�
 
 在 UTC 隔离数据库上执行 `npm run check`、`go -C apps/bento-server test -race ./internal/workspace -run '^TestRetrievalAcceptanceHTTP$' -count=3 -v` 和 `go -C apps/bento-server test ./... -count=1` 均通过。外部交接仍待组织工单证据确认。目标环境的入口、运营角色、核准渠道与对外交付尚待实测。 [HTTPS 验证](../../../apps/bento-server/internal/workspace/retrieval_test.go)
 
-2026-12-10，在独立 PostgreSQL 17 上，通过 Chromium、Bento HTTPS 门户和签名测试 OIDC 完成 BEN-A03 / BEN-09-06 的运营正常路径。复用退出查询核对原卷与保留截止，填写组织工单、已核验领取人引用、单文件相对路径与原因。丢弃已受理回执后刷新页面，同键重试仅产生一条取回操作；回读等待提取、清理确认与可领取状态。浏览器下载测试附件并验证文件名、字节与审计。模拟请求未到服务端与服务端完成传输后响应丢失，两次均复用原领取键，后者仅回读原审计。刷新后外部交接仍显示未确认。普通成员无入口且调用被拒；保留期到期和实际销毁受理后页面关闭授权与领取入口。停止、保留绑定核验与文件提取使用 Provider 替身。实际原 PVC 取回见上节的独立验证，目标门户环境和组织对外交付仍待验。 [浏览器验收](../../../scripts/acceptance/operations-exit.mjs) · [隔离测试入口](../../../apps/bento-server/exit_browser_test.go)
+2026-12-10，在独立 PostgreSQL 17 上，通过 Chromium、Bento HTTPS 门户和签名测试 OIDC 完成 BEN-A03 / BEN-09-06 的运营正常路径。复用退出查询核对原卷与保留截止，填写组织工单、已核验领取人引用、单文件相对路径与原因。丢弃已受理回执后刷新页面，同键重试仅产生一条取回操作；回读等待提取、清理确认与可领取状态。浏览器下载测试附件并验证文件名、字节与审计。模拟请求未到服务端与服务端完成传输后响应丢失，两次均复用原领取键，后者仅回读原审计。刷新后外部交接仍显示未确认。普通成员无入口且调用被拒；保留期到期和实际销毁受理后页面关闭授权与领取入口。停止、保留绑定核验与文件提取使用 Provider 替身。实际原 PVC 取回见上节的独立验证，目标门户环境和组织对外交付仍待验。 [浏览器验收](../../../scripts/acceptance/operations-exit.mjs) · [隔离测试入口](../../../apps/bento-server/internal/server/exit_browser_test.go)
+
+## 历史验收记录
+
+历史 Provider 取回使用[Provider 回归入口](BEN-04-01-STOP-REOPEN-VERIFICATION.md#历史验收记录)，另设 `BENTO_RETRIEVAL_TEST_KUBECONFIG` 指向隔离取回身份配置。
+
+2026-12-09，基于 `cd510d2` 的 [Provider 取回测试](../../../apps/bento-server/internal/environment/stop_integration_test.go)在隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 通过。确认原写入端释放后，取回 Job 只读挂载原 PVC/PV，授权文件按字节读回。未确认释放、超期、错卷和越界路径未创建 Job；符号链接未返回内容。成功及符号链接拒绝的 Job 均确认清理，准入策略拒绝可写 Job 和对非取回 Pod 的 exec。验证使用测试文件，仍缺运营授权与退出状态、对外交付及目标环境证据。

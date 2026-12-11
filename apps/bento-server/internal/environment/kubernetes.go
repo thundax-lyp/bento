@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const sandboxResource = "sandboxes.agents.x-k8s.io"
@@ -20,12 +22,14 @@ const dshWorkspaceHome = "/workspace/.dsh"
 // The image entrypoint must serve DSH on Port, include sh and awk, and
 // publish the current native token only to /run/bento/launch-token.
 type Kubernetes struct {
-	Kubeconfig, Context, Namespace    string
-	Template, Image, RuntimeClass     string
-	StorageClass, Capacity, AppDomain string
-	AccessMode                        string
-	Port                              int
-	ProbeFence                        FenceProbe
+	Timeouts                            config.Timing
+	Kubeconfig, Context, Namespace      string
+	Template, Image, RuntimeClass       string
+	StorageClass, Capacity, AppDomain   string
+	AccessMode                          string
+	Port                                int
+	ProbeFence                          FenceProbe
+	PDFMaxBytes, PDFWorkspaceQuotaBytes int64
 }
 
 type object = map[string]any
@@ -219,16 +223,23 @@ func (k Kubernetes) Ensure(ctx context.Context, a Allocation) error {
 	labels["bento-pv"] = volumeUID
 	mount := object{"name": "workspace", "mountPath": "/workspace"}
 	mountCheck := "awk '$5 == \"/workspace\" { found=1 } END { exit !found }' /proc/self/mountinfo"
+	env := []object{
+		{"name": "DSH_HOME", "value": dshWorkspaceHome},
+		{"name": "BENTO_DSH_HOST", "valueFrom": object{"fieldRef": object{"fieldPath": "status.podIP"}}},
+		{"name": "BENTO_DSH_PORT", "value": strconv.Itoa(k.Port)},
+		{"name": "BENTO_DSH_AUTHORITY", "value": a.WorkspaceID + "." + k.AppDomain},
+	}
+	if k.PDFMaxBytes > 0 && k.PDFWorkspaceQuotaBytes > 0 {
+		env = append(env,
+			object{"name": "BENTO_PDF_MAX_BYTES", "value": strconv.FormatInt(k.PDFMaxBytes, 10)},
+			object{"name": "BENTO_PDF_WORKSPACE_QUOTA_BYTES", "value": strconv.FormatInt(k.PDFWorkspaceQuotaBytes, 10)},
+		)
+	}
 	pod := object{
 		"automountServiceAccountToken": false,
 		"containers": []object{{
 			"name": "dsh", "image": k.Image, "volumeMounts": []object{mount},
-			"env": []object{
-				{"name": "DSH_HOME", "value": dshWorkspaceHome},
-				{"name": "BENTO_DSH_HOST", "valueFrom": object{"fieldRef": object{"fieldPath": "status.podIP"}}},
-				{"name": "BENTO_DSH_PORT", "value": strconv.Itoa(k.Port)},
-				{"name": "BENTO_DSH_AUTHORITY", "value": a.WorkspaceID + "." + k.AppDomain},
-			},
+			"env":            env,
 			"startupProbe":   object{"exec": object{"command": []string{"sh", "-c", mountCheck}}, "failureThreshold": 10},
 			"readinessProbe": object{"tcpSocket": object{"port": k.Port}},
 		}},

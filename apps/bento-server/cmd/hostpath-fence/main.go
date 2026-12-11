@@ -6,13 +6,17 @@ import (
 	"io"
 	"log"
 	"os"
-	"time"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
 func main() {
-	observer := environment.Kubernetes{
+	timeouts, err := config.LoadTiming(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	observer := environment.Kubernetes{Timeouts: timeouts,
 		Kubeconfig: os.Getenv("BENTO_KUBECONFIG"), Context: os.Getenv("BENTO_KUBE_CONTEXT"),
 		Namespace: os.Getenv("BENTO_KUBE_NAMESPACE"),
 	}
@@ -26,7 +30,7 @@ func main() {
 	if err := input.Decode(&stopped); err != nil {
 		log.Fatal("invalid stop target")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeouts.Get(config.FenceObserver))
 	defer cancel()
 	evidence, err := observer.ObserveHostPathFence(ctx, stopped)
 	if err != nil {

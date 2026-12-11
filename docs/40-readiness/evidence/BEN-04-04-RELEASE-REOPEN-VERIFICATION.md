@@ -35,3 +35,7 @@ node scripts/acceptance/ben-a01.mjs --release-reopen <browser.json> <new-evidenc
 5. 核对停止路径时，使用 [BEN-04-01 的独立复跑入口](BEN-04-01-STOP-REOPEN-VERIFICATION.md)。保存证据后回收本次实验资源。
 
 核准目标的 HTTPS、OIDC、入口网络、运行时和 CSI 全链路验收仍待执行。新门户释放入口的完整浏览器与目标环境联合复跑仍待执行。
+
+## 历史验收记录
+
+BEN-04-04 已接入门户释放，复用 #44 隔离双集群的实际计算释放及文件读回证据，并在当前基线复测门户、操作回读及实际 CRI/CSI 关停与原卷重开。核准目标仍待联合验收。

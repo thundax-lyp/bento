@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 func FenceReceiptName(target FenceTarget) string {
@@ -23,23 +25,23 @@ func (k Kubernetes) ConfigMapFenceProbe(namespace string) FenceProbe {
 		if err != nil {
 			return FenceEvidence{}, err
 		}
-		return readFenceReceipt(bytes, target, time.Now().UTC())
+		return readFenceReceipt(bytes, target, time.Now().UTC(), k.Timeouts.Get(config.FenceAge))
 	}
 }
 
-func readFenceReceipt(bytes []byte, target FenceTarget, now time.Time) (FenceEvidence, error) {
+func readFenceReceipt(bytes []byte, target FenceTarget, now time.Time, maxAge time.Duration) (FenceEvidence, error) {
 	var receipt struct{ Data map[string]string }
 	var evidence FenceEvidence
 	if json.Unmarshal(bytes, &receipt) != nil ||
 		json.Unmarshal([]byte(receipt.Data["evidence"]), &evidence) != nil ||
-		!evidence.auditableReceipt(target, now) {
+		!evidence.auditableReceipt(target, now, maxAge) {
 		return FenceEvidence{}, errors.New("missing, stale or mismatched fence receipt")
 	}
 	return evidence, nil
 }
 
 func (k Kubernetes) PublishFenceEvidence(ctx context.Context, namespace string, evidence FenceEvidence) error {
-	if namespace == "" || !evidence.auditableReceipt(evidence.Target, time.Now().UTC()) {
+	if namespace == "" || !evidence.auditableReceipt(evidence.Target, time.Now().UTC(), k.Timeouts.Get(config.FenceAge)) {
 		return errors.New("refusing to write incomplete fence evidence")
 	}
 	data, err := json.Marshal(evidence)
@@ -58,7 +60,7 @@ func (k Kubernetes) PublishFenceEvidence(ctx context.Context, namespace string, 
 	return err
 }
 
-func (e FenceEvidence) auditableReceipt(target FenceTarget, now time.Time) bool {
-	return e.confirms(target, now) && e.Source != "" && !e.StorageObservedAt.IsZero() &&
+func (e FenceEvidence) auditableReceipt(target FenceTarget, now time.Time, maxAge time.Duration) bool {
+	return e.confirms(target, now, maxAge) && e.Source != "" && !e.StorageObservedAt.IsZero() &&
 		!e.StorageObservedAt.Before(target.RequestedAt) && !e.StorageObservedAt.After(e.ObservedAt)
 }

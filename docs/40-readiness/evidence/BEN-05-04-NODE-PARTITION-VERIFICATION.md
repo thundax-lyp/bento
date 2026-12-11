@@ -42,3 +42,7 @@ go -C apps/bento-server test ./internal/workspace \
 | 旧 Pod、新 Pod   | `5bd273e1-699a-495b-9132-4571564131c2` → `4b36bbab-472b-433f-809e-948497c3a30e`                                          |
 | 原 PVC/PV UID    | `81b4862a-6416-4002-b9ac-310cdbac4bce` / `1302a915-3444-4161-b683-75d0166205be`                                          |
 | 同路径和 SHA-256 | `/workspace/partition-proof.txt` · `66f2027be5728beba9498a093c3a1cd1e0f8f5f5d06a774d97376b306b3f0d88`                    |
+
+## 历史验收记录
+
+2026-12-11，BEN-05-04 通过隔离双 worker Kubernetes、PostgreSQL 和 Server HTTP 联验。旧节点失联后仍可从本地 CRI 写原卷，关停保持待确认，重开、取回和销毁均被拒绝。恢复节点通信并确认 CRI 停止与 CSI 卸载后，唯一新 Pod 挂载原 PVC/PV，并从同路径读回相同摘要。A04 目标环境仍受阻。

@@ -14,11 +14,11 @@ Provider 替身记录 Ensure、Inspect 和 Stop，按场景给出缺记录、替
 export BENTO_AUTH_TEST_DATABASE_URL='<C 线独占 PostgreSQL URL，连接参数 timezone=UTC>'
 export BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core 1.61.1 的绝对 index.mjs 路径>'
 export BENTO_TEST_CHROMIUM='<Chromium 可执行文件绝对路径>'
-go -C apps/bento-server test -count=1 -v -run '^(TestDispositionEvidenceBrowser|TestPortalBindingMismatch)$' .
+go -C apps/bento-server test -count=1 -v -run '^(TestDispositionEvidenceBrowser|TestPortalBindingMismatch)$' ./internal/server
 npm run check
 ```
 
-[Go 验收入口](../../../apps/bento-server/disposition_browser_test.go) 启动测试环境和关停 Worker。[浏览器步骤](../../../scripts/acceptance/ben-07-02-browser.mjs) 驱动真实页面，输出 Workspace、原退出操作和关停操作 ID。测试退出清理浏览器、HTTPS 监听器、Worker 和独立测试 schema。临时 PostgreSQL 进程由本线收尾。
+[Go 验收入口](../../../apps/bento-server/internal/server/disposition_browser_test.go) 启动测试环境和关停 Worker。[浏览器步骤](../../../scripts/acceptance/ben-07-02-browser.mjs) 驱动真实页面，输出 Workspace、原退出操作和关停操作 ID。测试退出清理浏览器、HTTPS 监听器、Worker 和独立测试 schema。临时 PostgreSQL 进程由本线收尾。
 
 ## 结果
 
@@ -35,3 +35,7 @@ npm run check
 ## 回归边界
 
 `TestDispositionEvidenceBrowser` 的三个场景、`TestPortalBindingMismatch`、启用隔离 PostgreSQL 的 `./internal/workspace` 测试及 `npm run check` 均通过。另在同一 PostgreSQL 进程下为基线和候选分别使用全新数据库复跑两项既有测试。两者均在 `TestAdmissionHTTP/WorkspaceDisposition` 的替换 Workspace 分配调用次数断言失败，日志显示两次 Ensure 使用相同的替换 Workspace 和分配键。两者的 `TestWorkspaceExitBrowser` 也都在取回的「可领取」提示超时。基线以 Go overlay 使用起始提交的退出读取与门户文件，复跑保留了两项既有测试的代码。这两项测试用于区分基线差异，未计入本场景通过证据。
+
+## 历史验收记录
+
+2026-12-11，BEN-07-02 在隔离 Chromium、HTTPS、签名测试 OIDC 和 PostgreSQL 17 上通过。普通成员直接调用运营入口未产生 Provider 请求或持久处置。缺绑定、错绑定和写入权无确认时，门户与原退出操作一致显示待确认和待核对项。缺绑定和错绑定期间未下发停止，三个场景均未开放取回。证据恢复后均按原操作回读确认结果。Provider 使用可观测替身，核准目标的运营角色和实际后端证据仍待联验。

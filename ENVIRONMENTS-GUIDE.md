@@ -11,6 +11,13 @@
 
 AI 接手时先读取当前 checkout 的 `ENVIRONMENTS.md`，按任务选择其中可用的开发或测试环境。缺少必要配置时标为待填写，已有配置尚未核实时标为待验证。机器地址、账号和凭据只放在本地环境文件或其引用的本地位置。
 
+## 运行配置
+
+- YAML 模式显式设置 `BENTO_CONFIG_FILE`，生产和隔离测试分别选用[生产示例](config/bento.production.example.yaml)与[测试示例](config/bento.test.example.yaml)的副本。示例值须按各自环境替换。建议给配置文件和成员目录、kubeconfig 使用绝对路径；相对路径沿用 Server 工作目录语义，`npm run dev` 的工作目录为 `apps/bento-server`。
+- 运行配置按平台入口与状态库、登录与授权、Workspace 与文件额度、Gateway、关停、退出、取回、销毁排序。完整的 YAML 字段与 ENV 名称对照见 [Server 加载入口](apps/bento-server/internal/config/yaml.go)。文件只填需要覆盖的普通参数，未提供的参数继续使用现有 ENV 或代码默认值。同一字段同时出现在 YAML 和 ENV 时，Server 拒绝启动，显式为空的 ENV 同样计入冲突。
+- `BENTO_DATABASE_URL` 和 `BENTO_OIDC_CLIENT_SECRET` 由 Secret 或 ENV 提供。Kubernetes 可另建 ConfigMap 存放 YAML，以只读文件挂载，并在 `bento-server-config` 中设置 `BENTO_CONFIG_FILE` 为容器内路径。将 YAML 已提供的普通变量从现有 ConfigMap 移除，避免冲突；节点观察器继续单独注入所需配置。同一部署各副本使用同一配置版本。
+- 未设置 `BENTO_CONFIG_FILE` 时，沿用 [ENV-only 示例](.env.example)。[隔离测试 ENV 覆盖示例](test.env.example)可用于 ENV-only 启动。A02 的验收预期值仍由脚本单独读取，与 Server 的运行配置分开注入。
+
 ## 打包、运行与测试
 
 1. **确定源码版本。** 记录提交和工作区差异。需要跨机传递源码时，按提交打包，例如 `git archive --format=tar.gz --output=/tmp/bento-source.tar.gz HEAD`，再上传到 `ENVIRONMENTS.md` 指定的任务目录。该命令只包含 `HEAD` 的跟踪文件；有需复现的未提交改动时，另记录并传递对应差异。
@@ -18,5 +25,5 @@ AI 接手时先读取当前 checkout 的 `ENVIRONMENTS.md`，按任务选择其�
 3. **按交付物选择服务器更新方式。**
     - **本地 Docker 构建镜像 → 上传镜像 → 服务器调试。** 使用项目的镜像构建入口按服务器 OS 和架构构建，使用包含提交标识的镜像标签和明确的目标平台。用 `docker save -o <镜像归档> <镜像标签>` 导出，经 SSH 上传，再在目标 Docker context 用 `docker load -i <镜像归档>` 导入。核对远端镜像 ID 和平台后，用该镜像重建任务容器并查看启动日志。镜像归档是离线交付物，服务器导入这份镜像不需要访问镜像仓库。
     - **本地构建软件包 → 更新服务器容器 → 服务器调试。** 从同一提交构建与目标容器 OS、架构和运行库兼容的软件包，例如 Bento Server 的 Linux 可执行文件。上传带提交标识的产物并校验内容，使用项目支持的更新入口放入专用调试容器；可通过挂载载荷并重建该容器，或在停机后更新载荷再启动。确认运行进程确实加载了新产物，记录其校验值及所用基础镜像。保留上一版本产物和启动配置，供回退与复验。
-4. **按验证目标选命令。** 仓库基础检查使用 `npm run check`；Go 场景使用 `go -C apps/bento-server test ./...`，需要单独复现时用 `-run` 指定 testcase。输出 `[no test files]` 时只说明该包本次没有 testcase。联调则在配置好的目标环境按需求编号和 Readiness 清单执行，分别记录业务结果和覆盖范围。
+4. **按验证目标选命令。** 仓库基础检查使用 `npm run check`；Go 场景使用 `go -C apps/bento-server test ./...`，整机 HTTP 与浏览器测试位于 `./internal/server`，配置测试位于 `./internal/config`；需要单独复现时在对应包中用 `-run` 指定 testcase。输出 `[no test files]` 时只说明该包本次没有 testcase。联调则在配置好的目标环境按需求编号和 Readiness 清单执行，分别记录业务结果和覆盖范围。
 5. **留下复现记录。** 记录实际命令、提交或差异、运行环境、配置引用、二进制或镜像标识、用例与结果。复验时使用同一版本与配置，或注明变化及重新验证的范围。

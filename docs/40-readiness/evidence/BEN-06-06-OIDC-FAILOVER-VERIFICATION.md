@@ -23,7 +23,7 @@
 BENTO_AUTH_TEST_DATABASE_URL='<独占 PostgreSQL DSN，连接时区 UTC>' \
 BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
 BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
-  go -C apps/bento-server test -race -count=3 -v -run '^TestPortalOIDCInstanceFailoverBrowser$' .
+  go -C apps/bento-server test -race -count=3 -v -run '^TestPortalOIDCInstanceFailoverBrowser$' ./internal/server
 ```
 
 ## 实测结果
@@ -43,4 +43,8 @@ BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
 
 开发状态为「已实现」，目标验收保持「受阻」。核准组织 OIDC、实际域名与 TLS、实例路由与故障域、自动健康检测和目标部署测时仍待现场确认。隔离证据覆盖正常门户登录、会话与原绑定的授权入口。环境域名导航在最终复验中由浏览器测试主动拦截，Gateway 票据兑换及原生 DSH 文件读回未执行。生产认证与部署配置待核准后再取证。
 
-[Go 进程与路由夹具](../../../apps/bento-server/oidc_failover_browser_test.go) · [Chromium 操作脚本](../../../scripts/acceptance/ben-06-06-oidc-failover.mjs) · [当前 Readiness](../CURRENT-READINESS.md)
+[Go 进程与路由夹具](../../../apps/bento-server/internal/server/oidc_failover_browser_test.go) · [Chromium 操作脚本](../../../scripts/acceptance/ben-06-06-oidc-failover.mjs) · [当前 Readiness](../CURRENT-READINESS.md)
+
+## 历史验收记录
+
+BEN-06-06 已在隔离 HTTPS 门户和 Chromium 中终止同一受信 issuer 的当前身份实例。故障登录可重试，存量授权会话保留原 Workspace 入口，健康实例支持受邀用户重登，未受邀用户仍被拒。数据库与 Provider 核对原绑定且无重复分配。核准组织 OIDC、实际 DNS/TLS 与故障域待验。

@@ -1,7 +1,8 @@
-package main
+package server
 
 import (
 	"context"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -147,15 +148,15 @@ func TestPortalOpenPreparationBrowser(t *testing.T) {
 	portal := httptest.NewUnstartedServer(nil)
 	defer portal.Close()
 	host := portal.Listener.Addr().String()
-	cfg := config{origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members: members, retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: "env.test"}}
+	cfg := config.Config{Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members: members, Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: "env.test"}}
 	var err error
 	portal.Config.Handler, err = serverHandler(ctx, cfg, &workspace.Service{DB: db, Provider: provider, Template: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	portal.StartTLS()
-	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-02-04-preparation.mjs", module, portal.URL, idp.URL, upstream.URL)
+	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-02-04-preparation.mjs", module, portal.URL, idp.URL, upstream.URL)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)

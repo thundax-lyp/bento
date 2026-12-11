@@ -14,11 +14,11 @@
 BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
 BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
-  go -C apps/bento-server test -race . -run '^TestPortalLoginLogoutAcrossReplicasBrowser$' -count=2 -v
+  go -C apps/bento-server test -race ./internal/server -run '^TestPortalLoginLogoutAcrossReplicasBrowser$' -count=2 -v
 
 BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 BENTO_GATEWAY_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
-  go -C apps/bento-server test -race . ./internal/auth ./internal/gateway \
+  go -C apps/bento-server test -race ./internal/server ./internal/auth ./internal/gateway \
     -run 'Test(PortalLoginFailures|SameEmailIdentityIsolation|LoginLifecycle|Gateway(Postgres)?)$' -count=1 -v
 ```
 
@@ -33,3 +33,7 @@ BENTO_GATEWAY_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 - `TestAdmissionHTTP/WorkspaceDisposition` 的销毁状态断言在候选及还原起始提交的登录实现时均失败。该测试此前的准入、撤权和旧会话拒绝断言已执行通过。
 
 开发状态为「已实现」。核准目标上的组织 OIDC、实际 Ingress 与部署拓扑、原生 DSH 和原 Workspace PVC 文件仍待联合取证，验收状态保持「受阻」。管理员撤权后的跨副本存量流主动取消由 BEN-01-04 跟踪。滚动升级期间，升级前由旧副本发起的在途登录需从门户重新发起。
+
+## 历史验收记录
+
+BEN-01-01 已在隔离 HTTPS 门户、两个独立 Bento Server 进程、签名 OIDC 和 PostgreSQL 上完成 Chromium 复测。登录与回调落在不同副本，登出后旧门户与 Gateway 会话均被拒绝，独立登录继续有效，重登找回原 Workspace 并读回原测试文件。Workspace 使用测试后端，核准目标的组织 OIDC、Ingress、原生 DSH 与 PVC 仍待验收。

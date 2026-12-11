@@ -86,3 +86,11 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 2026-12-09，在实际 Bento Server、Keycloak 26.8.2、PostgreSQL 17、隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，两个成员分别通过 HTTP 停止和释放，凭可信 ConfigMap 回执确认释放后重投默认 Workspace 打开。两条路径均复用原操作 ID、Workspace ID、PVC/PV UID 与测试文件内容，并观测到新的 Pod UID 和绑定版本。迟到的首次打开重投返回原操作，未触发重开。原票据在签发后约 34 秒和 22 秒被拒绝，仍处于一分钟有效期内。
 
 隔离 PostgreSQL 上的竞态测试覆盖并发重投、迟到的首次打开重投、跨操作幂等键冲突、未知或超时响应、错卷和绑定变化后的迟到结果。隔离联调的测试文件经 Pod 命令写入与读回。目标网络上的原生 DSH 浏览器 PDF 导入及停止、释放后原路径读回仍待验收。 [重开测试](../../../apps/bento-server/internal/workspace/reopen_test.go) · [入口绑定测试](../../../apps/bento-server/internal/gateway/gateway_test.go)
+
+## 历史验收记录
+
+历史 Provider 路径从仓库根运行 `node scripts/acceptance/ben-a02-provider.mjs /path/to/isolated-config.json`。配置字段见[脚本](../../../scripts/acceptance/ben-a02-provider.mjs)。
+
+2026-12-09，基于 `2c07f8f` 在两套隔离 K3s v1.34.1 集群运行 [Provider 验收](../../../scripts/acceptance/ben-a02-provider.mjs)。平台 Pod 以 900 秒有效的 Provider 身份通过受信 TLS 查询沙盒 API，并访问 Pod 私网端口；缺少证据时停止仍待确认。独立沙盒节点以短期观察身份发布匹配的 CRI/CSI 证据后，Provider 完成释放并重开。原 PVC/PV 身份不变，Pod UID 和绑定版本更新，测试文件原路径的 SHA-256 一致。该证据不包含 HTTP 停止与重开装配、原生 DSH PDF 浏览器联动或目标环境验收。
+
+- **BEN-A02 导入和继续使用**。真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。 隔离双集群与 server-007 预跑均经实际 HTTPS、OIDC、Provider 和 CSI 观察器验证 stop→open、release→open、旧写入权回收、原卷与摘要一致及邻居持续访问。核准目标的网络、权限和 CSI 观察器仍待验。

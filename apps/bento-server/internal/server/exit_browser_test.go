@@ -1,9 +1,10 @@
-package main
+package server
 
 import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -199,15 +200,15 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 
 	server := httptest.NewUnstartedServer(nil)
 	host := server.Listener.Addr().String()
-	cfg := config{
-		origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members: map[auth.Identity]string{
+	cfg := config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members: map[auth.Identity]string{
 			{Issuer: idp.URL, Subject: "operator"}: "exit-browser-operator",
 			{Issuer: idp.URL, Subject: "member"}:   "exit-browser-member",
 			{Issuer: idp.URL, Subject: "late"}:     lateExitMember,
 		},
-		operators: map[string]bool{"exit-browser-operator": true}, retention: time.Hour,
-		kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+		Operators: map[string]bool{"exit-browser-operator": true}, Retention: time.Hour,
+		Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -250,7 +251,7 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/ops/members/exit-browser-member/exit" &&
-			r.Header.Get("Origin") == cfg.origin && r.Header.Get("Sec-Fetch-Site") == "same-origin" &&
+			r.Header.Get("Origin") == cfg.Origin && r.Header.Get("Sec-Fetch-Site") == "same-origin" &&
 			r.Header.Get("Idempotency-Key") != "" && lostResponse.CompareAndSwap(false, true) {
 			receipt := httptest.NewRecorder()
 			handler.ServeHTTP(receipt, r)
@@ -262,7 +263,7 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/retrievals") &&
-			r.Header.Get("Origin") == cfg.origin && r.Header.Get("Sec-Fetch-Site") == "same-origin" &&
+			r.Header.Get("Origin") == cfg.Origin && r.Header.Get("Sec-Fetch-Site") == "same-origin" &&
 			!lostRetrieval.Load() {
 			receipt := httptest.NewRecorder()
 			handler.ServeHTTP(receipt, r)
@@ -297,7 +298,7 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 		<-done
 	}()
 
-	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/operations-exit.mjs",
+	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/operations-exit.mjs",
 		module, server.URL, idp.URL, upstream.URL)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)

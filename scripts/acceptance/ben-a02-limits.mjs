@@ -20,6 +20,12 @@ function check(condition, message) {
     if (!condition)
         throw Object.assign(new Error(message), { evidenceMessage: message });
 }
+function expectedBytes(name, fallback) {
+    const raw = process.env[name] || String(fallback);
+    const value = Number(raw);
+    check(/^[1-9][0-9]*$/.test(raw) && Number.isSafeInteger(value) && value < Number.MAX_SAFE_INTEGER, `${name} must be a positive byte count`);
+    return value;
+}
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function pdf(size, label) {
@@ -235,10 +241,10 @@ try {
     check(limitsResponse.ok, "Could not read the server limits");
     const limits = await limitsResponse.json();
     check(
-        limits.maxBytes === 256 * 1024 &&
-            limits.workspaceQuotaBytes === 1024 * 1024 &&
+        limits.maxBytes === expectedBytes("BENTO_A02_EXPECT_PDF_MAX_BYTES", 256 * 1024) &&
+            limits.workspaceQuotaBytes === expectedBytes("BENTO_A02_EXPECT_PDF_WORKSPACE_QUOTA_BYTES", 1024 * 1024) &&
             limits.maxInFlight === 1,
-        "Unexpected small-scale acceptance limits",
+        "Effective PDF limits differ from the acceptance configuration",
     );
     evidence.limits = limits;
     const baseline = await inventory();
@@ -252,7 +258,7 @@ try {
     const small = pdf(594, "small file");
     const oversized = pdf(limits.maxBytes + 1, "one byte beyond");
     if (page) {
-        const label = "单文件 256 KiB · Workspace 1 MiB · 同时 1 个";
+        const label = `单文件 ${limits.maxBytes / 1024} KiB · Workspace ${limits.workspaceQuotaBytes / 1024 ** 2} MiB · 同时 1 个`;
         await page.getByText(label, { exact: true }).waitFor();
         evidence.browser.limitsText = label;
         await accepted(
@@ -374,29 +380,26 @@ try {
     }
 
     stage = "near-quota rejection and file inventory";
-    for (const name of ["fill-one.pdf", "fill-two.pdf"])
-        await accepted(await post(name, maximum), name, maximum);
-    const padding = pdf(
-        limits.workspaceQuotaBytes -
-            [...written.values()].reduce(
-                (total, bytes) => total + bytes.length,
-                0,
-            ) -
-            1,
-        "quota fill",
-    );
-    await accepted(
-        await post("fill-three.pdf", padding),
-        "fill-three.pdf",
-        padding,
-    );
+    let remaining = limits.workspaceQuotaBytes -
+        [...written.values()].reduce((total, bytes) => total + bytes.length, 0) - 1;
+    check(remaining >= small.length, "Test quota must leave room for the quota fixture after the earlier cases");
+    for (let index = 1; remaining > 0; index++) {
+        let size = Math.min(remaining, limits.maxBytes);
+        if (remaining > size && remaining - size < small.length)
+            size = remaining - small.length;
+        check(size >= small.length, "Test file limit must accommodate the quota fixture");
+        const name = `fill-${index}.pdf`;
+        const fixture = pdf(size, "quota fill");
+        await accepted(await post(name, fixture), name, fixture);
+        remaining -= size;
+    }
     const beforeQuota = await inventory();
     await rejected(
         page
             ? await browserUpload(
                   "over-quota.pdf",
                   small,
-                  "Workspace 导入额度不足，上限为 1 MiB。",
+                  `Workspace 导入额度不足，上限为 ${limits.workspaceQuotaBytes} 字节。`,
               )
             : await post("over-quota.pdf", small),
         507,

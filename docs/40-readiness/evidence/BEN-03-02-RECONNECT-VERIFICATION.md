@@ -49,3 +49,7 @@ BENTO_GATEWAY_TEST_DATABASE_URL='<独立测试数据库 DSN>' \
 6. 记录时间、故障注入方法、恢复耗时、每次重连前后身份与后端实例数、两个 Gateway 的身份和测试结果。归档后清理本次实验独占的部署资源和测试数据。全量断言在核准目标通过后才提升 Readiness 验收状态。
 
 本次回放使用同副本主动取消。当前实现及跨副本撤权证据见 [BEN-01-04](BEN-01-04-REVOCATION-VERIFICATION.md)。升级时原进程内票据和 Cookie 需要通过门户重新授权。
+
+## 历史验收记录
+
+BEN-03-02 已在本线隔离 HTTPS 入口、两个 Gateway、共享 PostgreSQL 和原生 DSH Kubernetes 环境中验证。浏览器断网和实际代理进程退出后，健康副本重新授权并建立原生 WebSocket。Workspace、Pod、PVC/PV 标识一致，Sandbox 和 Pod 各一个，关闭操作为零。跨副本一次性兑换和环境会话复用已实测，核准目标部署尚待验收。跨副本主动取消已建立的流继续由 BEN-01-04 跟踪。

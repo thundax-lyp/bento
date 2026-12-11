@@ -22,7 +22,7 @@
     }
     ```
 
-4. 从指定 checkout 的仓库根目录运行 `go -C apps/bento-server test -run '^TestWorkspaceExitKubernetesBrowser$' -count=1 -v .`。证据路径使用新文件。失败后读取该轮证据的 `failure.stage` 和独占数据库记录，再用新数据库和专用测试成员重跑。
+4. 从指定 checkout 的仓库根目录运行 `go -C apps/bento-server test -run '^TestWorkspaceExitKubernetesBrowser$' -count=1 -v ./internal/server`。证据路径使用新文件。失败后读取该轮证据的 `failure.stage` 和独占数据库记录，再用新数据库和专用测试成员重跑。
 5. 核对原连接撤销和可信 CRI/CSI 回执、浏览器保留期限和组织工单渠道、原卷读回摘要、普通成员 `403` 与数据库零记录、运营 `202` 及审计关联。领取前回读真实 Runner 状态和清理结果。比对领取文件和原卷的字节数及 SHA-256，核对领取审计的操作者和传输结果。
 
 ## 2026-12-11 实测
@@ -47,3 +47,9 @@
 - PDF SHA-256 · `0d509281e91d6d7cbfbcb4d16f5a205578e65765a11c59187b07b585d555b00d`
 
 BEN-09-03 开发状态为「已实现」。核准目标拓扑与组织对外交付仍受阻。
+
+## 历史验收记录
+
+2026-12-10，BEN-09-03 在上述隔离栈中通过浏览器退出。真实 Gateway 上的活动流断开，测试上游收到请求取消；原 Workspace 入口和原门户会话返回 `401`，该成员重新通过测试 OIDC 登录返回 `403`。页面显示已撤权与断连请求时间、待确认的写入权回收，随后显示退出完成、原 Workspace 保留、保留截止时间和组织工单渠道。替身 Provider 提供绑定和写入权释放结论，实际 close worker 使用原绑定推进持久状态。真实旧写入端和原卷文件由后续 [BEN-A03 联验](BEN-A03-EXIT-VERIFICATION.md)覆盖。[浏览器验收场景](../../../scripts/acceptance/operations-exit.mjs)
+
+2026-12-11，BEN-09-03 在 B 线独占 HTTPS、PostgreSQL、K3s 和原生 DSH 中，同次通过正常退出、撤销旧会话与连接、可信 CRI/CSI 写入权回收、原卷摘要复核及运营授权受理。普通成员被拒且无取回记录，运营工单与原退出和取回操作同库关联。真实只读 Runner 完成提取和清理，隔离浏览器领取摘要一致。核准目标拓扑与组织对外交付仍受阻。

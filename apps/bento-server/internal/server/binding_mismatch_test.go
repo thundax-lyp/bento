@@ -1,9 +1,10 @@
-package main
+package server
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,9 +107,9 @@ func TestPortalBindingMismatch(t *testing.T) {
 	for _, name := range []string{"affected", "control", "operator"} {
 		members[auth.Identity{Issuer: idp.URL, Subject: name}] = name
 	}
-	cfg := config{origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members: members, operators: map[string]bool{"operator": true}, retention: time.Hour,
-		kubernetes: environment.Kubernetes{AppDomain: "env.test"}}
+	cfg := config.Config{Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members: members, Operators: map[string]bool{"operator": true}, Retention: time.Hour,
+		Kubernetes: config.Kubernetes{AppDomain: "env.test"}}
 	spaces := &workspace.Service{DB: db, Provider: provider, Destroyer: provider, Template: "binding-fixture"}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)

@@ -12,11 +12,11 @@
 
 ```sh
 BENTO_TEST_POSTGRES_BIN="<PostgreSQL 17 bin 目录>" \
-  go -C apps/bento-server test -race -run '^TestStateStoreFailoverHTTPS$' -count=3 -v .
+  go -C apps/bento-server test -race -run '^TestStateStoreFailoverHTTPS$' -count=3 -v ./internal/server
 npm run check
 ```
 
-[验收测试](../../../apps/bento-server/state_store_failover_test.go)为每组单独执行 `initdb` 和 `pg_basebackup -X stream -R`。两实例绑定独立的 loopback 端口，数据目录由测试独占。主库使用同步流复制和 `synchronous_commit=remote_apply`。同一个 Bento HTTPS 服务实例用 lib/pq 的双地址连接及 `target_session_attrs=read-write`，切换时不重启应用。会话走真实 OIDC 回调和 PostgreSQL 会话表，Provider 使用可计数的受控分配。
+[验收测试](../../../apps/bento-server/internal/server/state_store_failover_test.go)为每组单独执行 `initdb` 和 `pg_basebackup -X stream -R`。两实例绑定独立的 loopback 端口，数据目录由测试独占。主库使用同步流复制和 `synchronous_commit=remote_apply`。同一个 Bento HTTPS 服务实例用 lib/pq 的双地址连接及 `target_session_attrs=read-write`，切换时不重启应用。会话走真实 OIDC 回调和 PostgreSQL 会话表，Provider 使用可计数的受控分配。
 
 1. 分别登录对照成员和故障成员。对照成员打开 Workspace，读回成功操作和持久绑定。
 2. 提交前组用 INSERT 触发器阻塞于 advisory lock，观察应用事务等待。提交后组暂停备库重放，观察主库应用连接的 `COMMIT` 等待 `SyncRep`，并确认备库 `pg_last_wal_receive_lsn()` 到达主库已刷盘位置。两组此时都从备库查询原键并确认尚不可见。
@@ -33,3 +33,7 @@ npm run check
 测试实际停止 PostgreSQL 主进程并提升物理备库。数据库故障通过进程控制和复制状态取证。HTTPS 使用本机测试证书，另有本机 OIDC 模拟身份服务及受控 Provider。
 
 开发状态为已实现，核准目标的验收状态为受阻。目标需复用两个提交边界，记录 CloudNativePG 实际版本、同步确认及仲裁、旧主隔离、读写 Service 切换、入口与数据库 TLS、真实后端资源计数和恢复耗时。完整故障域和目标负载取证见 [K8S-P01 / P03](../KUBERNETES-PRODUCTION-CHECKLIST.md)。
+
+## 历史验收记录
+
+BEN-06-03 已在本机 PostgreSQL 物理主备上，经 Bento HTTPS 门户验证提交前和 WAL 已持久化但提交回执未返回时的主库失效。中断及不可写期间返回可重试的 `503`，提升备库后已确认操作仍可查，原键重投复用已持久化操作及后端分配。核准部署的状态库仲裁、旧主隔离、读写 Service 和真实 Provider 联验仍受阻。

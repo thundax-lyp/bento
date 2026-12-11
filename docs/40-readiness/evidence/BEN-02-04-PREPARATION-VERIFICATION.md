@@ -14,7 +14,7 @@
 BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
 BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
-  go -C apps/bento-server test -race . -run '^TestPortalOpenPreparationBrowser$' -count=1 -v
+  go -C apps/bento-server test -race ./internal/server -run '^TestPortalOpenPreparationBrowser$' -count=1 -v
 
 go -C apps/bento-server test ./internal/environment \
   -run '^TestKubernetes(CreatePreparationClassification|PreparationEvents)$' -count=1 -v
@@ -37,3 +37,7 @@ BENTO_WORKSPACE_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 核准目标待复核平台 Provider 身份的命名空间 Event 读取权限，并逐项注入 API 拒绝、实际调度或 CSI 容量不足、原卷挂载失败及原生 DSH 启动失败。使用核准环境的门户、Ingress、PVC/PV 和 Pod UID 复核同一操作、独占写入权与原文件。控制 Workspace 同时维持访问。完全通过 A04 前，验收保持「部分验收」。
 
 本次实验未建立目标集群连接。
+
+## 历史验收记录
+
+BEN-02-04 在本地隔离 Chromium、HTTPS、签名 OIDC、PostgreSQL 与测试 Provider 验证四类准备失败。刷新保留操作，失败期间入口关闭，恢复后复用原分配并读回旧文件，控制 Workspace 持续可读。核准目标上的 Kubernetes、CSI 和原生 DSH 故障注入待完成。

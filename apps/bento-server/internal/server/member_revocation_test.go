@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,17 +46,17 @@ func TestMemberRevocationAcrossGateways(t *testing.T) {
 	edge := httptest.NewUnstartedServer(nil)
 	defer edge.Close()
 	host := edge.Listener.Addr().String()
-	cfg := config{
-		origin: "https://" + host, portalHost: host, issuer: issuer.URL,
-		clientID: "bento", clientSecret: "test", retention: time.Hour,
-		members: map[auth.Identity]string{
+	cfg := config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL,
+		ClientID: "bento", ClientSecret: "test", Retention: time.Hour,
+		Members: map[auth.Identity]string{
 			{Issuer: issuer.URL, Subject: "operator"}: "revocation-operator",
 			{Issuer: issuer.URL, Subject: "alice"}:    "revocation-alice",
 			{Issuer: issuer.URL, Subject: "bob"}:      "revocation-bob",
 		},
-		operators: map[string]bool{"revocation-operator": true},
+		Operators: map[string]bool{"revocation-operator": true},
 	}
-	cfg.kubernetes.AppDomain = "env.test"
+	cfg.Kubernetes.AppDomain = "env.test"
 	var replicas [2]http.Handler
 	var databases [2]*sql.DB
 	var services [2]*workspace.Service

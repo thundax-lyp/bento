@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"maps"
@@ -10,15 +11,14 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
-
-const connectionCheckInterval = 10 * time.Second
 
 // RunConnectionChecks supplies the cross-replica path when a local cancellation
 // cannot reach a stream. It checks pending bindings and login session IDs, which exit deletes even
 // when the member is restored before the next check.
 func (g *Gateway) RunConnectionChecks(ctx context.Context, db *sql.DB, report func(error)) {
-	ticker := time.NewTicker(connectionCheckInterval)
+	ticker := time.NewTicker(cmp.Or(g.Timing.ConnectionCheckInterval, config.DefaultConnectionCheckInterval))
 	defer ticker.Stop()
 	for {
 		select {
@@ -51,7 +51,7 @@ func (g *Gateway) checkConnections(ctx context.Context, db *sql.DB) error {
 	if len(connections) == 0 {
 		return nil
 	}
-	query, cancel := context.WithTimeout(ctx, 3*time.Second)
+	query, cancel := context.WithTimeout(ctx, g.Timeouts.Get(config.GatewayAuthQuery))
 	defer cancel()
 	active, err := auth.ActiveSessions(query, db, slices.Collect(maps.Keys(ids)))
 	var mismatched map[string]bool

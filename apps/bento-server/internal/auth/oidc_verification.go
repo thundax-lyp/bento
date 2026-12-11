@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )
@@ -42,7 +43,7 @@ func (jwksTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return res, nil
 }
 
-func newTokenVerifier(ctx context.Context, provider *oidc.Provider, issuer, clientID string) (func(context.Context, string) (*oidc.IDToken, error), error) {
+func newTokenVerifier(ctx context.Context, provider *oidc.Provider, issuer, clientID string, timeout time.Duration) (func(context.Context, string) (*oidc.IDToken, error), error) {
 	var metadata struct {
 		JWKSURL    string   `json:"jwks_uri"`
 		Algorithms []string `json:"id_token_signing_alg_values_supported"`
@@ -59,7 +60,7 @@ func newTokenVerifier(ctx context.Context, provider *oidc.Provider, issuer, clie
 			cfg.SupportedSigningAlgs = append(cfg.SupportedSigningAlgs, algorithm)
 		}
 	}
-	client := &http.Client{Transport: jwksTransport{}, Timeout: identityTimeout}
+	client := &http.Client{Transport: jwksTransport{}, Timeout: timeout}
 	keys := oidc.NewRemoteKeySet(oidc.ClientContext(ctx, client), metadata.JWKSURL)
 	return func(ctx context.Context, raw string) (*oidc.IDToken, error) {
 		var keysUnavailable bool

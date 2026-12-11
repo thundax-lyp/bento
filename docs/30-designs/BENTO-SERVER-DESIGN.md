@@ -4,7 +4,7 @@
 
 ## 交付边界
 
-Bento Server 是一个 Go 可执行文件，入口为 `apps/bento-server/main.go`，同目录的 `go.mod` 声明该工程的 Go 模块。MVP 在平台集群运行，连接独立的 Kubernetes 沙盒集群。用户从 Bento 门户经 OIDC 登录，进入已授权沙盒内的原生 DSH Web。用户输入凭据的页面由 OIDC 提供方托管。
+Bento Server 是一个 Go 可执行文件，入口为 `apps/bento-server/main.go`，同目录的 `go.mod` 声明该工程的 Go 模块。 模块根目录只保留 `main.go`、`go.mod` 和 `go.sum` 三个文件。配置解析与校验位于 [internal/config](../../apps/bento-server/internal/config/server.go)，运行装配与整机测试位于 [internal/server](../../apps/bento-server/internal/server/server.go)，其他可执行入口位于 `cmd/`。MVP 在平台集群运行，连接独立的 Kubernetes 沙盒集群。用户从 Bento 门户经 OIDC 登录，进入已授权沙盒内的原生 DSH Web。用户输入凭据的页面由 OIDC 提供方托管。
 
 Bento Server 管理登录会话、成员准入、Workspace 归属、环境访问及生命周期。DSH Web 管理对话、文件导入和自身会话。Bento 按绑定挂载原 Workspace 与 DSH 持久数据。固定 DSH 版本后，用干净的 DSH Home 验证默认 Workspace 可从 Web 选择或打开，并实际导入 PDF 到 `/workspace`。只有官方能力与现成插件经验证无法满足这两项时，才增加对应的小扩展。
 

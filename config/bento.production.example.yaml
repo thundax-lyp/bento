@@ -1,0 +1,35 @@
+# Replace the example hosts, paths and image with values approved for the deployment.
+# Inject BENTO_DATABASE_URL and BENTO_OIDC_CLIENT_SECRET from a Secret.
+platform:
+    listen_addr: 0.0.0.0:8080
+    portal_origin: https://portal.example.com
+    env_domain: workspace.example.com
+
+identity:
+    oidc_issuer: https://oidc.example.com/realms/bento
+    oidc_client_id: bento
+    members_file: /run/bento/members.json
+
+workspace:
+    kubeconfig: /run/bento/kubeconfig
+    kube_context: sandbox
+    kube_namespace: bento-sandbox
+    sandbox_template: bento-dsh
+    dsh_image: bento-dsh:replace-me
+    storage_class: replace-with-approved-class
+    capacity: replace-with-approved-pvc-capacity
+    access_mode: ReadWriteOncePod
+    # Review values only. Approve the limits and backing PVC capacity before use.
+    pdf_max_bytes: 104857600
+    pdf_workspace_quota_bytes: 10737418240
+
+gateway:
+    member_connection_limit: 6
+
+lifecycle:
+    fence_evidence_namespace: bento-evidence
+
+exit:
+    retention: 720h
+
+# Enable retrieval and destruction only with their separately authorized identities.

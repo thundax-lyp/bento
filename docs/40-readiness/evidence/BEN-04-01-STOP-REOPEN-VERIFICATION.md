@@ -39,3 +39,15 @@ node scripts/acceptance/ben-a01.mjs --stop-reopen <browser.json> <new-evidence.j
 4. 在新入口按文件名及原完整路径查找，在新 DSH 会话读取原路径并核对 SHA-256。保存证据后按资源清单回收本次实验测试资源。
 
 本轮以现有隔离证据和本地复测完成实现取证。当前候选的双集群浏览器入口尚未联合复跑。两条需求的目标验收仍受阻，恢复条件为有核准的 HTTPS、OIDC、Kubernetes 网络及可信运行时与 CSI 观察环境，且取证连接能保护凭据。
+
+## 历史验收记录
+
+复跑停止及重开 Provider 路径时，准备独占 K3s、Agent Sandbox、HostPath CSI、`bento-sandbox` 命名空间、`stop-test` 模板及 `bento-stop-rwop` StorageClass。设置 `BENTO_STOP_TEST_KUBECONFIG` 和 `BENTO_STOP_TEST_NODE` 指向隔离集群配置和节点容器。可用 `BENTO_STOP_TEST_IMAGE` 覆盖测试镜像。从仓库根运行。
+
+```sh
+go -C apps/bento-server test ./internal/environment -run '^TestKubernetesStopWithLocalCSI$' -count=1 -v
+```
+
+2026-12-09，基于 `239082b` 的 Provider 候选改动在隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上通过[停止测试](../../../apps/bento-server/internal/environment/stop_integration_test.go)。暂停后，按原 Pod UID 检查 CRI 容器状态，并核对原 CSI 卷与该 Pod 挂载路径的成功卸载观测，确认原 PVC/PV 保留。缺少观测或观测超时仍待确认，错绑或不同操作不会推进原停止。该次验证覆盖 Provider，后续隔离浏览器文件读回见 [BEN-A02 联合取证](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-隔离-kubernetes-与浏览器联合取证)。目标 CSI 和运行时仍待验收。
+
+2026-12-09，基于 `c175400` 的候选改动在同版本隔离 K3s/CSI 中通过[证据接入测试](../../../apps/bento-server/internal/environment/stop_integration_test.go)。节点采集器核对原 Pod、Sandbox、节点与 CSI 卷，记录 CRI 状态、卸载时间和证据来源。独立服务账号写入专用命名空间，Provider 以只读身份取证后才确认停止，缺失、过期、错绑或信号不全保持待确认。目标运行时与 CSI 仍需匹配的可信采集器，Server 配置装配和目标双集群验收尚未完成。

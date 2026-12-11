@@ -1,8 +1,9 @@
-package main
+package server
 
 import (
 	"context"
 	"encoding/json"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -88,11 +89,11 @@ func TestDispositionEvidenceBrowser(t *testing.T) {
 			for _, subject := range []string{"owner", "member", "operator"} {
 				members[auth.Identity{Issuer: issuer.URL, Subject: subject}] = "disposition-" + subject
 			}
-			cfg := config{
-				origin: "https://" + host, portalHost: host, issuer: issuer.URL,
-				clientID: "bento", clientSecret: "test", members: members,
-				operators: map[string]bool{"disposition-operator": true}, retention: time.Hour,
-				kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+			cfg := config.Config{
+				Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL,
+				ClientID: "bento", ClientSecret: "test", Members: members,
+				Operators: map[string]bool{"disposition-operator": true}, Retention: time.Hour,
+				Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -168,7 +169,7 @@ func TestDispositionEvidenceBrowser(t *testing.T) {
 			})
 			fixture := httptest.NewServer(control)
 			defer fixture.Close()
-			cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-07-02-browser.mjs",
+			cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-07-02-browser.mjs",
 				module, portal.URL, issuer.URL, fixture.URL, fault)
 			output, err := cmd.CombinedOutput()
 			t.Logf("%s", output)

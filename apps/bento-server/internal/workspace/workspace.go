@@ -9,6 +9,7 @@ import (
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -100,6 +101,7 @@ CREATE TABLE IF NOT EXISTS workspace_destruction_request (
 );` + destructionConfirmationSchema + retrievalSchema + retrievalClaimSchema + destructionSchema + allocationAdmissionSchema
 
 type Service struct {
+	Timeouts       config.Timing
 	DB             *sql.DB
 	Destroyer      environment.DestructionProvider
 	Provider       environment.Provider
@@ -143,7 +145,7 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
 
 // Serialize initial provisioning with revocation and close acceptance.
 func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) environment.PreparationFailure {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, s.Timeouts.Get(config.InitialProvision))
 	defer cancel()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

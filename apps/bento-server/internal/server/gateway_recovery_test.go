@@ -1,8 +1,9 @@
-package main
+package server
 
 import (
 	"context"
 	"encoding/json"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net"
 	"net/http"
@@ -78,13 +79,13 @@ func TestGatewayRouteIsolationAndRecoveryHTTPS(t *testing.T) {
 	portal := httptest.NewUnstartedServer(nil)
 	t.Cleanup(portal.Close)
 	host := portal.Listener.Addr().String()
-	cfg := config{
-		origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members: map[auth.Identity]string{
+	cfg := config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members: map[auth.Identity]string{
 			{Issuer: idp.URL, Subject: "alice"}: "alice",
 			{Issuer: idp.URL, Subject: "bob"}:   "bob",
 		},
-		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 	}
 	handler, err := serverHandler(t.Context(), cfg, &workspace.Service{DB: db, Provider: provider, Template: "test"})
 	if err != nil {
