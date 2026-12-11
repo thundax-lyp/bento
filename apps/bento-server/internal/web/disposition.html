@@ -60,6 +60,25 @@
       <button id="read-claim" hidden>更新领取审计</button>
       <p id="claim-status" role="status"></p>
       <dl id="claim-details"></dl>
+      <form id="handoff" hidden>
+        <p>在组织核准渠道核验原工单和交接结果后，登记该工单下的证据引用。</p>
+        <label>原组织工单 <input name="ticketId" required maxlength="1024"></label>
+        <label>交接证据引用 <input name="evidenceRef" required maxlength="1024"></label>
+        <label>交接结果 <select name="outcome" required>
+          <option value="">选择结果</option>
+          <option value="delivered">已交付</option>
+          <option value="rejected">已拒绝</option>
+        </select></label>
+        <label id="handoff-reason" hidden>拒绝原因 <select name="reason">
+          <option value="">选择原因</option>
+          <option value="identity_mismatch">领取人身份不符</option>
+          <option value="retention_expired">保留期已结束</option>
+          <option value="destruction_accepted">销毁已受理</option>
+          <option value="other">其他原因，详见组织工单</option>
+        </select></label>
+        <button>记录外部交接结果</button>
+      </form>
+      <p id="handoff-status" role="status"></p>
     </section>
     <h2>原操作</h2>
     <ul id="operations"></ul>
@@ -199,7 +218,7 @@ function showOperations() {
         await refreshDisposition();
         selectRetrieval(op.operationId);
         await refreshRetrieval();
-        if (retrievalContext.claim?.auditPath) await refreshClaim();
+        if ((retrievalContext.claimAudit ?? retrievalContext.claim)?.auditPath) await refreshClaim();
       }));
       item.append(" ", read);
     }
@@ -226,6 +245,17 @@ function showOperations() {
       const audit = document.createElement("a");
       audit.href = claimPath(op.operationId) + "/" + encodeURIComponent(claim.claimId);
       audit.textContent = "领取 " + claim.claimId + " · " + (claimOutcomes[claim.outcome] ?? "待确认");
+      audit.addEventListener("click", (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void runRetrieval(async () => {
+          handoffForm.reset();
+          handoffStatus.textContent = "";
+          retrievalContext.claimAudit = {operationId: op.operationId, auditPath: audit.getAttribute("href")};
+          saveRetrievalContext();
+          await refreshClaim();
+        });
+      });
       item.append(" · ", audit);
     }
     operations.append(item);
@@ -292,7 +322,7 @@ query.addEventListener("submit", async (event) => {
     show(await response.json());
     openRetrievalContext();
     if (retrievalContext.operationId) await refreshRetrieval();
-    if (retrievalContext.claim?.auditPath) await refreshClaim();
+    if ((retrievalContext.claimAudit ?? retrievalContext.claim)?.auditPath) await refreshClaim();
     status.textContent = "查询完成";
   } catch {
     status.textContent = "查询失败，请重试";
@@ -444,6 +474,10 @@ const claimStatus = document.querySelector("#claim-status");
 const claimDetails = document.querySelector("#claim-details");
 const retryClaim = document.querySelector("#retry-claim");
 const readClaim = document.querySelector("#read-claim");
+const handoffForm = document.querySelector("#handoff");
+const handoffReason = document.querySelector("#handoff-reason");
+const handoffStatus = document.querySelector("#handoff-status");
+let claimRecord;
 let retrievalContext;
 let retrievalRecord;
 
@@ -484,6 +518,9 @@ function openRetrievalContext() {
   retrievalRecord = undefined;
   retrievalDetails.replaceChildren();
   claimDetails.replaceChildren();
+  claimRecord = undefined;
+  handoffForm.reset();
+  handoffStatus.textContent = "";
   retrievalForm.reset();
   claimForm.reset();
   retrievalStatus.textContent = retrievalContext.pending ? "取回提交结果待确认" : "";
@@ -506,9 +543,14 @@ function updateRetrievalControls() {
   readRetrieval.hidden = !workspace || !retrievalContext?.operationId;
   claimForm.hidden = !retained || !retrievalRecord?.claimUrl || !!claim?.pending;
   retryClaim.hidden = !workspace || !claim?.pending;
-  readClaim.hidden = !workspace || !claim?.auditPath;
+  readClaim.hidden = !workspace || !(retrievalContext?.claimAudit ?? claim)?.auditPath;
+  handoffForm.hidden = !workspace || claimRecord?.externalHandoff !== "unconfirmed";
+  handoffForm.elements.outcome.options[1].disabled = !retained || claimRecord?.outcome !== "server_write_completed";
+  const rejected = handoffForm.elements.outcome.value === "rejected";
+  handoffReason.hidden = !rejected;
+  handoffForm.elements.reason.required = rejected;
   for (const control of [...retrievalForm.elements, ...claimForm.elements,
-    retryRetrieval, readRetrieval, retryClaim, readClaim]) {
+    ...handoffForm.elements, retryRetrieval, readRetrieval, retryClaim, readClaim]) {
     control.disabled = busy;
   }
 }
@@ -610,6 +652,10 @@ async function submitRetrieval() {
 
 function selectRetrieval(id) {
   retrievalContext.operationId = id;
+  delete retrievalContext.claimAudit;
+  claimRecord = undefined;
+  handoffForm.reset();
+  handoffStatus.textContent = "";
   claimForm.reset();
   claimDetails.replaceChildren();
   claimStatus.textContent = retrievalContext.claim?.pending ? "领取结果待确认" : "";
@@ -617,7 +663,8 @@ function selectRetrieval(id) {
 }
 
 async function refreshClaim() {
-  const claim = retrievalContext.claim;
+  const claim = retrievalContext.claimAudit ?? retrievalContext.claim;
+  claimRecord = undefined;
   claimDetails.replaceChildren();
   try {
     const response = await operatorFetch(claim.auditPath);
@@ -625,6 +672,7 @@ async function refreshClaim() {
     const record = await response.json();
     if (record.operationId !== claim.operationId ||
         claim.auditPath !== claimPath(claim.operationId) + "/" + encodeURIComponent(record.claimId)) throw Error();
+    claimRecord = record;
     claimStatus.textContent = claimOutcomes[record.outcome] ?? record.outcome;
     field("领取对应取回操作", record.operationId, claimDetails);
     field("领取审计 ID", record.claimId, claimDetails);
@@ -632,7 +680,11 @@ async function refreshClaim() {
     field("请求时间", record.requestedAt, claimDetails);
     field("授权时间", record.authorizedAt, claimDetails);
     field("结束时间", record.finishedAt, claimDetails);
-    field("外部交接", record.externalHandoff === "unconfirmed" ? "未确认" : "待核对", claimDetails);
+    field("外部交接", {unconfirmed: "未确认", delivered: "已交付", rejected: "已拒绝"}[record.externalHandoff], claimDetails);
+    field("交接记录人", record.handoffActorId, claimDetails);
+    field("交接记录时间", record.handoffRecordedAt, claimDetails);
+    const reason = Array.from(handoffForm.elements.reason.options).find(option => option.value === record.handoffReason);
+    field("交接拒绝原因", reason?.textContent, claimDetails);
   } catch {
     claimStatus.textContent = "领取审计回读失败，请更新领取审计";
   }
@@ -640,6 +692,10 @@ async function refreshClaim() {
 
 async function submitClaim() {
   const claim = retrievalContext.claim;
+  delete retrievalContext.claimAudit;
+  claimRecord = undefined;
+  handoffForm.reset();
+  handoffStatus.textContent = "";
   const path = claimPath(claim.operationId);
   claimStatus.textContent = "正在请求领取";
   try {
@@ -731,4 +787,29 @@ claimForm.addEventListener("submit", (event) => {
 });
 retryClaim.addEventListener("click", () => void runRetrieval(submitClaim));
 readClaim.addEventListener("click", () => void runRetrieval(refreshClaim));
+handoffForm.elements.outcome.addEventListener("change", updateRetrievalControls);
+handoffForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const body = requestFields(handoffForm);
+  if (body.outcome !== "rejected") delete body.reason;
+  void runRetrieval(async () => {
+    const claim = retrievalContext.claimAudit ?? retrievalContext.claim;
+    try {
+      const response = await operatorFetch(claim.auditPath + "/handoff", {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+      if (response.status === 204) {
+        handoffForm.reset();
+        handoffStatus.textContent = "已记录组织渠道交接结果";
+      } else {
+        handoffStatus.textContent = "交接记录未受理，请核对原工单、领取资格和已有结果";
+      }
+      await refreshClaim();
+    } catch {
+      handoffStatus.textContent = "提交结果待确认，可用原内容重试";
+    }
+  });
+});
 </script>

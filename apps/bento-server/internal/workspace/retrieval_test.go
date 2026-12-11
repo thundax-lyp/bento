@@ -285,9 +285,53 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	send("POST", claimPath, "member", portal.URL, "claim", claimPayload, 403)
 	send("POST", claimPath, "exited", portal.URL, "claim", claimPayload, 401)
 	send("POST", claimPath, "operator", "https://foreign.example", "claim", claimPayload, 403)
+	const delivered = `{"ticketId":"ORG-42","evidenceRef":"synthetic-delivery-receipt","outcome":"delivered"}`
+	handoff := func(auditPath, payload string, want int) {
+		t.Helper()
+		_, response := send("PUT", auditPath+"/handoff", "operator", portal.URL, "", payload, want)
+		if response != "" && want != 404 {
+			t.Fatalf("handoff write disclosed data: %s", response)
+		}
+	}
+	checkHandoff := func(auditPath, outcome, reason string) string {
+		t.Helper()
+		_, data := send("GET", auditPath, "operator", "", "", "", 200)
+		var audit struct {
+			OperationID, ExternalHandoff, HandoffActorID, HandoffReason string
+			HandoffRecordedAt                                           *time.Time
+		}
+		if err := json.Unmarshal([]byte(data), &audit); err != nil || audit.OperationID != receipt.ID ||
+			audit.ExternalHandoff != outcome || audit.HandoffActorID != "operator" || audit.HandoffReason != reason ||
+			audit.HandoffRecordedAt == nil {
+			t.Fatalf("unexpected handoff audit: %s (%v)", data, err)
+		}
+		for _, private := range []string{"ORG-42", "verification-7", "docs/report.pdf", "synthetic report",
+			"synthetic-delivery-receipt", "synthetic-rejection-evidence"} {
+			if strings.Contains(data, private) {
+				t.Fatalf("handoff audit disclosed private data: %s", data)
+			}
+		}
+		return data
+	}
+	recordRejection := func(auditPath, reason string) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"ticketId":"ORG-42","evidenceRef":"synthetic-rejection-evidence","outcome":"rejected","reason":%q}`, reason)
+		handoff(auditPath, payload, 204)
+		first := checkHandoff(auditPath, "rejected", reason)
+		handoff(auditPath, payload, 204)
+		if checkHandoff(auditPath, "rejected", reason) != first {
+			t.Fatal("rejection replay changed the audit")
+		}
+	}
 	for _, wrong := range []string{"ORG-42", "verification-7"} {
 		auditPath, _ := claim(wrong, strings.Replace(claimPayload, wrong, "other", 1), 409)
 		checkAudit(auditPath, "eligibility_denied", false)
+		handoff(auditPath, delivered, 409)
+		if wrong == "verification-7" {
+			recordRejection(auditPath, "identity_mismatch")
+		} else {
+			recordRejection(auditPath, "other")
+		}
 	}
 	auditPath, claimed := claim("claim", claimPayload, 200)
 	if claimed != content {
@@ -295,6 +339,30 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	}
 	checkAudit(auditPath, "server_write_completed", true)
 	send("GET", auditPath, "member", "", "", "", 403)
+	send("PUT", auditPath+"/handoff", "member", portal.URL, "", delivered, 403)
+	send("PUT", auditPath+"/handoff", "exited", portal.URL, "", delivered, 401)
+	send("PUT", auditPath+"/handoff", "operator", "https://foreign.example", "", delivered, 403)
+	handoff(strings.Replace(auditPath, receipt.ID, "unknown-op", 1), delivered, 404)
+	handoff(auditPath, strings.Replace(delivered, "ORG-42", "unrelated", 1), 409)
+	blocked.Store(true)
+	handoff(auditPath, delivered, 409)
+	blocked.Store(false)
+	handoff(auditPath, delivered, 204)
+	deliveryAudit := checkHandoff(auditPath, "delivered", "")
+	handoff(auditPath, delivered, 204)
+	handoff(auditPath, strings.Replace(delivered, "synthetic-delivery-receipt", "different", 1), 409)
+	if checkHandoff(auditPath, "delivered", "") != deliveryAudit {
+		t.Fatal("delivery replay changed the audit")
+	}
+	var evidenceScope, evidenceDigest string
+	if err := db.QueryRow(`SELECT r.relative_path, r.staging_sha256
+ FROM workspace_retrieval_handoff h JOIN workspace_retrieval_claim c USING (claim_id)
+ JOIN workspace_retrieval_operation r USING (operation_id)
+ WHERE h.evidence_ref = 'synthetic-delivery-receipt' AND r.ticket_id = 'ORG-42' AND r.operation_id = $1`,
+		receipt.ID).Scan(&evidenceScope, &evidenceDigest); err != nil || evidenceScope != "docs/report.pdf" ||
+		evidenceDigest != fmt.Sprintf("%x", sha256.Sum256([]byte(claimed))) {
+		t.Fatalf("receipt did not resolve to the exact original authorization: %v", err)
+	}
 	if replayPath, replay := claim("claim", claimPayload, 409); replayPath != auditPath || replay != "" {
 		t.Fatal("replay changed the audit location or resent file bytes")
 	}
@@ -393,9 +461,12 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	readResult(revokedLocation, "ineligible", "confirmed", false)
 	revokeActor = false
 	lockedLocation, _ := post("before-destruction", payload, 202)
+	pendingHandoff, _ := claim("pending-handoff", claimPayload, 200)
 	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() - interval '1 second'")
+	handoff(pendingHandoff, delivered, 409)
 	expiredAudit, _ := claim("expired", claimPayload, 409)
 	checkAudit(expiredAudit, "eligibility_denied", false)
+	recordRejection(expiredAudit, "retention_expired")
 	post("expired", payload, 409)
 	post("key", payload, 409)
 	exec("UPDATE workspace_member_exit SET retain_until = clock_timestamp() + interval '1 hour'")
@@ -412,6 +483,12 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	before := checks.Load()
 	lockedAudit, _ := claim("destroying", claimPayload, 409)
 	checkAudit(lockedAudit, "eligibility_denied", false)
+	handoff(pendingHandoff, delivered, 409)
+	recordRejection(lockedAudit, "destruction_accepted")
+	handoff(auditPath, delivered, 204)
+	if checkHandoff(auditPath, "delivered", "") != deliveryAudit {
+		t.Fatal("destruction changed historical delivery evidence")
+	}
 	post("destroying", payload, 409)
 	post("key", payload, 409)
 	if checks.Load() != before {

@@ -108,7 +108,10 @@ PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`�
 - 取回限于保留期内、写入权已回收且未进入销毁流程的原 Workspace。开始取回和实际交付前均复核条件。销毁受理后禁止新取回及尚未交付的文件交付，实际删除前确认在途取回任务和写入端已退出。启用执行器需配置独立受限 Runner 的 `BENTO_RETRIEVAL_KUBECONFIG`、`BENTO_RETRIEVAL_KUBE_CONTEXT` 及 `BENTO_RETRIEVAL_IMAGE`。临时 Job 只读访问原卷，单文件暂存上限 16 MiB。确认 Job 及其 Pod 已清理并复核资格后，文件才可进入私有 PostgreSQL 暂存。查询只显示状态。保留期结束或销毁受理后，执行器清空暂存，保留摘要和执行证据。组织核准渠道负责运营领取之后的实际交接。
 - 清理确认且仍有暂存时，取回操作会提供 `claimUrl`。授权运营通过门户 HTTPS 对 `/api/v1/ops/retrievals/{operationId}/claims` 发送 POST，沿用运营会话、CSRF 检查和 `Idempotency-Key`。JSON 只传组织渠道重新核对的 `ticketId` 和 `claimantVerificationRef`。服务端匹配原取回记录，在 Workspace 行锁下复核保留截止期、销毁状态、原卷绑定及 Provider 保留证据。成功返回 `200` 和单个附件，响应禁止缓存。
 - POST 的 `Location` 指向运营审计 GET `/api/v1/ops/retrievals/{operationId}/claims/{claimId}`。同一操作者对同一取回操作重投原键时返回 `409` 和原审计地址。只有明确发起的新键才可再次申请，且每次都重新核对资格。错配、不再具备资格或销毁已受理时返回 `409`。
-- 审计记录请求时间、操作者、原取回操作、授权时间和传输结果。无法确认结果时为 `unconfirmed`，资格拒绝为 `eligibility_denied`，检测到写入中断为 `write_interrupted`。 `server_write_completed` 表示 Server 完成响应写入，实际外部交接字段保持 `unconfirmed`。审计响应不含文件内容、文件路径、工单和核验引用。
+- 审计记录请求时间、操作者、原取回操作、授权时间和传输结果。无法确认结果时为 `unconfirmed`，资格拒绝为 `eligibility_denied`，检测到写入中断为 `write_interrupted`。 `server_write_completed` 表示 Server 完成响应写入，外部交接在运营登记前为 `unconfirmed`。
+- 授权运营在组织核准渠道核验原工单和结果后，可用 `PUT /api/v1/ops/retrievals/{operationId}/claims/{claimId}/handoff` 登记，沿用运营会话和 CSRF 检查。JSON 包含与原取回完全匹配的 `ticketId`、该工单下的 `evidenceRef` 和 `outcome`。前两项均须非空、最长 1024 字节且不得含控制字符。结果为 `delivered` 或 `rejected`。拒绝须附 `reason`，取 `identity_mismatch`、`retention_expired`、`destruction_accepted` 或 `other`，其他拒绝细节保存在组织工单内。拒绝可关联领取被拒的审计，保留期结束或销毁受理后仍可登记拒绝。
+- 登记交付须有该单文件的授权领取记录和服务端传输完成记录，并在 Workspace 行锁下复核保留期、销毁状态、绑定及 Provider 保留证据。交接证据由运营核验并登记，组织渠道执行交付。每条领取审计只接受一个交接结果，首次登记和原记录人以原内容重投均返回 `204`，重投不更改记录时间。工单错配、试图覆盖结果或交付资格失效返回 `409`。
+- 领取审计 GET 回读 `externalHandoff` 及适用的 `handoffActorId`、`handoffRecordedAt`、`handoffReason`。审计响应不含文件内容、文件路径、工单、身份核验引用和交接证据引用。
 - 后续物理删除执行器持有同一 `default_workspace` 行锁时，按 `workspace_id` 查询 `workspace_retrieval_operation`。存在 `accepted`、`running`、`cleanup_pending`，或 `cleanup_status = 'pending_confirmation'`，或 `staging_bytes IS NOT NULL` 时，继续等待。对于启动过的任务，可回读 `job_uid`、`cleanup_status` 和 `finished_at`。暂存清空是 PostgreSQL 逻辑删除，数据库备份和底层存储清理按对应存储策略处置。
 - 审计记录关联操作者、目标、原因、授权范围、申请或工单、操作 ID、时间和结果。对外结果区分在线删除、容量回收与备份状态。内部卷标识、领取身份核验材料和交付凭据按用途限制访问。
 - 待验证：目标环境的运营角色配置、工单和交付渠道、确认有效期、临时只读任务权限与清理、PVC 及底层存储处置证据。
