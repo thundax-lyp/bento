@@ -183,7 +183,7 @@
 | BEN-13-01  | 权限分工及变更       | P05      | 已实现   | 受阻     | 隔离双副本验证授予、职责变更和旧会话失效                  | 生产角色、组织审批和审计取证             | [证据](evidence/BEN-13-01-SHARED-ROLES-VERIFICATION.md)                                                                                                                                                                  |
 | BEN-13-02  | 异常发现及响应       | P05      | 待实现   | 受阻     | 尚无完整的运营异常响应证据                                | 目标环境告警、值班响应及处置回查         | [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p09-滚动升级运营告警与维护)                                                                                                                                            |
 | BEN-13-03  | 后端上线与退出服务   | P05      | 已实现   | 受阻     | 隔离双副本及真实 Kubernetes Provider 验证暂停和恢复新分配 | 目标后端维护、在途流量与运营审计         | [证据](evidence/BEN-13-03-PROVIDER-MAINTENANCE-VERIFICATION.md)                                                                                                                                                          |
-| BEN-13-04  | 授权处置和审计完整性 | P05      | 待实现   | 受阻     | 已有隔离退出和销毁路径审计                                | 目标环境的授权处置全链路、容量及备份审计 | [BEN-07-01](evidence/BEN-07-01-DISPOSITION-EXIT-VERIFICATION.md)、[BEN-10-04](evidence/BEN-10-04-DESTRUCTION-RECONCILIATION-VERIFICATION.md) · [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p07-撤权退出取回与销毁) |
+| BEN-13-04  | 授权处置和审计完整性 | P05      | 已实现   | 受阻     | 隔离 HTTP 与浏览器验证四类处置及角色可见性                | 目标环境工单、外部交接、容量及备份的联验 | [BEN-13-04](evidence/BEN-13-04-DISPOSITION-AUDIT-VERIFICATION.md) [BEN-10-04](evidence/BEN-10-04-DESTRUCTION-RECONCILIATION-VERIFICATION.md) · [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p07-撤权退出取回与销毁) |
 
 ## 按批次查看 · MVP Kubernetes 双集群
 

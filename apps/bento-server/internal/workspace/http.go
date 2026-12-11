@@ -183,6 +183,7 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 	mux.HandleFunc("GET /api/v1/ops/confirmation-cases", s.confirmationCasesHandler(true, readSession))
 	mux.HandleFunc("GET /api/v1/workspaces/confirmation-cases", s.confirmationCasesHandler(false, readSession))
 	mux.HandleFunc("GET /api/v1/ops/workspaces/{workspaceId}/disposition", s.dispositionHandler)
+	mux.Handle("POST /api/v1/ops/disposition-tickets", csrf.Handler(http.HandlerFunc(s.dispositionTicketHandler)))
 	mux.Handle("POST /api/v1/ops/members/{memberId}/exit", csrf.Handler(http.HandlerFunc(s.exitHandler)))
 	mux.Handle("POST /api/v1/ops/workspaces/{workspaceId}/retrievals", csrf.Handler(http.HandlerFunc(s.retrievalHandler)))
 	mux.Handle("POST "+retrievalClaimsPath, csrf.Handler(http.HandlerFunc(s.claimRetrievalHandler)))
