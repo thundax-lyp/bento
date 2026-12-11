@@ -48,6 +48,7 @@ const (
 	DestructionConfirmTTL
 	DestructionRequest
 	DestructionExecute
+	ConfirmationAge
 )
 
 var settings = [...]struct {
@@ -92,6 +93,7 @@ var settings = [...]struct {
 	RetrievalJobTTL:       {"BENTO_RETRIEVAL_JOB_TTL", 30 * time.Second},
 	DestructionConfirmTTL: {"BENTO_DESTRUCTION_CONFIRMATION_TTL", 5 * time.Minute},
 	DestructionRequest:    {"BENTO_DESTRUCTION_REQUEST_TIMEOUT", 3 * time.Second},
+	ConfirmationAge:       {"BENTO_WORKSPACE_CONFIRMATION_REMINDER_AFTER", 15 * time.Minute},
 	DestructionExecute:    {"BENTO_DESTRUCTION_EXECUTION_TIMEOUT", 20 * time.Second},
 }
 
