@@ -42,9 +42,13 @@ func TestReopenOriginalVolumeKubernetesHTTP(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, "kubectl", append([]string{"--kubeconfig", config, "--context", "default", "-n", namespace}, args...)...)
-		out, err := cmd.CombinedOutput()
+		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("kubectl %v: %v: %s", args, err, out)
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				t.Fatalf("kubectl %v: %v: %s", args, err, exit.Stderr)
+			}
+			t.Fatalf("kubectl %v: %v", args, err)
 		}
 		return string(out)
 	}

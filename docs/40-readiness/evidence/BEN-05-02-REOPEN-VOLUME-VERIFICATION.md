@@ -47,3 +47,27 @@ Server 绑定不符阶段以替身返回归属一致的就绪观测，分别报�
 | Pod UID              | `a0060c73-4352-4ffd-aeef-832b3c6573c2` → `e24191bf-8e88-4ef8-b0f3-ca9d0e165db9`                                                                  |
 | 绑定版本             | `9ffd427e-5b1e-4507-8989-c76738014154` → `9ffd427e-5b1e-4507-8989-c76738014154/364da058630fb1296b4120cbdc9c1c7a7028c05e944be28e412ab9b067e5e229` |
 | 同路径与前后 SHA-256 | `/workspace/reopen-proof.txt` · `5bef8b869f48220c7763d8092fb90056499126252ce3189921ccf24767f6d0d9`                                               |
+
+## server-007 独占复跑
+
+2026-12-11 10:43:33（北京时间），在 `server-007` 的 C 线目录 `/home/ser-zj/bento-dev/bento-l4/ben0502` 启动正式复跑。`scenario.log` 首两行记录启动时间、主机、资源和实际 Go 测试入口。节点与命名空间为 `bento-l4-ben0502`，PostgreSQL 容器为 `bento-l4-ben0502-db`。环境为 Linux amd64，K3s、Agent Sandbox、HostPath CSI 和 PostgreSQL 版本与本机验收相同。镜像在本机拉取后导入独占 K3s。
+
+```text
+BEN-05-02 start=2026-12-11T10:43:33+08:00 host=server-007 node=bento-l4-ben0502 postgres=bento-l4-ben0502-db
+=== RUN   TestReopenOriginalVolumeKubernetesHTTP
+--- PASS: TestReopenOriginalVolumeKubernetesHTTP (76.49s)
+```
+
+以 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server test -c -o <产物路径> ./internal/workspace` 生成并上传验收二进制。两端 SHA-256 均为 `7d2f06a6b8c201e36e8a6e8c956c9285a059b2f330cf67f2bcf97ff3c1f1060c`。远端设置上节环境变量和 `BENTO_REOPEN_TEST_NODE=bento-l4-ben0502`，执行 `./workspace.test -test.run '^TestReopenOriginalVolumeKubernetesHTTP$' -test.count=1 -test.v`。首次启动因 Kubernetes CLI 的 stderr 警告干扰节点名校验而在发起 Workspace 请求前退出。正式复跑读取 stdout 并在错误时保留 stderr。
+
+| 核对项               | 实际值                                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Workspace            | `0e2a4e7c-5633-4cda-8214-58c8757f58ed`                                                                                                           |
+| 释放操作             | `69aa3d79-6173-4d0d-acb0-6943990b83a8`                                                                                                           |
+| 重开操作及预留代次   | `4d7e05c0-c576-425c-8460-58dcd60c4bfd` / `01274693-f66e-4c21-9146-1fa5b92719d5`                                                                  |
+| 原 PVC/PV UID        | `f72650aa-f869-4880-93e4-4487e3282a25` / `663ff74e-bae3-4f73-8f94-0d8a7a55ca70`                                                                  |
+| Pod UID              | `9d47f588-94f9-44d7-bdd4-cb4b699ba518` → `09f195d2-3416-4aa9-8e64-03b0b813c666`                                                                  |
+| 绑定版本             | `44d56278-e899-4db4-a03b-fbd67af83723` → `44d56278-e899-4db4-a03b-fbd67af83723/ce2a86b7067899cc465c810bfd2de7ee3d06e219e8f5474fc0224525a122a154` |
+| 同路径与前后 SHA-256 | `/workspace/reopen-proof.txt` · `7f8abba1851797673cd5cea5b748f07d1c6196d26dfc7c3016258c3a105bd833`                                               |
+
+PVC GET 被拒绝与两次错绑观测均通过同一操作重投，保持待确认且 access 为 HTTP 404。Kubernetes 保留原 PVC/PV 且未创建写入 Pod。恢复后同一操作完成，access 为 HTTP 200。
