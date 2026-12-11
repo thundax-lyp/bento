@@ -51,9 +51,14 @@ func (s Service) readDisposition(ctx context.Context, id string) (disposition, e
 	err = tx.QueryRowContext(ctx, `SELECT w.member_id, w.template, COALESCE(w.volume, ''),
  COALESCE(w.instance, ''), COALESCE(w.version, ''), w.closing, w.released, w.binding_mismatch_at IS NOT NULL,
  e.operation_id, d.operation_id,
- GREATEST(w.binding_mismatch_at, d.online_deleted_at, (d.storage_receipt->>'CompletedAt')::timestamptz)
+ GREATEST(w.binding_mismatch_at, c.write_release_confirmed_at, d.online_deleted_at,
+          (d.storage_receipt->>'CompletedAt')::timestamptz)
  FROM default_workspace w
  LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.resumed_at IS NULL
+ LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id
+ AND c.workspace_id = w.workspace_id AND c.status = 'succeeded'
+ AND (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
+   = (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
  LEFT JOIN workspace_destruction_operation d ON d.workspace_id = w.workspace_id
  WHERE w.workspace_id = $1`, id).Scan(&out.MemberID, &b.Template, &b.Volume, &b.Instance,
 		&b.BindingVersion, &closing, &released, &bindingPending, &exitID, &destroyID, &out.LastObservedAt)
