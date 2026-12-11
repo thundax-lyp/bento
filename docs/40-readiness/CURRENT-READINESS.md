@@ -97,11 +97,13 @@ BEN-02-04 在本地隔离 Chromium、HTTPS、签名 OIDC、PostgreSQL 与测试 
 | ---------- | -------------------- | -------- | -------- | -------- |
 | BEN-03-01  | 正常使用             | A01      | 已实现   | 受阻     |
 | BEN-03-02  | 连接中断             | A04      | 已实现   | 受阻     |
-| BEN-03-03  | 非法路由或后端不可达 | A04      | 待实现   | 受阻     |
+| BEN-03-03  | 非法路由或后端不可达 | A04      | 已实现   | 受阻     |
 
 BEN-03-01 已在隔离双副本 HTTPS 门户上从已就绪 Workspace 打开原生 DSH。Chromium 观察到入口兑换 `303`、页面及脚本和样式 `200`、原生 WebSocket `101`。页面和 WebSocket 分别经过不同副本并落到同一绑定，原生界面展示固定流式模型的一轮回复。核准目标的入口、绑定和模型待验。 [取证与复跑步骤](evidence/BEN-03-01-NATIVE-DSH-VERIFICATION.md)
 
 BEN-03-02 已在本线隔离 HTTPS 入口、两个 Gateway、共享 PostgreSQL 和原生 DSH Kubernetes 环境中验证。浏览器断网和实际代理进程退出后，健康副本重新授权并建立原生 WebSocket。Workspace、Pod、PVC/PV 标识一致，Sandbox 和 Pod 各一个，关闭操作为零。跨副本一次性兑换和环境会话复用已实测，核准目标部署尚待验收。跨副本主动取消已建立的流继续由 BEN-01-04 跟踪。[实测及复跑步骤](evidence/BEN-03-02-RECONNECT-VERIFICATION.md)
+
+BEN-03-03 已在 A 线隔离 HTTPS、签名 OIDC、PostgreSQL 双账号环境中验证。错环境凭据、非法路由与未知服务主机均未抵达上游。合法访问在上游中断时返回 502，恢复后重新取票复用原 Workspace、资源和绑定，未触发额外分配。核准目标部署的 Ingress、Provider 和原生 DSH 待联验。[实测与复跑步骤](evidence/BEN-03-03-GATEWAY-RECOVERY-VERIFICATION.md)
 
 ### BEN-04 停止、重开与释放计算资源
 
