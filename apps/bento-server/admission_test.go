@@ -313,13 +313,21 @@ func admissionIssuerWithFaults(t *testing.T, intercept func(http.ResponseWriter,
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil)
+	handler, discard, err := admissionIssuerHandler(key, intercept)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return httptest.NewServer(handler), discard
+}
+
+func admissionIssuerHandler(key *rsa.PrivateKey, intercept func(http.ResponseWriter, *http.Request) bool) (http.Handler, func(string) bool, error) {
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil)
+	if err != nil {
+		return nil, nil, err
+	}
 	type attempt struct{ subject, nonce, challenge, issuerOverride string }
 	var pending sync.Map
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if intercept != nil && intercept(w, r) {
 			return
 		}
@@ -362,9 +370,9 @@ func admissionIssuerWithFaults(t *testing.T, intercept func(http.ResponseWriter,
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	return server, func(code string) bool {
+	})
+	return handler, func(code string) bool {
 		_, issued := pending.LoadAndDelete(code)
 		return issued
-	}
+	}, nil
 }

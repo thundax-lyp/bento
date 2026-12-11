@@ -153,7 +153,7 @@ BEN-04-04 已接入门户释放，复用 #44 隔离双集群的实际计算释�
 | BEN-06-03  | 状态存储切换                 | A04 / P01 | 已实现   | 受阻     |
 | BEN-06-04  | 沙盒节点与存储节点故障       | A04 / P01 | 待实现   | 受阻     |
 | BEN-06-05  | 后端管理入口或跨集群网络异常 | A04 / P01 | 已实现   | 受阻     |
-| BEN-06-06  | 身份服务实例故障             | A04 / P01 | 待实现   | 受阻     |
+| BEN-06-06  | 身份服务实例故障             | A04 / P01 | 已实现   | 受阻     |
 
 BEN-06-01 的平台运行镜像、Deployment、Service、HTTPS 入口和沙盒 RBAC 已可装配。隔离 A01 已记录实际浏览器、双账号原生 DSH 与 PVC/PV/Pod 绑定，独立 Provider 演练记录了短期身份访问管理 API 和 Pod 私网端口。核准目标须在同一候选部署联合取证，验收仍受阻。 [双集群复验记录](evidence/BEN-06-01-DUAL-CLUSTER-VERIFICATION.md)
 
@@ -162,6 +162,8 @@ BEN-06-02 的两类进程故障均已通过隔离 HTTPS 浏览器复验。健康
 BEN-06-03 已在本机 PostgreSQL 物理主备上，经 Bento HTTPS 门户验证提交前和 WAL 已持久化但提交回执未返回时的主库失效。中断及不可写期间返回可重试的 `503`，提升备库后已确认操作仍可查，原键重投复用已持久化操作及后端分配。核准部署的状态库仲裁、旧主隔离、读写 Service 和真实 Provider 联验仍受阻。 [切换复验记录](evidence/BEN-06-03-STATE-STORE-FAILOVER-VERIFICATION.md)
 
 BEN-06-05 已在隔离双 K3s 经 HTTPS 门户分别停止后端管理监听进程、切断平台到管理端点的路由。原操作保持可查并在恢复后续成，数据库、实际资源 UID 和审计确认未重复创建。已就绪用户的应用私网直连和原 Gateway 事件流继续工作，新 Gateway 请求在无法复核绑定时被拒。核准目标的管理入口、私网与原生运行时联验受阻。 [管理断路复验记录](evidence/BEN-06-05-MANAGEMENT-OUTAGE-VERIFICATION.md)
+
+BEN-06-06 已在隔离 HTTPS 门户和 Chromium 中终止同一受信 issuer 的当前身份实例。故障登录可重试，存量授权会话保留原 Workspace 入口，健康实例支持受邀用户重登，未受邀用户仍被拒。数据库与 Provider 核对原绑定且无重复分配。核准组织 OIDC、实际 DNS/TLS 与故障域待验。[身份实例故障复验记录](evidence/BEN-06-06-OIDC-FAILOVER-VERIFICATION.md)
 
 ### BEN-07 运营查询与处置
 
