@@ -187,6 +187,7 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 	mux.Handle("POST /api/v1/ops/members/{memberId}/exit", csrf.Handler(http.HandlerFunc(s.exitHandler)))
 	mux.Handle("POST /api/v1/ops/workspaces/{workspaceId}/retrievals", csrf.Handler(http.HandlerFunc(s.retrievalHandler)))
 	mux.Handle("POST "+retrievalClaimsPath, csrf.Handler(http.HandlerFunc(s.claimRetrievalHandler)))
+	mux.Handle("PUT "+retrievalClaimsPath+"/{claimId}/handoff", csrf.Handler(http.HandlerFunc(s.recordRetrievalHandoffHandler)))
 	mux.HandleFunc("GET "+retrievalClaimsPath+"/{claimId}", s.getRetrievalClaimHandler)
 	member := func(r *http.Request) (string, bool) {
 		session, err := readSession(r)

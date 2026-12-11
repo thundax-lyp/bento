@@ -288,27 +288,33 @@ func (s Service) getRetrievalClaimHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var record struct {
-		ID              string     `json:"claimId"`
-		OperationID     string     `json:"operationId"`
-		ActorID         string     `json:"actorId"`
-		RequestedAt     time.Time  `json:"requestedAt"`
-		AuthorizedAt    *time.Time `json:"authorizedAt"`
-		Outcome         string     `json:"outcome"`
-		FinishedAt      *time.Time `json:"finishedAt"`
-		ExternalHandoff string     `json:"externalHandoff"`
+		ID                string     `json:"claimId"`
+		OperationID       string     `json:"operationId"`
+		ActorID           string     `json:"actorId"`
+		RequestedAt       time.Time  `json:"requestedAt"`
+		AuthorizedAt      *time.Time `json:"authorizedAt"`
+		Outcome           string     `json:"outcome"`
+		FinishedAt        *time.Time `json:"finishedAt"`
+		ExternalHandoff   string     `json:"externalHandoff"`
+		HandoffActorID    *string    `json:"handoffActorId,omitempty"`
+		HandoffReason     *string    `json:"handoffReason,omitempty"`
+		HandoffRecordedAt *time.Time `json:"handoffRecordedAt,omitempty"`
 	}
-	err := s.DB.QueryRowContext(r.Context(), `SELECT claim_id, operation_id, actor_id, requested_at,
- authorized_at, outcome, finished_at FROM workspace_retrieval_claim WHERE operation_id = $1 AND claim_id = $2`,
+	err := s.DB.QueryRowContext(r.Context(), `SELECT c.claim_id, c.operation_id, c.actor_id, c.requested_at,
+ c.authorized_at, c.outcome, c.finished_at, COALESCE(h.outcome, 'unconfirmed'),
+ h.actor_id, NULLIF(h.rejection_reason, ''), h.recorded_at
+ FROM workspace_retrieval_claim c LEFT JOIN workspace_retrieval_handoff h USING (claim_id)
+ WHERE c.operation_id = $1 AND c.claim_id = $2`,
 		r.PathValue("operationId"), r.PathValue("claimId")).
 		Scan(&record.ID, &record.OperationID, &record.ActorID, &record.RequestedAt,
-			&record.AuthorizedAt, &record.Outcome, &record.FinishedAt)
+			&record.AuthorizedAt, &record.Outcome, &record.FinishedAt, &record.ExternalHandoff,
+			&record.HandoffActorID, &record.HandoffReason, &record.HandoffRecordedAt)
 	switch {
 	case missing(err):
 		http.NotFound(w, r)
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
 	default:
-		record.ExternalHandoff = "unconfirmed"
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(record)
 	}

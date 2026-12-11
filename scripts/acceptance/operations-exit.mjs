@@ -427,6 +427,18 @@ try {
     await operator.getByText("服务端传输完成", { exact: true }).waitFor();
     await operator.locator("#claim-details").getByText("未确认", { exact: true }).waitFor();
 
+    const handoff = operator.locator("#handoff");
+    await handoff.getByLabel("原组织工单").fill(retrievalInput.ticketId);
+    await handoff.getByLabel("交接证据引用").fill("synthetic-browser-receipt");
+    await handoff.getByLabel("交接结果").selectOption("delivered");
+    await handoff.getByRole("button", { name: "记录外部交接结果" }).click();
+    await operator.locator("#claim-details").getByText("已交付", { exact: true }).waitFor();
+    await operator.reload();
+    await operator.getByLabel("Workspace ID").fill(workspace);
+    await query.click();
+    await operator.locator("#claim-details").getByText("已交付", { exact: true }).waitFor();
+    assert.equal(await handoff.isVisible(), false);
+
     const refreshRetrieval = operator.getByRole("button", { name: "更新取回结果" });
     assert.equal((await fetch(upstream + "/expire", { method: "POST" })).status, 204);
     await refreshRetrieval.click();
