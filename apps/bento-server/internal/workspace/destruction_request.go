@@ -60,7 +60,7 @@ func (s Service) getDestructionRequest(ctx context.Context, member, workspace, i
 	result := destructionRequest{ID: id, WorkspaceID: workspace, Status: "submitted"}
 	err := s.DB.QueryRowContext(ctx, `SELECT reason, created_at FROM workspace_destruction_request
  WHERE workspace_id = $1 AND request_id = $2 AND (applicant_id = $3 OR $4)`,
-		workspace, id, member, s.Operators[member]).Scan(&result.Reason, &result.CreatedAt)
+		workspace, id, member, s.isOperator(ctx, member)).Scan(&result.Reason, &result.CreatedAt)
 	return result, err
 }
 

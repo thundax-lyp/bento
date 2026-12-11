@@ -48,6 +48,10 @@ func (s Service) exit(ctx context.Context, actor auth.Session, member, key, reas
 			return "", err
 		}
 	}
+
+	if err := s.RequireOperator(ctx, tx, actor.MemberID); err != nil {
+		return "", err
+	}
 	var authorized bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bento_login_sessions s
  WHERE s.session_id = $1 AND s.member_id = $2 AND s.expires_at > now()
@@ -209,7 +213,7 @@ func (s Service) exitHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if !s.Operators[actor.MemberID] {
+	if !s.isOperator(r.Context(), actor.MemberID) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -226,6 +230,8 @@ func (s Service) exitHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.exit(r.Context(), actor, member, key, strings.TrimSpace(input.Reason))
 	switch {
+	case errors.Is(err, auth.ErrRoleForbidden):
+		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, auth.ErrMemberRevoked):
 		w.WriteHeader(http.StatusUnauthorized)
 	case errors.Is(err, errExitConflict):

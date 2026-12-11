@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	_ "embed"
@@ -23,7 +24,7 @@ var (
 	dispositionTemplate = template.Must(template.New("disposition").Parse(dispositionPage))
 )
 
-func RegisterPortal(mux *http.ServeMux, identity *auth.Auth, operators map[string]bool) {
+func RegisterPortal(mux *http.ServeMux, identity *auth.Auth, roles auth.RoleReader, allocationEnabled func(context.Context) (bool, error)) {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		session, err := identity.ReadSession(r)
@@ -35,8 +36,29 @@ func RegisterPortal(mux *http.ServeMux, identity *auth.Auth, operators map[strin
 			http.Error(w, "Session unavailable. Try again.", http.StatusServiceUnavailable)
 			return
 		}
+		view := struct {
+			Operator          bool
+			Maintainer        bool
+			AllocationEnabled bool
+		}{}
+		if roles != nil {
+			role, err := roles(r.Context(), session.MemberID)
+			if err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			view.Operator = role == auth.Operator
+			view.Maintainer = role == auth.Maintainer
+			if view.Maintainer {
+				view.AllocationEnabled, err = allocationEnabled(r.Context())
+				if err != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+			}
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = portalPage.Execute(w, operators[session.MemberID])
+		_ = portalPage.Execute(w, view)
 	})
 	mux.HandleFunc("GET /ops/disposition", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -45,7 +67,7 @@ func RegisterPortal(mux *http.ServeMux, identity *auth.Auth, operators map[strin
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
-		if !operators[session.MemberID] {
+		if !roles.Operator(r.Context(), session.MemberID) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}

@@ -33,6 +33,12 @@ type admissionProvider struct {
 func (p *admissionProvider) Ensure(_ context.Context, a environment.Allocation) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Ensure may retry the original allocation while its binding is pending.
+	for _, existing := range p.allocations {
+		if existing == a {
+			return nil
+		}
+	}
 	p.allocations = append(p.allocations, a)
 	return nil
 }
@@ -79,7 +85,12 @@ func TestAdmissionHTTP(t *testing.T) {
 			operators: map[string]bool{operator: true}, retention: time.Hour,
 			kubernetes: environment.Kubernetes{AppDomain: "env.test"},
 		}
-		handler, err := serverHandler(t.Context(), cfg, &workspace.Service{DB: db, Provider: p, Template: "test"})
+		replicaDB, err := sql.Open("postgres", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = replicaDB.Close() })
+		handler, err := serverHandler(t.Context(), cfg, &workspace.Service{DB: replicaDB, Provider: p, Template: "test"})
 		if err != nil {
 			srv.Close()
 			t.Fatal(err)
@@ -173,6 +184,107 @@ func TestAdmissionHTTP(t *testing.T) {
 
 	fresh := start()
 	defer fresh.Close()
+	t.Run("SharedRoleChanges", func(t *testing.T) {
+		// Each replica has its own HTTP listener. Both preexisting cookies remain in use.
+		memberOnFresh := login(fresh, ordinary, 200)
+		opsOnFresh := login(fresh, operator, 200)
+		change := func(target string, role auth.Role, reason, want string) {
+			t.Helper()
+			var result string
+			err := db.QueryRow(`SELECT bento_set_member_role($1, $2, $3)`, target, role, reason).Scan(&result)
+			if err != nil || result != want {
+				t.Fatalf("role change result %q, want %q: %v", result, want, err)
+			}
+		}
+		checkPortal := func(srv *httptest.Server, client *http.Client, disposition, maintenance bool) {
+			t.Helper()
+			page := request(client, "GET", srv.URL+"/", nil, nil, 200)
+			if bytes.Contains(page, []byte(`href="/ops/disposition"`)) != disposition ||
+				bytes.Contains(page, []byte("新 Workspace 分配状态")) != maintenance {
+				t.Fatalf("unexpected portal permissions for %s", srv.URL)
+			}
+			status := 403
+			if disposition {
+				status = 200
+			}
+			request(client, "GET", srv.URL+"/ops/disposition", nil, nil, status)
+		}
+		checkOrdinary := func(disposition, maintenance bool) {
+			t.Helper()
+			checkPortal(server, member, disposition, maintenance)
+			checkPortal(fresh, memberOnFresh, disposition, maintenance)
+		}
+		deniedSubject := "blocked-" + suffix
+		denied := func(srv *httptest.Server, client *http.Client) {
+			t.Helper()
+			body, _ := json.Marshal(map[string]string{"issuer": idp.URL, "subject": deniedSubject, "reason": "permission probe"})
+			h := map[string]string{"Origin": srv.URL, "Content-Type": "application/json", "Idempotency-Key": "role-probe"}
+			request(client, "POST", srv.URL+"/api/v1/ops/members", h, body, 403)
+			for _, path := range []string{
+				"/api/v1/ops/members/" + operator + "/exit",
+				"/api/v1/ops/retrievals/probe/claims",
+				"/api/v1/ops/workspaces/probe/retrievals",
+				"/api/v1/ops/workspaces/probe/destruction-confirmations",
+				"/api/v1/ops/workspaces/probe/destroy",
+			} {
+				request(client, "POST", srv.URL+path, h, []byte(`{"reason":"permission probe"}`), 403)
+			}
+		}
+		checkOrdinary(false, false)
+		denied(server, member)
+		change(ordinary, auth.Operator, "grant member administration", "changed")
+		checkOrdinary(true, false)
+		grantedSubject := "granted-" + suffix
+		admit(member, idp.URL, grantedSubject, "operator admitted", 200)
+		change(ordinary, auth.Maintainer, "move to maintenance", "changed")
+		checkOrdinary(false, true)
+		denied(fresh, memberOnFresh)
+		change(ordinary, auth.Member, "revoke maintenance", "changed")
+		checkOrdinary(false, false)
+		denied(server, member)
+		change(operator, auth.Member, "revoke legacy grant", "changed")
+		checkPortal(server, ops, false, false)
+		checkPortal(fresh, opsOnFresh, false, false)
+		denied(fresh, opsOnFresh)
+		restarted := start()
+		defer restarted.Close()
+		checkPortal(restarted, login(restarted, operator, 200), false, false)
+		change(operator, auth.Operator, "restore fixture operator", "changed")
+		change(deniedSubject, auth.Operator, "unknown target probe", "unknown_member")
+
+		var actor string
+		if err := db.QueryRow("SELECT session_user").Scan(&actor); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range []struct{ target, reason, previous, requested, result string }{
+			{ordinary, "grant member administration", "member", "operator", "changed"},
+			{ordinary, "move to maintenance", "operator", "maintainer", "changed"},
+			{ordinary, "revoke maintenance", "maintainer", "member", "changed"},
+			{operator, "revoke legacy grant", "operator", "member", "changed"},
+			{deniedSubject, "unknown target probe", "member", "operator", "unknown_member"},
+		} {
+			var count int
+			err := db.QueryRow(`SELECT count(*) FROM bento_member_role_audit
+ WHERE actor = $1 AND member_id = $2 AND reason = $3 AND previous_role = $4 AND requested_role = $5 AND result = $6`,
+				actor, event.target, event.reason, event.previous, event.requested, event.result).Scan(&count)
+			if err != nil || count != 1 {
+				t.Fatalf("audit event for %q: %d, %v", event.reason, count, err)
+			}
+		}
+		var effects int
+		err := db.QueryRow(`SELECT
+ (SELECT count(*) FROM bento_member_admissions WHERE issuer = $1 AND subject = $2) +
+ (SELECT count(*) FROM workspace_member_exit WHERE member_id = $3) +
+ (SELECT count(*) FROM workspace_retrieval_claim WHERE actor_id IN ($3, $4)) +
+ (SELECT count(*) FROM workspace_retrieval_operation WHERE actor_id IN ($3, $4)) +
+ (SELECT count(*) FROM workspace_destruction_operation WHERE actor_id IN ($3, $4)) +
+ (SELECT count(*) FROM workspace_destruction_confirmation WHERE actor_id IN ($3, $4))`,
+			idp.URL, deniedSubject, operator, ordinary).Scan(&effects)
+		if err != nil || effects != 0 {
+			t.Fatalf("denied request side effects: %d, %v", effects, err)
+		}
+	})
+
 	newMember := login(fresh, candidate, 200)
 	base := fresh.URL + "/api/v1/workspaces/default"
 	summary := request(newMember, "GET", base, nil, nil, 200)

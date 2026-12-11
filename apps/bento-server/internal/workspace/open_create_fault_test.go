@@ -210,7 +210,7 @@ func TestDefaultOpenKubernetesCreateUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	web.RegisterPortal(mux, identity, nil)
+	web.RegisterPortal(mux, identity, nil, nil)
 	service.ExitSession = identity.FromRequest
 	service.Register(mux, identity.ReadSession)
 	gate := &gateway.Gateway{

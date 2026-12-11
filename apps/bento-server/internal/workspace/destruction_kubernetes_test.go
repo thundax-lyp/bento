@@ -170,7 +170,12 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 	service := Service{DB: db, Provider: kube, Template: kube.Template, Retention: time.Hour,
 		KnownMember: identity.KnowsMember, Operators: map[string]bool{"operator": true}, ExitSession: identity.FromRequest}
 	mux := http.NewServeMux()
-	identity.RegisterAdmission(mux, service.Operators, service.RestoreMember)
+	identity.RegisterAdmission(mux, func(_ context.Context, member string) (auth.Role, error) {
+		if service.Operators[member] {
+			return auth.Operator, nil
+		}
+		return auth.Member, nil
+	}, service.RequireOperator, service.RestoreMember)
 	service.Register(mux, identity.ReadSession)
 	portal.Config.Handler = mux
 	portal.StartTLS()

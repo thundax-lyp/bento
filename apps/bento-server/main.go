@@ -108,6 +108,12 @@ func serverHandler(lifecycle context.Context, cfg config, spaces *workspace.Serv
 	if err != nil {
 		return nil, fmt.Errorf("initialize OIDC: %w", err)
 	}
+	if err := auth.SeedOperators(ctx, spaces.DB, cfg.operators); err != nil {
+		return nil, fmt.Errorf("initialize legacy Bento operators: %w", err)
+	}
+	roles := func(ctx context.Context, member string) (auth.Role, error) {
+		return auth.ReadRole(ctx, spaces.DB, member)
+	}
 	proxy.Identity = func(r *http.Request) (gateway.Identity, bool) {
 		s, ok := identity.FromRequest(r)
 		return gateway.Identity(s), ok
@@ -132,17 +138,17 @@ func serverHandler(lifecycle context.Context, cfg config, spaces *workspace.Serv
 	}
 	portal := http.NewServeMux()
 	identity.Register(portal)
-	web.RegisterPortal(portal, identity, cfg.operators)
+	web.RegisterPortal(portal, identity, roles, spaces.AllocationEnabled)
 	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
-	spaces.KnownMember, spaces.Operators, spaces.Retention = identity.KnowsMember, cfg.operators, cfg.retention
+	spaces.KnownMember, spaces.SharedRoles, spaces.Retention = identity.KnowsMember, true, cfg.retention
 	if spaces.VerifyRetained == nil {
 		spaces.VerifyRetained = cfg.kubernetes.VerifyRetainedVolume
 	}
 	if cfg.retriever != nil {
 		spaces.Retrier = cfg.retriever
 	}
-	identity.RegisterAdmission(portal, cfg.operators, spaces.RestoreMember)
+	identity.RegisterAdmission(portal, roles, spaces.RequireOperator, spaces.RestoreMember)
 	spaces.Register(portal, identity.ReadSession)
 	portal.HandleFunc("POST /api/v1/workspaces/{workspaceId}/access", proxy.Access)
 	go proxy.RunConnectionChecks(lifecycle, spaces.DB, func(err error) {

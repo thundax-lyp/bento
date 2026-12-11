@@ -72,6 +72,10 @@ func (s Service) confirmDestruction(ctx context.Context, actor auth.Session, wor
 		return result, err
 	}
 
+	if err := s.RequireOperator(ctx, tx, actor.MemberID); err != nil {
+		return result, err
+	}
+
 	var binding record
 	err = tx.QueryRowContext(ctx, `SELECT w.allocation_key, w.template, w.instance, w.version, w.volume, w.binding_mismatch_at
  FROM workspace_destruction_request r JOIN default_workspace w USING (workspace_id)
@@ -111,7 +115,7 @@ func (s Service) destructionConfirmationHandler(w http.ResponseWriter, r *http.R
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if !s.Operators[actor.MemberID] {
+	if !s.isOperator(r.Context(), actor.MemberID) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -131,6 +135,8 @@ func (s Service) destructionConfirmationHandler(w http.ResponseWriter, r *http.R
 	defer cancel()
 	result, err := s.confirmDestruction(ctx, actor, workspace, input)
 	switch {
+	case errors.Is(err, auth.ErrRoleForbidden):
+		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, auth.ErrMemberRevoked):
 		w.WriteHeader(http.StatusUnauthorized)
 	case errors.Is(err, errDestructionBinding):

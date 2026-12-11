@@ -461,6 +461,28 @@ MVP 使用 Kubernetes 双集群，按 [MVP 验收](../10-requirements/BENTO-REQU
 | E2B        | 在选定部署配置中验证释放实例后可取得原 Workspace 和 DSH 持久数据，并由新实例加载。单独验证托管管理入口、应用连接和创建超时对账。 |
 | OpenShell  | 验证删除沙盒后原数据可供新沙盒挂载。验证 OpenShell Gateway 及其状态存储的故障切换、私有转发重建和撤权后的连接关闭。              |
 
+### 成员管理角色与变更
+
+同一个 Bento 部署的副本使用共享 PostgreSQL 中的 `bento_member_roles` 判定角色，OIDC 会话只提供已验证的成员身份。未分配角色的成员按 `member` 处理。三种角色均可使用自己的 Workspace。
+
+| 角色         | 已登记的额外职责                                                    |
+| ------------ | ------------------------------------------------------------------- |
+| `member`     | 无                                                                  |
+| `operator`   | 成员登记、退出、恢复以及现有 Workspace 处置查询、文件取回和销毁入口 |
+| `maintainer` | 在成员门户读取本部署的新 Workspace 分配状态                         |
+
+分配暂停与恢复继续使用下节已有的数据库维护入口。拥有数据库维护授权的管理员用个人数据库登录身份执行角色变更，输入已登记的 Bento 成员 ID、目标角色和变更原因。函数默认撤销 PUBLIC 的调用权限，使用调用者自身的数据库权限。门户、OIDC 声明或 Bento 运营身份均无法授予角色。数据库变更和审计一并提交。
+
+```sql
+SELECT bento_set_member_role('member-id', 'operator', '工单号及授予原因');
+SELECT bento_set_member_role('member-id', 'maintainer', '工单号及调整原因');
+SELECT bento_set_member_role('member-id', 'member', '工单号及撤销原因');
+```
+
+函数返回 `changed`、`unchanged` 或 `unknown_member`。通过 `bento_member_role_audit` 核对登录数据库身份、成员 ID、原因、原角色、请求角色、结果和写入时间。既有成员与处置记录继续保存各自的业务目标及结果，文件内容和 OIDC 令牌无需进入角色审计。旧版配置中的 `BENTO_OPERATOR_MEMBER_IDS` 仅导入尚无角色行的已登记成员，显式分配 `member` 后，保留该行以防重启重新授予。
+
+全部提供服务的副本完成升级后方可启用动态角色变更。提交后所有升级副本的新请求使用相同角色，当前 OIDC 会话继续用于允许的职责。授权写入在成员锁内重新检查权限；变更等待已取得该锁的操作结束。取回后台在开始提取与提交文件前检查角色，已授权的持久处置按原流程对账。回退到仅使用静态配置的版本前，须先撤下其特权入口，避免重新启用已撤销权限。
+
 ### Kubernetes 新分配维护控制
 
 当前 Server 通过既有 Kubernetes Provider 配置接入唯一部署后端，启动需要模板、镜像、存储类、容量和 Kubernetes 连接配置。成员门户使用该部署的默认 Workspace 入口。

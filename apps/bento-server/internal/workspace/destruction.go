@@ -87,6 +87,10 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
 
 	// Open and retrieval admission serialize on this same row. Read related
 	// records in a subsequent statement so commits made while waiting are visible.
+	if err := s.RequireOperator(ctx, tx, actor.MemberID); err != nil {
+		return result, err
+	}
+
 	var lockedID string
 	err = tx.QueryRowContext(ctx, `SELECT workspace_id FROM default_workspace
  WHERE workspace_id = $1 FOR UPDATE`, workspace).Scan(&lockedID)
@@ -165,7 +169,7 @@ func (s Service) destructionHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if !s.Operators[actor.MemberID] {
+	if !s.isOperator(r.Context(), actor.MemberID) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -186,6 +190,8 @@ func (s Service) destructionHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := s.acceptDestruction(ctx, actor, workspace, key, input)
 	switch {
+	case errors.Is(err, auth.ErrRoleForbidden):
+		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, auth.ErrMemberRevoked):
 		w.WriteHeader(http.StatusUnauthorized)
 	case errors.Is(err, errDestructionConflict):

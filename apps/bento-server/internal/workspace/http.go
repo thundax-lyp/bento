@@ -37,7 +37,7 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 		id, ctx := session.MemberID, req.Context()
 		op := req.PathValue("operationId")
 		if op != "" {
-			if s.Operators[id] {
+			if s.isOperator(ctx, id) {
 				destroyed, err := s.getDestruction(ctx, op)
 				if !missing(err) {
 					if err != nil {
