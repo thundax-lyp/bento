@@ -69,7 +69,47 @@ node --test deploy/images/dsh/pdf-import/host.test.mjs
 npm run check
 ```
 
-本次浏览器从原生 DSH HTTPS 入口启动，容器直接注入配置。Kubernetes 参数传递依据主干实现及配置回归。同一 Bento 基线另用 [BEN-01-03 入口](../../../scripts/acceptance/ben-01-03.mjs) 复跑 [BEN-12-03](BEN-12-03-PDF-CONCURRENCY-VERIFICATION.md)，由 Docker 测试 Provider 注入 8 MiB／32 MiB，PostgreSQL 17.11。首次等待 DSH 导入控件超时，复跑经门户 OIDC、Gateway 和 Chromium 通过，用时 61.46 秒（Go race）。实测 8388609 字节返回 413，配额拒绝前后 Alice 用量 33554053 字节，Bob 的两个 8388608 字节导入成功，中断后无暂存且可重投。扩展回归 14 项与 `npm run check` 均通过。512 KiB／2 MiB 档位仍待在同一 Kubernetes 部署从 Server 配置经新 Pod 到门户联合复验。目标 Ingress、CSI 及核准档位仍待验收。
+本次浏览器从原生 DSH HTTPS 入口启动，容器直接注入配置。Kubernetes 参数传递依据主干实现及配置回归。同一 Bento 基线另用 [BEN-01-03 入口](../../../scripts/acceptance/ben-01-03.mjs) 复跑 [BEN-12-03](BEN-12-03-PDF-CONCURRENCY-VERIFICATION.md)，由 Docker 测试 Provider 注入 8 MiB／32 MiB，PostgreSQL 17.11。首次等待 DSH 导入控件超时，复跑经门户 OIDC、Gateway 和 Chromium 通过，用时 61.46 秒（Go race）。实测 8388609 字节返回 413，配额拒绝前后 Alice 用量 33554053 字节，Bob 的两个 8388608 字节导入成功，中断后无暂存且可重投。扩展回归 14 项与 `npm run check` 均通过。同一档位的 Kubernetes 联验见下节。目标 Ingress、CSI 及核准档位仍待验收。
+
+## 隔离 Kubernetes 非默认档位联验
+
+2026-12-11，C 线基于 `9256e9416fce5bbd3901b4715dad2a75e94680af` 在 server-007 上通过此隔离子场景。实际 Server 以 `BENTO_CONFIG_FILE` 加载 YAML，使用生产 Kubernetes Provider 创建 Sandbox 和新的 DSH Pod。门户经签名 OIDC fixture 完成登录，浏览器点击「打开 Workspace」并兑换 Gateway 入口，再使用原生 DSH 导入控件。HTTPS 由 C 线回环 TLS 代理提供，Chromium 经 SSH 隧道访问。浏览器对隔离入口的测试证书启用例外。
+
+| 组件          | 被测版本或镜像                                                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kubernetes    | `rancher/k3s:v1.34.1-k3s1`，linux/amd64，镜像 ID `sha256:7a78342ef2af99cb40e3339b22dbd04a43d1be4dac5939204313c1f1711e3d2e`                              |
+| Sandbox       | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10`                                                                                        |
+| Workspace CSI | `registry.k8s.io/sig-storage/hostpathplugin:v1.17.1`，registrar v2.13.0、attacher v4.8.0、provisioner v5.2.0，1 GiB RWOP PVC                            |
+| 数据库        | `postgres:17`，实际 PostgreSQL 17.11，镜像 ID `sha256:82903352d6faf8f8a318bc4353d1cb1db67d4a5ff968d2799b2718e2cb00afa2`                                 |
+| DSH           | `bento-l4-a02-dsh:9256e94`，DSH 0.2.2-rc.5，Node.js 24.19.0，linux/amd64 清单 `sha256:5d22260108bba9ac0edeea129e104bf90494f7a593dfdd76a00dff7a933edca4` |
+| 浏览器        | Chromium Headless Shell 160.0.8195.19，Playwright Core 1.61.1                                                                                           |
+
+C 线使用独立 Docker 网络、K3s 实例、PostgreSQL 和专用合成成员 `a02-member`。Provider 使用 `bento-provider` 身份申请资源。绑定观察器使用 `ben-a01-observer` 读取 Pod、PVC 和 PV，`pods/exec` 权限探测被拒。单独的 `a02-inventory` 身份在测试命名空间执行 Pod 环境和挂载文件盘点，Secret 列举权限探测被拒。三者的 kubeconfig 独立，浏览器只持门户和环境会话。盘点忽略 DSH Home，符合导入配额的计量边界，并检查有无暂存。
+
+| 检查               | 实测结果                                                                                                                                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| YAML 到新 Pod      | YAML 的 `pdf_max_bytes: 524288` 和 `pdf_workspace_quota_bytes: 2097152` 最终分别出现在新 Pod 规格和容器进程环境。浏览器、Pod、PVC 和 PV 对应同一个 Workspace。终态复查绑定一致。                                       |
+| 限额和精确边界     | 原生控件显示「单文件 512 KiB · Workspace 2 MiB · 同时 1 个」。524288 字节 PDF 得到 201，保存到 `/workspace/boundary.pdf`，回执与卷上 SHA-256 均为 `f5c3333effc2a20c910c36d49adaf14f5631b7006a7084943439732931db8b26`。 |
+| 多一字节           | 原生控件拒绝 524289 字节文件，未发送上传 POST。同一浏览器会话直接请求得到 413 `file_too_large`。两次拒绝前后的文件清单、大小和摘要一致。                                                                               |
+| 重名               | 原生控件得到 409 `file_exists` 并保留原文件，改名后得到 201。                                                                                                                                                          |
+| Workspace 空间不足 | 上传 594 字节时只剩 1 字节，原生控件得到 507 `workspace_quota_exceeded` 并显示 2097152 字节上限。拒绝前后均为 5 个文件、2097151 字节，清单、大小和全部 SHA-256 一致，无暂存，最终 `inFlight: false`。                  |
+
+复跑使用新数据库并分配了新 Workspace。终态比对的 Workspace ID 为 `d891d1b9-f9b5-4d86-a30c-dc51a7ca06d5`，Pod UID 为 `24866ceb-c235-467b-93fe-57e023194904`，PVC UID 为 `69325114-7dfd-41eb-8f4a-c7e1f8acf145`，PV UID 为 `b7022cb4-26ff-4fe5-aacf-cd111325b68d`。扩展回归 14 项通过。
+
+### 隔离联验复跑
+
+1. 创建专用 K3s 和 PostgreSQL，预载上述镜像。运行 Agent Sandbox 控制器及单节点 CSI HostPath，保留 registrar、attacher 和 provisioner。嵌套 K3s 中为 `/var/lib/kubelet/pods` 和 `/var/lib/kubelet/plugins` 分别提供 shared mount，并建立 `volumeBindingMode: Immediate` 的 HostPath StorageClass。使用[沙盒访问清单](../../../deploy/kubernetes/sandbox/access.yaml)和[绑定只读清单](../../../deploy/kubernetes/acceptance/binding-reader.yaml)。另在沙盒命名空间给盘点身份授权 `get pods` 和 `get/create pods/exec`。
+2. 从仓库的 [DSH Dockerfile](../../../deploy/images/dsh/Dockerfile) 构建同一源码版本的镜像。以[测试 YAML](../../../config/bento.test.example.yaml)为起点，设置监听 `127.0.0.1:18080`、门户 `https://portal.a02.test:18443`、环境域 `apps.a02.test`、签名测试 OIDC `http://127.0.0.1:18900`、OIDC Client ID `bento` 和合成成员 `a02-member`。设置 Provider kubeconfig、CSI StorageClass、DSH 镜像、`access_mode: ReadWriteOncePod`、`pdf_max_bytes: 524288` 和 `pdf_workspace_quota_bytes: 2097152`。每次复跑使用新的专用数据库，让门户真实分配新 Workspace。
+3. 用 `go -C apps/bento-server test -c -o <binary> ./internal/server` 为能直达 Pod IP 的 Linux 环境构建[入口夹具](../../../apps/bento-server/internal/server/pdf_limits_kubernetes_browser_test.go)。在该隔离网络中设置 `BENTO_A02_SERVE_FIXTURE=1`、`BENTO_CONFIG_FILE`、专用 PostgreSQL DSN 与测试 OIDC secret，运行 `<binary> -test.run '^TestServeA02PDFLimits$' -test.v -test.timeout=45m`。夹具启动生产 Server 入口，并监听 TLS 18443 和签名 OIDC 18900。仅把两端口转发至浏览器主机回环地址的同端口。
+4. 在浏览器主机创建 JSON 配置，填写 `portal` 为 `https://portal.a02.test:18443`，并设置 `kubeconfig`、`inventoryKubeconfig`、`context`、`namespace`。两个 kubeconfig 经联验专用 API 转发访问实际沙盒集群。需要时以 `BENTO_A02_CHROMIUM_PATH` 指定 Chromium 可执行文件。用不存在的证据文件路径运行下列命令。结束后清理该次运行的容器、网络、卷、转发和凭据。
+
+```sh
+node scripts/acceptance/ben-a02-limits.mjs --kubernetes <observer-config.json> <new-evidence.json> <playwright-module>
+node --test deploy/images/dsh/pdf-import/host.test.mjs
+npm run check
+```
+
+此联验覆盖非默认档位下的大小、重名和空间边界。暂停请求体的单在途检查见前面的独立证据。核准生产 Ingress、CSI 和档位仍待验收。
 
 ## 历史验收记录
 
