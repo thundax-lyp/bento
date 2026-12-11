@@ -63,6 +63,7 @@ var yamlConfigFields = map[string]map[string]string{
 	},
 	"lifecycle": {
 		"fence_evidence_namespace": "BENTO_FENCE_EVIDENCE_NAMESPACE",
+		"reminder_after":           "BENTO_WORKSPACE_CONFIRMATION_REMINDER_AFTER",
 		"worker_interval":          "BENTO_WORKSPACE_WORKER_INTERVAL",
 		"worker_timeout":           "BENTO_WORKSPACE_WORKER_TIMEOUT",
 		"operation_retry_delay":    "BENTO_WORKSPACE_OPERATION_RETRY_DELAY",

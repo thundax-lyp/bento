@@ -68,6 +68,7 @@ func Run() error {
 	go spaces.RunReopenOperations(workerCtx)
 	go spaces.RunRetrievalOperations(workerCtx)
 	go spaces.RunDestructionOperations(workerCtx)
+	go spaces.RunConfirmationCases(workerCtx)
 
 	server := http.Server{
 		Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: cfg.Timeouts.Get(config.HTTPReadHeader),

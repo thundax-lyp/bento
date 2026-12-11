@@ -83,6 +83,9 @@ PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`�
 | `GET /api/v1/operations/{operationId}`                                  | 授权运营人员或有权查询自身结果的成员。                                                       | `200` 返回处置状态和允许公开的结果。退出成员通过工单查询，撤销的会话不能继续使用。 |
 | `GET /api/v1/workspaces/{workspaceId}/destruction-requests/{requestId}` | 申请人或具备对应权限的运营人员。                                                             | `200` 返回申请及其关联处置状态，按权限裁剪内部信息。                               |
 
+- `GET /api/v1/ops/confirmation-cases` 供运营处置页列出待处理提醒和历史结案，`GET /api/v1/workspaces/confirmation-cases` 供当事成员在门户查询本人记录。两者均接受可选的 `workspaceId` 精确筛选，待处理在前，组内按提醒时间倒序。有效运营会话才能读取运营列表，其他有效成员会话收到 `403`。无有效会话返回 `401`，会话或状态库查询失败返回 `503`。退出成员沿用组织工单查询。
+- 两个列表都返回 `operationId`、`workspaceId`、`kind`、`startedAt`、`remindedAt` 及 `status`（`protected` 或 `closed`）。结案附 `closedAt`，仅运营人员可见结案证据类型 `evidence`、残留项 `residual` 和后续动作 `nextAction`。销毁提醒在在线删除和存储回收有持久证据后结案，容量恢复和备份仍按各自流程核对。
+
 - 门户向运营会话显示 `/ops/disposition`，页面按指定 Workspace ID 读取处置摘要。接口对无有效会话返回 `401`，对普通成员返回 `403`，仅授权后查询目标，找不到时返回 `404`，状态存储不可用时返回 `503`。
 - 摘要返回 `workspaceId`、`memberId`、`workspaceState` 和 `binding`。绑定摘要包含模板、已记录的卷、实例和版本。有完整持久绑定时标为 `recorded`，字段不足或已观测到绑定不一致时为 `pending_confirmation`。记录的绑定可用于追溯原资源，当前可达性需另行核实。
 - 如有对应操作，摘要内的 `exit`、`destruction` 复用原操作查询的状态及结果。 `operations` 按事件时间排列，包含已登记退出、取回受理和销毁的 `operationId`、`kind`、`actorId`，通过现有 operations 接口回读详情。
