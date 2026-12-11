@@ -109,9 +109,16 @@ try {
                 throw error;
         }
         stage = "wait for the import control in the native composer";
-        await page
-            .getByRole("button", { name: "导入 PDF", exact: true })
-            .waitFor();
+        const importButton = page.getByRole("button", {
+            name: "导入 PDF",
+            exact: true,
+        });
+        const defaultWorkspace = page.getByText("Default workspace", {
+            exact: true,
+        }).first();
+        await importButton.or(defaultWorkspace).first().waitFor();
+        if (!(await importButton.isVisible())) await defaultWorkspace.click();
+        await importButton.waitFor();
         cookie = (await context.cookies(launch.origin))
             .filter(({ name }) => name.startsWith("dsh-auth-"))
             .map(({ name, value }) => name + "=" + value)
