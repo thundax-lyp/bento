@@ -12,6 +12,6 @@
 | 副作用     | 查询被拒的成员登记及测试主体的退出、取回、文件领取、销毁确认和销毁记录，合计零条。                                                         |
 | 审计       | 对授予、调整、撤销及未知目标逐项读取数据库记录。数据库登录操作者、目标成员、原因、变更前和请求的角色及结果与请求匹配，每项恰有一条记录。   |
 
-在隔离实例连接通过 `BENTO_AUTH_TEST_DATABASE_URL` 提供后执行 `go -C apps/bento-server test -count=3 -v -run '^TestAdmissionHTTP$' .`。同一命令运行原成员登记、退出、处置及恢复用例。仓库基础检查使用 `npm run check`。
+在隔离实例连接通过 `BENTO_AUTH_TEST_DATABASE_URL` 提供后执行 `go -C apps/bento-server test -count=3 -v -run '^TestAdmissionHTTP$' .`。同一命令运行原成员登记、退出、处置及恢复用例。另用 `BENTO_WORKSPACE_TEST_DATABASE_URL` 运行退出、销毁申请与取回 HTTP 回归，覆盖共享授权下文件发送中的同键重投。仓库基础检查使用 `npm run check`。
 
 生产组织角色与数据库操作者映射、运维职责编排、混合版本升级操作、正式审计留存和目标环境验收尚待核准。本轮临时 PostgreSQL 容器独占使用，交付后只清理该容器。

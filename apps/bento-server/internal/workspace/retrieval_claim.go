@@ -120,11 +120,18 @@ func (s Service) reserveRetrievalClaim(ctx context.Context, actor auth.Session, 
 		return "", false, err
 	}
 	defer tx.Rollback()
-	if err := auth.LockMember(ctx, tx, actor.MemberID); err != nil {
-		return "", false, err
-	}
-	if err := s.RequireOperator(ctx, tx, actor.MemberID); err != nil {
-		return "", false, err
+	if s.SharedRoles {
+		// A file write may already hold the member lock. The grant row protects
+		// this reservation without delaying a replay behind that write.
+		var role auth.Role
+		err := tx.QueryRowContext(ctx, `SELECT role FROM bento_member_roles WHERE member_id = $1 FOR SHARE`,
+			actor.MemberID).Scan(&role)
+		if missing(err) || (err == nil && role != auth.Operator) {
+			return "", false, auth.ErrRoleForbidden
+		}
+		if err != nil {
+			return "", false, err
+		}
 	}
 	var claim string
 	err = tx.QueryRowContext(ctx, `INSERT INTO workspace_retrieval_claim (operation_id, actor_id, idempotency_key)
