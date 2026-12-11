@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 
 import { fixtureBrowser } from './ben-a03-fixture.mjs';
 import { runDispositionExit, runOperationsExit } from './ben-a03-exit.mjs';
+import { runRejoin } from './ben-09-05-rejoin.mjs';
 import { runLifecycle } from './ben-a02-lifecycle.mjs';
 
 const execute = promisify(execFile);
@@ -461,7 +462,9 @@ try {
     }
 
     if (operationsExit) {
-        const runExit = config.operationsExit?.dispositionAudit ? runDispositionExit : runOperationsExit;
+        let runExit = runOperationsExit;
+        if (config.operationsExit?.dispositionAudit) runExit = runDispositionExit;
+        if (config.operationsExit?.rejoin) runExit = runRejoin;
         await runExit({ config, portal, route, operationPattern, environment, login, openWorkspace,
             step, status, check, until, timeout, observeBinding });
     } else if (lifecycle) {
