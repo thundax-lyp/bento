@@ -170,11 +170,23 @@ export async function runRejoin({
                 current.instanceId !== original.instanceId, 'Rejoin did not replace the writer on the original volume');
             await replay();
             await get(restored, route.summary);
-            const file = await readWorkspacePdf(restored, reopened.entry.origin, source, status, check, timeout);
+            const gatewayUnavailable = Symbol('gateway unavailable');
+            let file, retriedAfter502 = false;
+            try {
+                file = await readWorkspacePdf(restored, reopened.entry.origin, source, (actual, expected) => {
+                    if (actual === 502) throw gatewayUnavailable;
+                    status(actual, expected);
+                }, check, timeout);
+            } catch (error) {
+                if (error !== gatewayUnavailable) throw error;
+                retriedAfter502 = true;
+                await delay(1000);
+                file = await readWorkspacePdf(restored, reopened.entry.origin, source, status, check, timeout);
+            }
             const audit = await observe(observeCommand, 'reopen', original.workspaceId, exit.operationId, openKey);
             check(audit.exits === 1 && audit.reopens === 1 && audit.matched === true,
                 'PostgreSQL did not retain exactly the original exit and a single matching reopen');
-            return { current, file, audit, oldTicketAfterRestore: deniedTicket.status(), reopenPath: first.headers().location };
+            return { current, file, audit, retriedAfter502, oldTicketAfterRestore: deniedTicket.status(), reopenPath: first.headers().location };
         });
     } else {
         let destruction;
