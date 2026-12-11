@@ -15,11 +15,22 @@ import { join } from "node:path";
 
 const endpoint = "/api/bento/workspace-pdf";
 const mutationEndpoint = endpoint + "/mutation";
+function byteLimit(name, fallback) {
+    const raw = process.env[name];
+    if (!raw) return fallback;
+    const value = Number(raw);
+    if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(value) || value >= Number.MAX_SAFE_INTEGER)
+        throw new Error(`${name} must be a positive decimal byte count below 2^53-1`);
+    return value;
+}
+
 const limits = {
-    maxBytes: 256 * 1024,
-    workspaceQuotaBytes: 1024 * 1024,
+    maxBytes: byteLimit("BENTO_PDF_MAX_BYTES", 256 * 1024),
+    workspaceQuotaBytes: byteLimit("BENTO_PDF_WORKSPACE_QUOTA_BYTES", 1024 * 1024),
     maxInFlight: 1,
 };
+if (limits.maxBytes > limits.workspaceQuotaBytes)
+    throw new Error("BENTO_PDF_MAX_BYTES must not exceed BENTO_PDF_WORKSPACE_QUOTA_BYTES");
 const stagingName = /^\.bento-pdf-[a-zA-Z0-9]{6}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 export const inject = ["connection"];
@@ -258,7 +269,7 @@ export function uploadTo(root) {
                 if (size > limits.maxBytes)
                     return reply(413, {
                         code: "file_too_large",
-                        error: "PDF 大小上限为 256 KiB。",
+                        error: `PDF 大小上限为 ${limits.maxBytes} 字节。`,
                     });
                 chunks.push(chunk);
             }
@@ -291,7 +302,7 @@ export function uploadTo(root) {
             ) {
                 return reply(507, {
                     code: "workspace_quota_exceeded",
-                    error: "Workspace 导入额度不足，上限为 1 MiB。",
+                    error: `Workspace 导入额度不足，上限为 ${limits.workspaceQuotaBytes} 字节。`,
                 });
             }
             stage = await mkdtemp(join(root, ".bento-pdf-"));

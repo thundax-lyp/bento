@@ -372,3 +372,26 @@ test("locates a saved PDF after recreating the Workspace handler", async (t) => 
     }
     assert.deepEqual(await readFile(path), bytes);
 });
+
+test("configured byte limits control the status endpoint and uploads", async (t) => {
+    const keys = ["BENTO_PDF_MAX_BYTES", "BENTO_PDF_WORKSPACE_QUOTA_BYTES"];
+    const previous = keys.map((key) => process.env[key]);
+    let configuredUploadTo;
+    try {
+        process.env[keys[0]] = "32";
+        process.env[keys[1]] = "63";
+        ({ uploadTo: configuredUploadTo } = await import("./host.mjs?configured-byte-limits"));
+    } finally {
+        keys.forEach((key, index) => {
+            if (previous[index] === undefined) delete process.env[key];
+            else process.env[key] = previous[index];
+        });
+    }
+    const upload = configuredUploadTo(await workspace(t));
+    const limits = await (await upload(new Request(endpoint + "/limits"))).json();
+    assert.deepEqual(limits, { maxBytes: 32, workspaceQuotaBytes: 63, maxInFlight: 1, inFlight: false });
+    const atLimit = Buffer.from("%PDF-".padEnd(32, " "));
+    assert.equal((await upload(request("boundary.pdf", atLimit))).status, 201);
+    assert.equal((await upload(request("oversized.pdf", Buffer.concat([atLimit, Buffer.from(" ")])))).status, 413);
+    assert.equal((await upload(request("over-quota.pdf", atLimit))).status, 507);
+});
