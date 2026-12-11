@@ -4,16 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
@@ -97,6 +99,23 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	startDestruction := make(chan struct{})
+	if spaces.Destroyer != nil && spaces.Retrier != nil {
+		// Keep the operation locked while the browser exercises the denial paths.
+		// This route exists only on the isolated httptest server.
+		const releasePath = "/__ben-a03/start-destruction"
+		var startOnce sync.Once
+		mux := http.NewServeMux()
+		mux.Handle("/", server.Config.Handler)
+		mux.HandleFunc("POST "+releasePath, func(w http.ResponseWriter, _ *http.Request) {
+			startOnce.Do(func() { close(startDestruction) })
+			w.WriteHeader(http.StatusNoContent)
+		})
+		server.Config.Handler = mux
+		browserConfig["destructionReleasePath"] = releasePath
+	} else {
+		close(startDestruction)
+	}
 	server.StartTLS()
 	if spaces.Retrier != nil {
 		retrievalDone := make(chan struct{})
@@ -116,7 +135,12 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 		destroyDone := make(chan struct{})
 		go func() {
 			defer close(destroyDone)
-			spaces.RunDestructionOperations(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-startDestruction:
+				spaces.RunDestructionOperations(ctx)
+			}
 		}()
 		defer func() { cancel(); <-destroyDone }()
 	}

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 
 import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from './ben-a03-destruction.mjs';
 
-import { verifyExitRetrieval } from './ben-a03-retrieval.mjs';
+import { verifyExitRetrieval, verifyLockedRetrieval } from './ben-a03-retrieval.mjs';
 
 const execute = promisify(execFile);
 
@@ -168,11 +168,15 @@ export async function runOperationsExit({
     const retrieval = config.operationsExit?.retrieval;
     const commands = [fenceCommand, retainedFileCommand];
     if (retrieval) {
-        check(!destruction && typeof retrieval.actorId === 'string' && retrieval.actorId.trim(),
-            'Use the dedicated exit and retrieval scenario with an expected operator');
+        check(typeof retrieval.actorId === 'string' && retrieval.actorId.trim(),
+            'Configure the expected retrieval operator');
         commands.push(retrieval.auditCommand);
     }
     if (destruction) commands.push(destructionAuditCommand);
+    const joint = retrieval && destruction;
+    const releasePath = config.destructionReleasePath;
+    if (joint) check(config.localFixture === true && releasePath === '/__ben-a03/start-destruction',
+        'Run the joint scenario through the isolated Kubernetes browser fixture');
     for (const command of commands) {
         check(Array.isArray(command) && command.length > 0 && command.every(arg => typeof arg === 'string' && arg),
             'Configure the fence and retained-file commands');
@@ -357,16 +361,43 @@ export async function runOperationsExit({
         return { workspaceId, pvcUid, pvUid, bytes: proof.bytes, sha256: proof.sha256, readOnly: true, dsh: proof.dsh };
     });
 
+    let retrieved;
     if (retrieval) {
-        await verifyExitRetrieval({
+        retrieved = await verifyExitRetrieval({
             page, member: bob.context, portal, original, source, exit, release, actorId: retrieval.actorId,
             audit: workspaceId => observe(retrieval.auditCommand, workspaceId), step, status, check, timeout,
         });
     }
 
     if (destruction) {
-        const destroyed = await step('operator confirms original Workspace and reads the completed destruction', () =>
-            destruction.destroy(page.context(), a.workspaceId, memberId));
+        const onLocked = joint ? async path => {
+            const operator = page.context();
+            const locked = await operator.request.get(portal + path);
+            status(locked.status(), [200]);
+            const result = await locked.json();
+            check(path === '/api/v1/operations/' + result.operationId && result.workspaceState === 'destruction_locked' &&
+                result.onlineDeletion === 'pending_confirmation',
+                'Original Workspace lock was not persisted before the denial checks');
+            const denied = await verifyLockedRetrieval({
+                operator, portal, workspaceId: a.workspaceId, retrieval: retrieved,
+                audit: workspaceId => observe(retrieval.auditCommand, workspaceId), status, check,
+            });
+            const restored = await operator.request.post(portal + '/api/v1/ops/member-exits/' + operationId + '/restore', {
+                headers: { Origin: portal },
+                data: { issuer: config.idpOrigin, subject: config.fixtureSubjects.alice, reason: 'BEN-A03 lock check' },
+            });
+            status(restored.status(), [200]);
+            const rejoined = await login('alice', true);
+            const reopened = await rejoined.context.request.post(portal + route.open, {
+                headers: { Origin: portal, 'Idempotency-Key': randomUUID() }, maxRedirects: 0,
+            });
+            status(reopened.status(), [409]);
+            const released = await operator.request.post(portal + releasePath);
+            status(released.status(), [204]);
+            return { ...denied, restoration: restored.status(), reopen: reopened.status(), checkedAt: new Date().toISOString() };
+        } : undefined;
+        const destroyed = await step('operator confirms the original Workspace and observes deletion', () =>
+            destruction.destroy(page.context(), a.workspaceId, memberId, onLocked));
         await step('audit joins the original request, operator and exit to the deleted volume', async () => {
             const { workspaceId, instanceId, pvcUid, pvUid } = original;
             const proof = await observe(destructionAuditCommand, workspaceId, instanceId, pvcUid, pvUid,
@@ -374,7 +405,16 @@ export async function runOperationsExit({
                 destroyed.operationId, memberId);
             check(proof.pvcAbsent && proof.pvAbsent && proof.operatorId && proof.csi?.VolumeHandle === release.volumeHandle,
                 'Original volume deletion audit did not match the exit binding');
-            return { ...proof, lastObservedAt: await destruction.verifyDisposition(page.context(), proof) };
+            if (joint) {
+                const times = [proof.requestedAt, new Date(effectiveAt).toISOString(), proof.writeReleaseConfirmedAt, retrieved.acceptedAt,
+                    retrieved.extractedAt, retrieved.claimAuthorizedAt, retrieved.claimFinishedAt,
+                    proof.confirmedAt, proof.lockedAt, destroyed.lockChecks.deniedClaimFinishedAt,
+                    proof.onlineDeletedAt].map(Date.parse);
+                check(proof.operatorId === retrieval.actorId && times.every((time, i) =>
+                    Number.isFinite(time) && (i === 0 || time >= times[i - 1])),
+                'Audit does not order the original request, exit, claim, confirmation, lock and deletion');
+            }
+            return { ...proof, lastObservedAt: await destruction.verifyDisposition(page.context(), proof, retrieved, destroyed.lockChecks) };
         });
         await step('original environment and portal sessions are rejected after destruction', async () => {
             const oldEnvironment = await alice.context.request.get(a.entry.origin + '/', { maxRedirects: 0 });
