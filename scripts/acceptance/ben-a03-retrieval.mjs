@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { buffer } from 'node:stream/consumers';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export async function verifyExitRetrieval({
     page, member, portal, original, source, exit, release, actorId, audit, step, status, check, timeout,
@@ -60,12 +61,18 @@ export async function verifyExitRetrieval({
     });
 
     await step('operator claims the exact file extracted by the read-only runner', async () => {
-        await page.waitForFunction(async path => {
-            const response = await fetch(path);
-            if (!response.ok) return false;
-            const result = await response.json();
-            return result.status === 'extracted' && result.cleanup === 'confirmed' && result.staged === true;
-        }, operation.path, { timeout });
+        const deadline = Date.now() + timeout;
+        let current;
+        while (Date.now() < deadline) {
+            const response = await page.request.get(portal + operation.path, { timeout: Math.max(1, deadline - Date.now()) });
+            status(response.status(), [200]);
+            current = await response.json();
+            if (current.status === 'extracted' && current.cleanup === 'confirmed') break;
+            check(!['failed', 'ineligible'].includes(current.status), 'The read-only runner finished without a file');
+            await delay(500);
+        }
+        check(current?.status === 'extracted' && current.cleanup === 'confirmed' && current.staged === true,
+            'The original retrieval did not reach extracted and staged with cleanup confirmed');
         await page.getByRole('button', { name: '更新取回结果' }).click();
         await page.getByText('可领取', { exact: true }).waitFor();
         await page.getByLabel('领取工单').fill(authorization.ticketId);
@@ -74,7 +81,7 @@ export async function verifyExitRetrieval({
         void downloaded.catch(() => {});
         await page.getByRole('button', { name: '领取文件' }).click();
         const download = await downloaded;
-        const bytes = await readFile(await download.path());
+        const bytes = await buffer(await download.createReadStream());
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         check(download.suggestedFilename() === source.name && bytes.length === source.bytes &&
             sha256 === source.sha256, 'Downloaded file differs from the original retained file');
