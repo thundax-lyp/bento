@@ -1,0 +1,41 @@
+# BEN-13-02 异常发现及响应开发联验
+
+Bento B，独占 l3，checkout 为 `/Volumes/storage/workspace/bento-b`。起始主干为 `fa6acc74df15bb50886e032a48587a76d0f565d9`。候选实现、测试和本证据随同一提交交付，复跑时用 `git rev-parse HEAD` 记录候选 SHA。验收对应 BEN-P05 的开发联验。
+
+## 正常入口与投递
+
+- 运维以已有 OIDC 登录会话访问 `GET /api/v1/maintenance/alerts`。列表按未结案优先返回最近 100 条。用通知里的 `id` 查询同一路径的 `?id=<id>` 可读取影响 Workspace、原操作 ID、操作类型与当前确认状态、结案时间和结果。待确认操作结案后可读取已有生命周期证据类型、残留项和下一步。
+- 所有 Bento 副本共享 PostgreSQL 告警与出站队列。开启和结案各产生一条 JSON 通知，队列按事件顺序投递，接收者用 `Idempotency-Key` 去重。只有 2xx 才确认，失败每秒重试，禁用重定向。接收端按部署区分事件键，使用告警 ID 关联同一处置。查询权限通过共享 `maintainer` 角色即时判定。
+- 在平台部署的 Secret 中配置 `BENTO_ALERT_WEBHOOK_URL`。生产用 HTTPS，回环 HTTP 用于开发联验。URL 可包含接收端专用路径或查询凭据，部署日志仅记录通用失败原因。所有副本使用相同值。启用后产生的通知进入队列，已有告警可通过运维入口和结构化日志核对。未配置时仅开放查询与结构化日志。
+- `BENTO_ALERT_ALLOCATION_THRESHOLD` 默认 3，统计同一部署仍在首次分配中且 Provider 明确拒绝的不同 Workspace。重投同一 Workspace 只占一个名额。`BENTO_ALERT_CAPACITY_PERCENT` 默认 80，以正在占用的持久 Gateway 连接槽和 `BENTO_MEMBER_CONNECTION_LIMIT` 计算成员配额水位。YAML 对应 `operations.allocation_error_threshold` 和 `operations.capacity_percent`。
+- 私网代理从票据换领和应用代理请求观测上游故障。存储从 Workspace Provider 绑定检查观测已绑定卷缺失、不可用或挂载失败。Kubernetes 管理 API 不可达或鉴权失败时，存储状态保持未知。正常请求重测成功后记录恢复。长期待确认沿用 `BENTO_WORKSPACE_CONFIRMATION_REMINDER_AFTER` 的时限、原操作和结案规则。
+- 日志和通知仅投影告警 ID、类型、业务范围、操作 ID、时间和固定结果码。运维详情从现有生命周期视图回查。文件内容、路径、Provider 错误文本、后端地址、会话凭据和内部访问令牌均不进入诊断投影。
+
+## 隔离演练
+
+本机 macOS arm64、Go 1.25.3、独占 PostgreSQL 17.12（回环 58083）。测试使用两个 Bento handler 副本、测试 OIDC issuer、独立 Workspace Provider 故障夹具、真实 HTTPS 门户与 Gateway 转发、回环 webhook 接收器。每轮在独立测试 schema 中执行。
+
+| 独立状态或故障   | 实际判据                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 首次分配拒绝增加 | 两位成员各走正常 Open，分别收到 Workspace 和原操作对应的开启告警。恢复 Provider 后通过 Open 与状态查询完成分配，收到结案。     |
+| 连接槽逼近上限   | 从正常票据换领进入 Gateway，持有 4/5 条 SSE，收到该 Workspace 告警。释放连接后收到低于阈值的结案。                             |
+| 私网代理不可用   | 上游在 HTTP 请求上断开连接，Gateway 返回 502，告警定位原 Workspace。下一次代理请求成功后结案。                                 |
+| 存储不可用       | 对已绑定 Workspace 注入 Provider 卷不可用，走正常状态查询触发告警。恢复原绑定并查询后，返回已观测健康。                        |
+| 操作长期待确认   | 正常 Open 保持未确认，将受理时间调到 16 分钟前。现有工作器产生待确认记录，通知关联原操作。确认绑定后收到结案，并回查绑定证据。 |
+
+接收端先返回 503，下一次请求以同一事件键和内容重投。查阅告警详情、拒绝普通成员和运营角色、撤销运维角色对存量会话生效均通过。测试对告警及详情检查故障夹具、内部启动令牌和后端 URL，另检查运行日志和 webhook 响应体的敏感标记。
+
+## 复跑与目标环境门禁
+
+```sh
+export BENTO_AUTH_TEST_DATABASE_URL='postgres://postgres@127.0.0.1:58083/postgres?sslmode=disable'
+go -C apps/bento-server test ./internal/server -run '^TestOperationsAlerts$' -count=1 -v
+BENTO_WORKSPACE_TEST_DATABASE_URL="$BENTO_AUTH_TEST_DATABASE_URL" \
+  BENTO_GATEWAY_TEST_DATABASE_URL="$BENTO_AUTH_TEST_DATABASE_URL" \
+  go -C apps/bento-server test ./internal/{server,gateway,workspace,environment} -count=1
+npm run check
+```
+
+生产值班接收端、投递和升级时限、实际 CSI 故障及资源基线、目标私网拓扑、工单联动和留存策略须在 [Kubernetes P09](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p09-滚动升级运营告警与维护) 联验。当前代理与存储告警来自请求观测，容量水位覆盖 Bento Gateway 持久连接配额。
+
+完整 PostgreSQL 回归中，`TestAdmissionHTTP/WorkspaceDisposition` 在旧销毁夹具中失败。用起始 SHA 对本次 Go 改动做只读源文件覆盖后，独立执行 `go test ./internal/server -run '^TestAdmissionHTTP$' -count=1` 复现相同的销毁储存回收状态断言。其余隔离回归用 `-skip '^TestAdmissionHTTP$'` 复跑。

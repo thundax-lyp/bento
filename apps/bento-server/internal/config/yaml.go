@@ -72,6 +72,10 @@ var yamlConfigFields = map[string]map[string]string{
 		"fence_evidence_max_age":   "BENTO_FENCE_EVIDENCE_MAX_AGE",
 		"fence_observer_timeout":   "BENTO_FENCE_OBSERVER_TIMEOUT",
 	},
+	"operations": {
+		"allocation_error_threshold": "BENTO_ALERT_ALLOCATION_THRESHOLD",
+		"capacity_percent":           "BENTO_ALERT_CAPACITY_PERCENT",
+	},
 	"exit": {
 		"retention":               "BENTO_WORKSPACE_RETENTION",
 		"exit_disconnect_timeout": "BENTO_WORKSPACE_EXIT_DISCONNECT_TIMEOUT",

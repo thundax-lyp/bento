@@ -29,16 +29,17 @@ type Binding struct{ Host, InstanceID, Version, BackendURL, LaunchToken string }
 type Timing = config.GatewayTiming
 
 type Gateway struct {
-	Timeouts     config.Timing
-	Timing       Timing
-	PortalOrigin string
-	Identity     func(*http.Request) (Identity, bool)
-	Active       func(context.Context, Identity) bool
-	Ready        func(ctx context.Context, memberID, workspaceID string) (Binding, bool)
-	Transport    http.RoundTripper
-	Quota        *ConnectionQuota
-	Store        grantStore
-	connections  sync.Map
+	Timeouts        config.Timing
+	Timing          Timing
+	PortalOrigin    string
+	Identity        func(*http.Request) (Identity, bool)
+	Active          func(context.Context, Identity) bool
+	Ready           func(ctx context.Context, memberID, workspaceID string) (Binding, bool)
+	ObserveUpstream func(context.Context, string, string, bool, time.Time)
+	Transport       http.RoundTripper
+	Quota           *ConnectionQuota
+	Store           grantStore
+	connections     sync.Map
 }
 
 type connection struct {
@@ -187,8 +188,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	proxy := httputil.ReverseProxy{Transport: g.Transport, ErrorHandler: writeProxyError,
+	at := time.Now()
+	proxy := httputil.ReverseProxy{Transport: g.Transport, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+		if g.ObserveUpstream != nil && !errors.Is(err, errConnectionLimit) && !errors.Is(err, errQuotaUnavailable) && ctx.Err() == nil {
+			g.ObserveUpstream(ctx, value.workspace, binding.Version, true, at)
+		}
+		writeProxyError(w, r, err)
+	},
 		ModifyResponse: func(res *http.Response) error {
+			if g.ObserveUpstream != nil {
+				g.ObserveUpstream(ctx, value.workspace, binding.Version, upstreamUnavailable(res.StatusCode), at)
+			}
 			return stream.observe(ctx, value.user.MemberID, res)
 		}, Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(backend)
@@ -201,6 +211,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}}
 	proxy.ServeHTTP(w, r)
+}
+
+func upstreamUnavailable(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
 func writeUpstreamUnavailable(w http.ResponseWriter) {
@@ -241,12 +255,19 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 	req := (&http.Request{Method: http.MethodGet, URL: &launch, Header: make(http.Header)}).WithContext(ctx)
 	req.Host = r.Host
 	client := http.Client{Transport: g.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	at := time.Now()
 	res, err := client.Do(req)
 	if err != nil {
+		if g.ObserveUpstream != nil && r.Context().Err() == nil {
+			g.ObserveUpstream(ctx, value.workspace, binding.Version, true, at)
+		}
 		writeUpstreamUnavailable(w)
 		return
 	}
 	defer res.Body.Close()
+	if g.ObserveUpstream != nil && upstreamUnavailable(res.StatusCode) {
+		g.ObserveUpstream(ctx, value.workspace, binding.Version, true, at)
+	}
 	for _, cookie := range res.Cookies() {
 		if res.StatusCode == http.StatusSeeOther && res.Header.Get("Location") == "./" && strings.HasPrefix(cookie.Name, "dsh-auth-") && cookie.Value != "" {
 			if _, current := g.current(req, value); !current {
@@ -256,6 +277,9 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
+			}
+			if g.ObserveUpstream != nil {
+				g.ObserveUpstream(ctx, value.workspace, binding.Version, false, at)
 			}
 			cookie.Domain, cookie.Path, cookie.Secure = "", "/", true
 			http.SetCookie(w, cookie)
