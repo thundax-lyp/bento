@@ -27,6 +27,7 @@ type exitResult struct {
 	DisconnectRequestedAt *time.Time `json:"disconnectRequestedAt,omitempty"`
 	WriteReleased         bool       `json:"writeReleased"`
 	RetrievalChannel      string     `json:"retrievalChannel,omitempty"`
+	PendingChecks         []string   `json:"pendingChecks,omitempty"`
 }
 
 func (s Service) exit(ctx context.Context, actor auth.Session, member, key, reason string) (string, error) {
@@ -152,22 +153,26 @@ func (s Service) getExit(ctx context.Context, id string) (exitResult, error) {
 
 func readExit(ctx context.Context, db operationReader, id string) (exitResult, error) {
 	result := exitResult{Kind: "exit", Status: "pending_confirmation", WorkspaceState: "closing", MemberState: "revoked"}
-	var hasWorkspace, retained, expired, destructionLocked, destroyed, resumed bool
+	var hasWorkspace, bindingConfirmed, closeConfirmed, expired, destructionLocked, destroyed, resumed bool
 	err := db.QueryRowContext(ctx, `SELECT e.operation_id, e.member_id, e.effective_at, e.retain_until, e.disconnect_requested_at,
- e.workspace_id IS NOT NULL, (e.resumed_at IS NOT NULL OR COALESCE(w.released AND NOT w.closing AND c.status = 'succeeded'
+ e.workspace_id IS NOT NULL,
+ COALESCE(w.binding_mismatch_at IS NULL
+ AND NULLIF(w.instance, '') IS NOT NULL AND NULLIF(w.version, '') IS NOT NULL AND NULLIF(w.volume, '') IS NOT NULL
  AND c.workspace_id = w.workspace_id
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
-   = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume), false)),
+   = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume), false),
+ COALESCE(w.released AND NOT w.closing AND c.status = 'succeeded', false),
  COALESCE(e.retain_until <= now(), false), d.operation_id IS NOT NULL, d.online_deleted_at IS NOT NULL, e.resumed_at IS NOT NULL
  FROM workspace_member_exit e
  LEFT JOIN default_workspace w ON w.workspace_id = e.workspace_id
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id
  LEFT JOIN workspace_destruction_operation d ON d.workspace_id = w.workspace_id
  WHERE e.operation_id = $1`, id).Scan(&result.ID, &result.MemberID, &result.EffectiveAt, &result.RetainUntil,
-		&result.DisconnectRequestedAt, &hasWorkspace, &retained, &expired, &destructionLocked, &destroyed, &resumed)
+		&result.DisconnectRequestedAt, &hasWorkspace, &bindingConfirmed, &closeConfirmed, &expired, &destructionLocked, &destroyed, &resumed)
 	if err != nil {
 		return result, err
 	}
+	retained := resumed || (bindingConfirmed && closeConfirmed)
 	switch {
 	case !hasWorkspace:
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "absent", true
@@ -184,6 +189,11 @@ func readExit(ctx context.Context, db operationReader, id string) (exitResult, e
 		} else {
 			result.RetrievalChannel = "organization_ticket"
 		}
+	default:
+		if !bindingConfirmed {
+			result.PendingChecks = append(result.PendingChecks, "workspace_binding")
+		}
+		result.PendingChecks = append(result.PendingChecks, "write_release")
 	}
 	return result, nil
 }

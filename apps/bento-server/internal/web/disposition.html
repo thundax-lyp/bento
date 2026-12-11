@@ -198,6 +198,11 @@ function setBusy(value) {
   updateRetrievalControls();
 }
 
+const exitChecks = {
+  workspace_binding: "核对原实例、卷和绑定版本",
+  write_release: "核对后端对旧写入权回收的确认",
+};
+
 function showExit(exit) {
   if (!workspace.destruction) workspaceState.textContent = states[exit.workspaceState] ?? "待确认";
   exitStatus.textContent = exit.status === "succeeded" ? "退出已完成" : "退出清理待确认";
@@ -209,6 +214,8 @@ function showExit(exit) {
   field("旧写入权回收", exit.writeReleased ? "已确认" : "待确认", exitDetails);
   field("退出后的 Workspace 状态", states[exit.workspaceState], exitDetails);
   field("保留截止", exit.retainUntil, exitDetails);
+  const checks = (exit.pendingChecks ?? []).map((check) => exitChecks[check]).filter(Boolean);
+  if (checks.length) field("待核对", checks.join("；"), exitDetails);
   if (exit.retrievalChannel === "organization_ticket") {
     field("受控取回渠道", "组织工单", exitDetails);
   }

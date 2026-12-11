@@ -37,6 +37,8 @@
 
 ## 退出、取回与销毁
 
+- [BEN-07-02 运营权限与退出证据不足](BEN-07-02-DISPOSITION-EVIDENCE-VERIFICATION.md)
+
 - [BEN-09-02 同邮箱不同身份验证](BEN-09-02-IDENTITY-VERIFICATION.md)
 - [BEN-09-04 退出中的活动连接、首次分配和后端失联](BEN-09-04-EXIT-VERIFICATION.md)
 - [BEN-09-05 重投与重新加入](BEN-09-05-REJOIN-VERIFICATION.md)
