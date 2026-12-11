@@ -1,6 +1,49 @@
 # BEN-A01 隔离双集群浏览器验收
 
-本页记录从真实门户进入原生 DSH 的隔离验收。各轮版本、环境、执行步骤与实测结果见对应章节，核准部署仍待复验。
+本页记录从真实门户进入原生 DSH 的隔离验收。各轮版本、环境、执行步骤与实测结果见对应章节。server-007 核准 MVP 结果见[现场验收](#2026-12-11-server-007-核准-mvp-目标)。
+
+## 2026-12-11 server-007 核准 MVP 目标
+
+在 C 线 `/Volumes/storage/workspace/bento-c` 启动。server-007 的 `bento-l4/a01-fa6acc7` 目录、Docker 网段 `198.19.244.0/28`、平台与沙盒 K3s 数据卷及回环入口 `127.0.0.1:18084` 专用于本轮。两套 K3s 的 Pod 和 Service 网段分开，平台经私网访问沙盒 API 与 DSH Pod。门户和 Keycloak 分别由独立 HTTPS 域名提供，环境经通配子域访问。Chromium 使用本轮 NSS 信任库，Node 请求和 Server OIDC 分别加载同一测试 CA。Nginx 保留 Host 与 HTTP Upgrade，关闭请求和响应缓冲。
+
+| 组件             | 实际版本或配置                                                                                                                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 平台与沙盒       | K3s `v1.34.1+k3s1`，分别以独立 `kube-system` UID 核对                                                                                                                                                      |
+| 登录和数据库     | Keycloak `26.8.2` 独立 realm，三个真实测试账号；PostgreSQL `17.11` 持久化 Bento Workspace 和会话                                                                                                           |
+| 存储与运行时     | Agent Sandbox `v1.0.10`、HostPath CSI `v1.17.1`，每位成员独享一个 `1Gi` RWOP PVC；原生 DSH `0.2.2-rc.5`                                                                                                    |
+| 浏览器及模型接口 | Playwright Core `1.66.0`、Chrome Headless Shell `160.0.8195.19`、Node.js `24.14.1`。固定 Messages 流式夹具回送测试标记，实测原生提交、渲染和 WebSocket。真实模型凭据、推理结果及模型服务稳定性待单独取证。 |
+
+Bento Server 使用 Go `1.25.3` 从对应提交交叉编译成 Linux amd64，再封装进与部署清单一致的 K3s 运行镜像。起始提交 `fa6acc74df15bb50886e032a48587a76d0f565d9` 首次为两位受邀成员分配，未准入回调返回 403。Alice 的原生对话通过，Bob 的原生页面等候助手输出超时。按同一绑定重跑时八项均通过；流式夹具从首次匹配改为回送请求中最后一个测试标记，避免同一会话的历史提示被当作当前回复。首次超时的根因仍未定位。
+
+合入主干 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1` 后，重建 Bento Server 镜像，清除本轮 Sandbox、PVC 和 PV，使用新 Bento 数据库复验。原脚本再次在 Bob 首轮对话超时。对应入口日志只有 Bob 的会话创建请求，未观察到提示提交。复用绑定的诊断轮将原生页面置前并点击输入区，两个账号均发出提示，八项通过。从空数据库及空沙盒开始，用包含相同交互的候选脚本完整复跑。脚本 SHA-256 为 `4b69594272ba18b3a863802373af54224acdb849f49ba06651d45fdbb610986e`，实际 Server 镜像 ID 为 `sha256:f1ee6d2cfd4667ba79915c4805885868d279303fe383f8f1b65314ac3be541d6`。本轮未定位上游 DSH 的内部原因。
+
+### 核准 MVP 八项断言
+
+2026-12-11 17:03:09–17:04:22（北京时间），受信 HTTPS Chromium 从空白分配开始，`scenario: BEN-A01`、`mode: isolated`、`result: passed`。
+
+| 断言                 | 现场结果                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 未获准账号           | Keycloak 表单认证后 Bento 回调 403，门户概览和打开请求被拒。数据库仅出现两位受邀成员的 Workspace 与会话，沙盒侧仅有其对应资源。       |
+| 两位受邀成员首次打开 | 各打开独立 Workspace，原生 DSH WebSocket 均返回 101。                                                                                 |
+| 绑定归属             | 两个 Workspace、两个 RWOP PVC、两个 HostPath CSI PV、两个 DSH Pod 的标识各自独立，浏览器观察与 PostgreSQL 持久绑定及沙盒对象一致。    |
+| Alice 对话           | 原生界面提交后显示本轮流式夹具标记，WebSocket 观测到 62 帧。                                                                          |
+| Bob 对话             | 原生界面提交后显示独立流式标记，WebSocket 观测到 62 帧。                                                                              |
+| 跨账号访问           | 入口申请、状态查询和票据重放均为 404。入口申请与查询同不存在资源的响应一致，跨账号 WebSocket 握手被拒。Bob 自己的状态查询仍返回 200。 |
+| 登出和邻居连接       | Alice 登出 303，旧门户会话和应用访问 401，未兑换票据 404。原活动连接在 83 ms 关闭，Bob 应用返回 200 且原连接保持。                    |
+| 重登                 | Alice 重登建立新 WebSocket 101。两账号各自的 Workspace、PVC、PV 和 Pod UID 与第一次打开一致。                                         |
+
+平台实际 Bento Pod 使用受信 HTTPS 和 `bento-provider` 短期身份访问沙盒 API，可创建 Sandbox，读取 Secret 及在其他命名空间列出 Pod 均被拒。平台 Pod 到两个 DSH 私网地址的 TCP 记录与数据库中的 Gateway 目标相符。绑定观察使用独立只读身份，数据库读回以只读事务及 `a01_reader` 角色执行。两次重置均删除了上一轮 Sandbox 和 PVC，并等到 PV 消失后才开始下一轮。
+
+原件位于 server-007 的 `/home/ser-zj/bento-dev/bento-l4/a01-fa6acc7/`。在该目录执行 `sha256sum -c evidence/SHA256SUMS --quiet` 已通过。清单包括失败轮、成功轮、双集群清单、数据库绑定、实际运行及入口配置和重置记录。
+
+| 原件                            | SHA-256                                                            |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `evidence/SHA256SUMS`           | `c95db51d3dcd2f873a5ae52b6e49f8c7862447359ab24317d3ac448a0980f9a6` |
+| `evidence/c80e403-focused.json` | `691ca9bf06a8ac1529476c7d3bf973ae1f6b0ee418b3e9e5420aa34ebed087b1` |
+| `evidence/binding-match.txt`    | `70c21dce6ef3bc439f5dab84afc4d8dd1a62dae7dcf99b72d9ece6cbe2d1c2e0` |
+| `evidence/after-db.txt`         | `fee5d711b6cc7d37b2c425423002af261f05ab5f6d863a74e8952b1406ab0139` |
+
+BEN-A01 在核准的 server-007 MVP 环境通过。组织生产 OIDC、生产入口与私网权限、生产 CSI 及真实模型仍需按各自范围复验。最终资源清理回读路径为同一目录的 `evidence/cleanup.log`。
 
 ## BEN-A01 隔离双集群与浏览器取证
 
