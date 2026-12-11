@@ -41,6 +41,36 @@
 
 2026-12-09 的首次验证覆盖相同大小、容量、在途和重名限制。该次缺少可核对的扩展构建提交和镜像摘要。上面的新验证保留完整的构建和浏览器证据。目标 CSI、核准部署及生产配额配置仍待联合验收。
 
+## 主干非默认档位复验
+
+2026-12-11，Bento C 在 `53c8c5b8ca40a28fcebd0796e093f380c82da62e` 上用独立 Docker 网络、空白绑定目录、独立 DSH Home 和回环 HTTPS 入口复验。测试值为单文件 **524288 字节**、Workspace **2097152 字节**、同时 **1 个**。运行原生 DSH `0.2.2-rc.5`、Linux arm64 Node.js `24.19.0`、Chromium `160.0.8195.19`、Playwright Core `1.61.1`。镜像 OCI 索引为 `sha256:64a8a852d303113eb71fc9b1212286ba11ed01846a8eb66e67afc56818c5b277`，arm64 清单为 `sha256:56463de45ddb31c287d7e56d6007cfbe5c3b54a529d170383b04ea5f14c4ae6d`。
+
+### 配置与执行路径
+
+配置接入已由 [PR #97](https://github.com/thundax-lyp/bento/pull/97) 合入主干（配置提交 `f1dcf46957bda78ead178889dd74207362e77226`）。YAML 的 `pdf_max_bytes`、`pdf_workspace_quota_bytes` 映射到对应的 Server 环境变量。Server 校验取值后交给 Kubernetes Provider，在创建 Pod 模板时注入两个变量。已运行的 Pod 使用原启动配置。门户签发环境入口，Gateway 兑换后转发已授权的 DSH 请求。原生插件通过 `GET /api/bento/workspace-pdf/limits` 获取并展示限额，由沙盒扩展的 POST 处理器执行大小、Workspace 逻辑字节配额和单在途限制。 [配置示例](../../../config/bento.test.example.yaml) · [Server 装配](../../../apps/bento-server/internal/server/server.go) · [Pod 注入](../../../apps/bento-server/internal/environment/kubernetes.go) · [接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md#dsh-web-导入边界) · [扩展](../../../deploy/images/dsh/pdf-import/host.mjs)
+
+### 浏览器与卷回读结果
+
+| 场景           | 实测结果                                                                                                                                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 显示与精确边界 | 界面显示「单文件 512 KiB · Workspace 2 MiB · 同时 1 个」。选择 524288 字节的有效 PDF 得到 201，界面确认保存至 `/workspace/boundary.pdf`。回执与卷上 SHA-256 均为 `f5c3333effc2a20c910c36d49adaf14f5631b7006a7084943439732931db8b26`。                  |
+| 超一字节       | 选择 524289 字节的 PDF 后提示「该 PDF 超出单文件导入上限」，未发送上传请求。同一会话直接提交得到 413 `file_too_large`。                                                                                                                                |
+| 配额前后       | 以已保存 PDF 填至 2097151 字节后，从原生控件选择 594 字节 PDF，得到 507 `workspace_quota_exceeded`，页面给出 2097152 字节上限。卷上前后均为 6 个文件、2097151 字节、剩余 1 字节。清单、大小与各文件 SHA-256 相同，无导入暂存，最终 `inFlight: false`。 |
+| 在途和重名     | 暂停首笔请求时读取到 `inFlight: true`，第二笔得到 409 `import_in_progress`，放行后恢复空闲。不同内容同名得到 409 `file_exists`，原件保留，改名后成功保存。                                                                                             |
+
+### 非默认档位复跑
+
+按上节的独立镜像、绑定目录、启动令牌和证书方式准备环境。代理保留原请求 Host，支持 WebSocket Upgrade 并逐段转发请求体。测试 Pod 或独立容器的启动环境设为 `BENTO_PDF_MAX_BYTES=524288`、`BENTO_PDF_WORKSPACE_QUOTA_BYTES=2097152`。使用全新的卷和证据路径。浏览器进入 DSH 后，脚本会在需要时先选择 `Default workspace`。
+
+```sh
+BENTO_A02_EXPECT_PDF_MAX_BYTES=524288 BENTO_A02_EXPECT_PDF_WORKSPACE_QUOTA_BYTES=2097152 \
+  node scripts/acceptance/ben-a02-limits.mjs <workspace-mount> <new-evidence.json> <playwright-module>
+node --test deploy/images/dsh/pdf-import/host.test.mjs
+npm run check
+```
+
+本次浏览器从原生 DSH HTTPS 入口启动，容器直接注入配置。Kubernetes 参数传递依据主干实现及配置回归。同一 Bento 基线另用 [BEN-01-03 入口](../../../scripts/acceptance/ben-01-03.mjs) 复跑 [BEN-12-03](BEN-12-03-PDF-CONCURRENCY-VERIFICATION.md)，由 Docker 测试 Provider 注入 8 MiB／32 MiB，PostgreSQL 17.11。首次等待 DSH 导入控件超时，复跑经门户 OIDC、Gateway 和 Chromium 通过，用时 61.46 秒（Go race）。实测 8388609 字节返回 413，配额拒绝前后 Alice 用量 33554053 字节，Bob 的两个 8388608 字节导入成功，中断后无暂存且可重投。扩展回归 14 项与 `npm run check` 均通过。512 KiB／2 MiB 档位仍待在同一 Kubernetes 部署从 Server 配置经新 Pod 到门户联合复验。目标 Ingress、CSI 及核准档位仍待验收。
+
 ## 历史验收记录
 
 - **BEN-A02 小规模导入边界**。核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。 隔离 HTTPS 验证大小、重名改名和额度拒绝，server-007 经原 HTTPS 入口复核暂停首笔时第二笔被拒，终态以文件盘点为准。核准目标的入口流式转发、CSI 与配额配置仍待验。
