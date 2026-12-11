@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
 const destructionPath = "/api/v1/ops/workspaces/{workspaceId}/destroy"
@@ -108,9 +109,10 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
 
 	// The unique confirmation reference consumes the confirmation. The unique
 	// Workspace reference is the persistent lock used by lifecycle entry points.
-	err = tx.QueryRowContext(ctx, `INSERT INTO workspace_destruction_operation
- (workspace_id, confirmation_id, actor_id, idempotency_key, reason)
- SELECT w.workspace_id, d.confirmation_id, $3, $4, $5
+	var stopped environment.StopTarget
+	err = tx.QueryRowContext(ctx, `WITH eligible AS (
+ SELECT w.workspace_id, d.confirmation_id, c.operation_id, w.member_id, w.allocation_key,
+ w.template, w.instance, w.version, w.volume
  FROM default_workspace w
  JOIN workspace_destruction_confirmation d USING (workspace_id)
  JOIN workspace_destruction_request r ON r.request_id = d.request_id
@@ -126,13 +128,28 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
    = (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume)
  AND NOT EXISTS (SELECT 1 FROM workspace_reopen_operation p WHERE p.workspace_id = w.workspace_id
  AND p.status = 'pending_confirmation')
- RETURNING operation_id`, lockedID, input.ConfirmationID, actor.MemberID, key, input.Reason,
-		destructionOnlineScope, destructionBackupPolicy).Scan(&result.ID)
+ ), accepted AS (
+ INSERT INTO workspace_destruction_operation (workspace_id, confirmation_id, actor_id, idempotency_key, reason)
+ SELECT workspace_id, confirmation_id, $3, $4, $5 FROM eligible RETURNING operation_id
+ )
+ SELECT accepted.operation_id, eligible.operation_id, workspace_id, member_id, allocation_key,
+ template, instance, version, volume FROM accepted CROSS JOIN eligible`, lockedID, input.ConfirmationID,
+		actor.MemberID, key, input.Reason, destructionOnlineScope, destructionBackupPolicy).
+		Scan(&result.ID, &stopped.OperationID, &stopped.WorkspaceID, &stopped.MemberID, &stopped.Key,
+			&stopped.Template, &stopped.Instance, &stopped.BindingVersion, &stopped.Volume)
 	if missing(err) {
 		return result, errDestructionConflict
 	}
 	if err != nil {
 		return result, err
+	}
+	// Roll back the tentative lock if the recorded confirmation no longer matches
+	// actual storage. The worker independently resolves and rechecks the original
+	// binding because Kubernetes objects may change after admission.
+	if s.Destroyer != nil {
+		if _, err := s.Destroyer.PrepareDestruction(ctx, stopped, result.ID); err != nil {
+			return result, errDestructionConflict
+		}
 	}
 	return result, tx.Commit()
 }

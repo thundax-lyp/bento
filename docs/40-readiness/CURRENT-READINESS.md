@@ -212,7 +212,7 @@ BEN-09-02 已在本机隔离 PostgreSQL 17 上复验。Bento Server 的真实 HT
 | 子场景编号 | 验收场景           | 对应批次                      | 开发状态 | 验收状态 |
 | ---------- | ------------------ | ----------------------------- | -------- | -------- |
 | BEN-10-01  | 正常销毁           | A03（正常销毁） / P03         | 部分实现 | 受阻     |
-| BEN-10-02  | 越权或目标变更     | A03（角色拒绝） / P03（全量） | 部分实现 | 受阻     |
+| BEN-10-02  | 越权或目标变更     | A03（角色拒绝） / P03（全量） | 已实现   | 受阻     |
 | BEN-10-03  | 活动写入或停止未知 | P03                           | 部分实现 | 受阻     |
 | BEN-10-04  | 删除超时或局部完成 | P03                           | 部分实现 | 受阻     |
 | BEN-10-05  | 备份仍在保留期     | P03                           | 待实现   | 受阻     |
@@ -222,6 +222,8 @@ BEN-09-02 已在本机隔离 PostgreSQL 17 上复验。Bento Server 的真实 HT
 2026-12-09，基于 `8338168` 的 [删除对账测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在隔离 K3s v1.34.1 与 CSI HostPath v1.17.1 通过。TLS 代理分别在请求转发前和收到真实 Kubernetes DELETE 成功响应后断开，重试保持原操作和 UID，删除中及对象消失后未再发起 DELETE。原 PVC/PV 消失但后端观测超时时保持待确认。原数据目录缺失和 CSI DeleteVolume 成功分别确认在线删除和存储资源回收。同名新卷与第二账号文件保留。模拟计量证据验证重复对账的容量去重键一致，实际入账、容量计量、备份和目标环境待验。
 
 2026-12-09，基于 `ef319c6` 的 [原卷回收回执测试](../../apps/bento-server/internal/environment/destruction_integration_test.go)在隔离 K3s v1.34.1 和 CSI HostPath v1.17.1 通过。按原销毁操作的证据起点、PV UID 和 CSI VolumeHandle 核对实际删除事件与成功的 DeleteVolume 响应。缺失、迟到或错卷的回执保持待确认，同一真实回执重投得到相同去重键。在线目录移除与 CSI 资源回收已分别确认。HostPath 的 GetCapacity 提供配置上限或按存储类型汇总的模拟容量，无法测定原卷释放的实际容量，平台容量继续待确认。目标驱动、账务入账和备份待验。[HostPath v1.17.1 实现](https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.17.1/pkg/hostpath/controllerserver.go#L356-L385)
+
+2026-12-11，BEN-10-02 在 B 线独立服务器上通过签名 OIDC、Bento HTTPS、PostgreSQL 与 K3s／CSI 联验。普通成员和过期确认无权锁定。受理前换卷返回 `409` 且无锁，工作器固定原卷后再次遇到同名替换时仍保持原操作待确认。审计无工作器 PVC DELETE，原卷、替换卷及邻居数据均可读。核准目标拓扑仍待验证。 [BEN-10-02 联验证据](evidence/BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md)
 
 ### BEN-11 生产运行与恢复
 
