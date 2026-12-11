@@ -16,6 +16,8 @@ const dbPassword = randomBytes(24).toString("hex");
 const docker = (...args) => execFileSync("docker", args, { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
 try {
     execFileSync("docker", ["build", "--tag", image, "deploy/images/dsh"], { stdio: "inherit" });
+    const imageID = docker("image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image);
+    console.log("Native DSH image:", imageID);
     // The disposable test database listens on loopback and has no persistent volume.
     docker("run", "--detach", "--name", db, "--publish", "127.0.0.1::5432",
         "--tmpfs", "/var/lib/postgresql/data", "--env", "POSTGRES_PASSWORD=" + dbPassword, "postgres:17");
