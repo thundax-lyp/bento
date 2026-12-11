@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 
 import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from './ben-a03-destruction.mjs';
 
+import { verifyExitRetrieval } from './ben-a03-retrieval.mjs';
+
 const execute = promisify(execFile);
 
 export async function runDispositionExit({
@@ -163,7 +165,13 @@ export async function runOperationsExit({
         destructionFlow({ portal, status, check, timeout });
     check(config.isolated === true && typeof memberId === 'string' && memberId.trim() &&
         typeof pdf === 'string' && pdf, 'Use an isolated deployment and a dedicated exit member and PDF');
+    const retrieval = config.operationsExit?.retrieval;
     const commands = [fenceCommand, retainedFileCommand];
+    if (retrieval) {
+        check(!destruction && typeof retrieval.actorId === 'string' && retrieval.actorId.trim(),
+            'Use the dedicated exit and retrieval scenario with an expected operator');
+        commands.push(retrieval.auditCommand);
+    }
     if (destruction) commands.push(destructionAuditCommand);
     for (const command of commands) {
         check(Array.isArray(command) && command.length > 0 && command.every(arg => typeof arg === 'string' && arg),
@@ -306,7 +314,7 @@ export async function runOperationsExit({
         return { operationId, closeOperationId, driver, volumeHandle, nodeUid, source, requestedAt, storageObservedAt, observedAt };
     });
 
-    await step('operator refreshes the same operation and sees Workspace retention', async () => {
+    const exit = await step('operator refreshes the same operation and sees Workspace retention', async () => {
         const refresh = page.getByRole('button', { name: '更新退出结果' });
         const deadline = Date.now() + timeout;
         let retained;
@@ -331,7 +339,7 @@ export async function runOperationsExit({
             'Original Workspace did not reach retention after confirmed release');
         await page.getByText('退出已完成', { exact: true }).waitFor();
         const details = page.locator('#exit-details');
-        for (const value of [operationId, '已确认', '保留中', '组织工单']) {
+        for (const value of [operationId, '已确认', '保留中', '组织工单', retained.retainUntil]) {
             await details.getByText(value, { exact: true }).waitFor();
         }
         return { operationId, state: retained.workspaceState, retainUntil: retained.retainUntil };
@@ -348,6 +356,13 @@ export async function runOperationsExit({
             'Original volume did not contain all three native DSH artifacts');
         return { workspaceId, pvcUid, pvUid, bytes: proof.bytes, sha256: proof.sha256, readOnly: true, dsh: proof.dsh };
     });
+
+    if (retrieval) {
+        await verifyExitRetrieval({
+            page, member: bob.context, portal, original, source, exit, release, actorId: retrieval.actorId,
+            audit: workspaceId => observe(retrieval.auditCommand, workspaceId), step, status, check, timeout,
+        });
+    }
 
     if (destruction) {
         const destroyed = await step('operator confirms original Workspace and reads the completed destruction', () =>
