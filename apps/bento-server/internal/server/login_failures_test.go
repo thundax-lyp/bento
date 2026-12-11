@@ -1,7 +1,8 @@
-package main
+package server
 
 import (
 	"database/sql"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -68,10 +69,10 @@ func TestPortalLoginFailures(t *testing.T) {
 	portal := httptest.NewUnstartedServer(nil)
 	t.Cleanup(portal.Close)
 	host := portal.Listener.Addr().String()
-	cfg := config{
-		origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members:   map[auth.Identity]string{{Issuer: idp.URL, Subject: subject}: member},
-		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+	cfg := config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members:   map[auth.Identity]string{{Issuer: idp.URL, Subject: subject}: member},
+		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 	}
 	handler, err := serverHandler(t.Context(), cfg, &workspace.Service{DB: db, Provider: provider, Template: "test"})
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -159,8 +160,8 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 func (s Service) RunReopenOperations(ctx context.Context) {
 	provider, ok := s.Provider.(environment.ReopenProvider)
 	if ok {
-		runOperationWorker(ctx, func(ctx context.Context) error {
-			return s.advanceReopen(ctx, provider, 20*time.Second)
+		s.runOperationWorker(ctx, func(ctx context.Context) error {
+			return s.advanceReopen(ctx, provider, s.Timeouts.Get(config.Reopen))
 		})
 	}
 }
@@ -222,7 +223,7 @@ func (s Service) advanceReopen(ctx context.Context, provider environment.ReopenP
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE workspace_reopen_operation
- SET status = $2, next_attempt_at = clock_timestamp() + interval '5 seconds' WHERE operation_id = $1`, target.OperationID, status)
+ SET status = $2, next_attempt_at = clock_timestamp() + $3 * interval '1 millisecond' WHERE operation_id = $1`, target.OperationID, status, s.Timeouts.Get(config.OperationRetry).Milliseconds())
 	if err != nil {
 		return err
 	}

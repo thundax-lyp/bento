@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const (
@@ -65,7 +67,7 @@ func (r KubernetesRetrier) Retrieve(ctx context.Context, target RetrievalTarget,
 	target.RetainUntil = target.RetainUntil.UTC()
 	ctx, cancel := context.WithDeadline(ctx, target.RetainUntil)
 	defer cancel()
-	ctx, timeout := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, timeout := context.WithTimeout(ctx, r.Runner.Timeouts.Get(config.RetrievalExecute))
 	defer timeout()
 	claim, err := r.verifyRetrieval(ctx, target)
 	if err != nil {
@@ -86,10 +88,10 @@ func (r KubernetesRetrier) Retrieve(ctx context.Context, target RetrievalTarget,
 		result.Cleanup = "not_started"
 		return result, errors.New("retrieval window expired before job creation")
 	}
-	spec := retrievalJob(claim, r.Image, labels, seconds)
+	spec := retrievalJob(claim, r.Image, labels, seconds, int(r.Runner.Timeouts.Get(config.RetrievalJobTTL).Seconds()))
 	createErr := r.Runner.create(ctx, "batch/v1", "Job", name, labels, spec)
 	// Reconcile a lost create response with the exact operation's job.
-	reconcile, cancelReconcile := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	reconcile, cancelReconcile := context.WithTimeout(context.WithoutCancel(ctx), r.Runner.Timeouts.Get(config.RetrievalReconcile))
 	job, lookupErr := r.Runner.get(reconcile, "job", name)
 	cancelReconcile()
 	if lookupErr != nil {
@@ -164,9 +166,9 @@ func (r KubernetesRetrier) CleanRetrieval(ctx context.Context, target RetrievalT
 	return "", nil
 }
 
-func retrievalJob(claim, image string, labels map[string]string, seconds int) object {
+func retrievalJob(claim, image string, labels map[string]string, seconds, ttl int) object {
 	return object{
-		"backoffLimit": 0, "activeDeadlineSeconds": seconds, "ttlSecondsAfterFinished": 30,
+		"backoffLimit": 0, "activeDeadlineSeconds": seconds, "ttlSecondsAfterFinished": ttl,
 		"template": object{"metadata": object{"labels": labels}, "spec": object{
 			"automountServiceAccountToken": false, "restartPolicy": "Never", "terminationGracePeriodSeconds": 5,
 			"securityContext": object{"seccompProfile": object{"type": "RuntimeDefault"}},
@@ -239,7 +241,7 @@ func (k Kubernetes) retrievalPods(ctx context.Context, uid string) ([]fields, er
 }
 
 func (r KubernetesRetrier) waitReader(ctx context.Context, claim, uid, digest string) (fields, error) {
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(r.Runner.Timeouts.Get(config.RetrievalPoll))
 	defer ticker.Stop()
 	for {
 		pods, err := r.Runner.retrievalPods(ctx, uid)
@@ -285,12 +287,12 @@ func readerMount(pod fields, claim, image string) bool {
 }
 
 func (k Kubernetes) cleanRetrieval(ctx context.Context, name, uid string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), k.Timeouts.Get(config.RetrievalCleanup))
 	defer cancel()
 	path := "/apis/batch/v1/namespaces/" + url.PathEscape(k.Namespace) + "/jobs/" + name
 	options, _ := json.Marshal(object{"preconditions": object{"uid": uid}, "propagationPolicy": "Foreground"})
 	_, _ = k.run(ctx, options, "delete", "--raw", path, "-f", "-")
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(k.Timeouts.Get(config.RetrievalPoll))
 	defer ticker.Stop()
 	for {
 		job, err := k.run(ctx, nil, "get", "job", name, "--ignore-not-found", "-o", "name")

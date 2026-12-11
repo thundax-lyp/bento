@@ -405,3 +405,75 @@ func TestCloseMemberCancelsEveryLoginSession(t *testing.T) {
 		t.Fatal("exit must close every session of the exiting member and leave the other member connected")
 	}
 }
+
+type gatewayRoundTrip func(*http.Request) (*http.Response, error)
+
+func (fn gatewayRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
+}
+
+func TestGatewayTiming(t *testing.T) {
+	const host = "a.apps.bento.example"
+	store := &memoryStore{}
+	timing := Timing{TicketTTL: 13 * time.Second, SessionTTL: 24 * time.Second, ExchangeTimeout: 3 * time.Second}
+	g := &Gateway{
+		Timing: timing, Store: store, PortalOrigin: "https://bento.example",
+		Identity: func(*http.Request) (Identity, bool) { return Identity{"alice", "login"}, true },
+		Active:   func(context.Context, Identity) bool { return true },
+		Ready: func(context.Context, string, string) (Binding, bool) {
+			return Binding{host, "instance", "1", "http://backend.test", "bootstrap"}, true
+		},
+	}
+	var exchangeStart time.Time
+	g.Transport = gatewayRoundTrip(func(r *http.Request) (*http.Response, error) {
+		deadline, ok := r.Context().Deadline()
+		if !ok || deadline.Before(exchangeStart.Add(timing.ExchangeTimeout)) ||
+			deadline.After(time.Now().Add(timing.ExchangeTimeout)) {
+			t.Fatalf("unexpected exchange deadline: %v", deadline)
+		}
+		return &http.Response{StatusCode: http.StatusSeeOther, Header: http.Header{
+			"Location": {"./"}, "Set-Cookie": {"dsh-auth-fixture=native; Path=/"},
+		}, Body: http.NoBody}, nil
+	})
+	checkGrant := func(ticket bool, key string, from time.Time, ttl time.Duration) {
+		t.Helper()
+		raw, ok := store.values.Load(memoryKey{ticket, host, key})
+		if !ok {
+			t.Fatal("missing persisted grant")
+		}
+		expiry := raw.(grant).expires
+		if expiry.Before(from.Add(ttl)) || expiry.After(time.Now().Add(ttl)) {
+			t.Fatalf("unexpected grant expiry: %v", expiry)
+		}
+	}
+	req := httptest.NewRequest("POST", g.PortalOrigin+"/api/v1/workspaces/workspace/access", nil)
+	req.SetPathValue("workspaceId", "workspace")
+	req.Header.Set("Origin", g.PortalOrigin)
+	start := time.Now()
+	access := httptest.NewRecorder()
+	g.Access(access, req)
+	var response struct{ EntryURL string }
+	if err := json.Unmarshal(access.Body.Bytes(), &response); access.Code != 200 || err != nil {
+		t.Fatalf("access failed: %d (%v)", access.Code, err)
+	}
+	entryURL, err := url.Parse(response.EntryURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := httptest.NewRequest("GET", entryURL.RequestURI(), nil)
+	entry.Host = entryURL.Host
+	checkGrant(true, entry.URL.Query().Get("ticket"), start, timing.TicketTTL)
+	exchangeStart = time.Now()
+	exchange := httptest.NewRecorder()
+	g.ServeHTTP(exchange, entry)
+	if exchange.Code != 303 {
+		t.Fatalf("exchange failed: %d", exchange.Code)
+	}
+	for _, cookie := range exchange.Result().Cookies() {
+		if cookie.Name == sessionCookie {
+			checkGrant(false, cookie.Value, exchangeStart, timing.SessionTTL)
+			return
+		}
+	}
+	t.Fatal("missing environment session cookie")
+}

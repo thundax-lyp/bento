@@ -8,25 +8,23 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"golang.org/x/oauth2"
 )
 
 const (
 	loginCookie         = "__Host-bento-login"
 	sessionCookie       = "__Host-bento-session"
-	loginTTL            = 5 * time.Minute
-	sessionTTL          = 8 * time.Hour
 	identityUnavailable = "Identity service unavailable. Start a new login and try again."
-	identityTimeout     = 10 * time.Second
 )
 
-type Identity struct{ Issuer, Subject string }
+type Identity = config.Identity
 type Session struct{ MemberID, SessionID string }
 
 type Auth struct {
+	Timeouts  config.Timing
 	oauth     oauth2.Config
 	verify    func(context.Context, string) (*oidc.IDToken, error)
 	origin    string
@@ -40,7 +38,11 @@ type Auth struct {
 // without a trailing slash. members contains only preapproved identities.
 // onRevoked runs synchronously after PostgreSQL confirms revocation. Wire it to
 // the Gateway's CloseSession on the same replica.
-func New(ctx context.Context, issuer, clientID, secret, origin string, members map[Identity]string, db *sql.DB, onRevoked func(Session)) (*Auth, error) {
+func New(ctx context.Context, issuer, clientID, secret, origin string, members map[Identity]string, db *sql.DB, onRevoked func(Session), timings ...config.Timing) (*Auth, error) {
+	var timeouts config.Timing
+	if len(timings) > 0 {
+		timeouts = timings[0]
+	}
 	public, err := url.Parse(origin)
 	if err != nil || public.Host == "" || origin != "https://"+public.Host || db == nil || clientID == "" {
 		return nil, errors.New("auth requires an HTTPS portal origin, a database and an OIDC client ID")
@@ -49,7 +51,7 @@ func New(ctx context.Context, issuer, clientID, secret, origin string, members m
 	if err != nil {
 		return nil, err
 	}
-	verify, err := newTokenVerifier(ctx, provider, issuer, clientID)
+	verify, err := newTokenVerifier(ctx, provider, issuer, clientID, timeouts.Get(config.OIDCRequest))
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +62,7 @@ func New(ctx context.Context, issuer, clientID, secret, origin string, members m
 		oauth:  oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: provider.Endpoint(), RedirectURL: origin + "/auth/callback", Scopes: []string{oidc.ScopeOpenID}},
 		verify: verify,
 		origin: origin, issuer: issuer, members: maps.Clone(members),
-		db: db, onRevoked: onRevoked,
+		db: db, onRevoked: onRevoked, Timeouts: timeouts,
 	}, nil
 }
 
@@ -81,7 +83,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Login unavailable. Start a new login and try again.", http.StatusServiceUnavailable)
 		return
 	}
-	setCookie(w, loginCookie, state, int(loginTTL.Seconds()))
+	setCookie(w, loginCookie, state, int(a.Timeouts.Get(config.OIDCState).Seconds()))
 	http.Redirect(w, r, a.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusSeeOther)
 }
 
@@ -118,7 +120,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid login callback", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), a.Timeouts.Get(config.OIDCRequest))
 	defer cancel()
 	token, err := a.oauth.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
@@ -141,7 +143,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid identity token", http.StatusUnauthorized)
 		return
 	}
-	identity := Identity{id.Issuer, id.Subject}
+	identity := Identity{Issuer: id.Issuer, Subject: id.Subject}
 	member, directoryOnly, err := lookupMemberBinding(ctx, a.db, identity)
 	if err != nil {
 		http.Error(w, "Member lookup unavailable", http.StatusServiceUnavailable)
@@ -160,7 +162,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Session unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	setCookie(w, sessionCookie, sessionToken, int(sessionTTL.Seconds()))
+	setCookie(w, sessionCookie, sessionToken, int(a.Timeouts.Get(config.PortalSession).Seconds()))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

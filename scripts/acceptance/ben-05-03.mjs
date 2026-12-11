@@ -30,7 +30,7 @@ try {
             await delay(250);
         }
     }
-    execFileSync("go", ["-C", "apps/bento-server", "test", "-count=1", "-v", "-run", "^TestPDFWriteFailureBrowser$"], {
+    execFileSync("go", ["-C", "apps/bento-server", "test", "-count=1", "-v", "-run", "^TestPDFWriteFailureBrowser$", "./internal/server"], {
         env: {
             ...process.env,
             BENTO_AUTH_TEST_DATABASE_URL: "postgres://postgres@" + address + "/postgres?sslmode=disable",

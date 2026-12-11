@@ -4,14 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
 func (s Service) RunDestructionOperations(ctx context.Context) {
 	if s.Destroyer != nil {
-		runOperationWorker(ctx, s.advanceDestruction)
+		s.runOperationWorker(ctx, s.advanceDestruction)
 	}
 }
 
@@ -55,14 +55,14 @@ func (s Service) advanceDestruction(ctx context.Context) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE workspace_destruction_operation
- SET next_attempt_at = clock_timestamp() + interval '5 seconds' WHERE operation_id = $1`, id); err != nil {
+ SET next_attempt_at = clock_timestamp() + $2 * interval '1 millisecond' WHERE operation_id = $1`, id, s.Timeouts.Get(config.OperationRetry).Milliseconds()); err != nil {
 		return err
 	}
 	if !eligible || !drained {
 		return tx.Commit()
 	}
 
-	attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+	attempt, cancel := context.WithTimeout(ctx, s.Timeouts.Get(config.DestructionExecute))
 	defer cancel()
 	if len(pinned) == 0 {
 		binding, err := s.Destroyer.PrepareDestruction(attempt, stopped, id)

@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -13,17 +14,17 @@ import (
 func (s Service) RunCloseOperations(ctx context.Context) {
 	provider, ok := s.Provider.(environment.StopProvider)
 	if ok {
-		runOperationWorker(ctx, func(ctx context.Context) error {
-			return s.advanceClose(ctx, provider, 20*time.Second)
+		s.runOperationWorker(ctx, func(ctx context.Context) error {
+			return s.advanceClose(ctx, provider, s.Timeouts.Get(config.Close))
 		})
 	}
 }
 
-func runOperationWorker(ctx context.Context, advance func(context.Context) error) {
-	ticker := time.NewTicker(time.Second)
+func (s Service) runOperationWorker(ctx context.Context, advance func(context.Context) error) {
+	ticker := time.NewTicker(s.Timeouts.Get(config.OperationInterval))
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		attempt, cancel := context.WithTimeout(ctx, 25*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, s.Timeouts.Get(config.OperationCycle))
 		err := advance(attempt)
 		cancel()
 		if err != nil && ctx.Err() == nil {
@@ -135,7 +136,7 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 	_, err = tx.ExecContext(ctx, `UPDATE workspace_close_operation
  SET status = $2,
  write_release_confirmed_at = CASE WHEN $2 = 'succeeded' THEN clock_timestamp() END,
- next_attempt_at = clock_timestamp() + interval '5 seconds' WHERE operation_id = $1`, target.OperationID, status)
+ next_attempt_at = clock_timestamp() + $3 * interval '1 millisecond' WHERE operation_id = $1`, target.OperationID, status, s.Timeouts.Get(config.OperationRetry).Milliseconds())
 	if err != nil {
 		return err
 	}

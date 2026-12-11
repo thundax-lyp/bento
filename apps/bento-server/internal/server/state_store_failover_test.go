@@ -1,10 +1,11 @@
-package main
+package server
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net"
 	"net/http"
@@ -124,13 +125,13 @@ func testStateStoreFailover(t *testing.T, bin string, committed bool) {
 	t.Cleanup(portal.Close)
 	host := portal.Listener.Addr().String()
 	origin := "https://" + host
-	cfg := config{
-		origin: origin, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members: map[auth.Identity]string{
+	cfg := config.Config{
+		Origin: origin, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members: map[auth.Identity]string{
 			{Issuer: idp.URL, Subject: "control"}: "control",
 			{Issuer: idp.URL, Subject: "fault"}:   "fault",
 		},
-		kubernetes: environment.Kubernetes{AppDomain: "env.test"},
+		Kubernetes: config.Kubernetes{AppDomain: "env.test"},
 	}
 	handler, err := serverHandler(ctx, cfg, &workspace.Service{DB: appDB, Provider: provider, Template: "test"})
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const destructionConfirmationsPath = "/api/v1/ops/workspaces/{workspaceId}/destruction-confirmations"
@@ -93,10 +94,10 @@ func (s Service) confirmDestruction(ctx context.Context, actor auth.Session, wor
  INSERT INTO workspace_destruction_confirmation
  (request_id, workspace_id, member_id, actor_id, allocation_key, template, instance, binding_version, volume,
   scope, backup_policy, created_at, expires_at)
- SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, confirmed_at, confirmed_at + interval '5 minutes'
+ SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, confirmed_at, confirmed_at + $12 * interval '1 millisecond'
  FROM timestamp RETURNING confirmation_id, expires_at`,
 		input.RequestID, workspace, input.MemberID, actor.MemberID, binding.Key, binding.Template,
-		binding.instance.String, binding.version.String, binding.volume.String, input.Scope, input.BackupPolicy).
+		binding.instance.String, binding.version.String, binding.volume.String, input.Scope, input.BackupPolicy, s.Timeouts.Get(config.DestructionConfirmTTL).Milliseconds()).
 		Scan(&result.ID, &result.ExpiresAt)
 	if err != nil {
 		return result, err
@@ -131,7 +132,7 @@ func (s Service) destructionConfirmationHandler(w http.ResponseWriter, r *http.R
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), s.Timeouts.Get(config.DestructionRequest))
 	defer cancel()
 	result, err := s.confirmDestruction(ctx, actor, workspace, input)
 	switch {

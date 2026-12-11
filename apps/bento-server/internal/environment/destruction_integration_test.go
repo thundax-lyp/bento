@@ -131,7 +131,7 @@ done`)
 	reject(d, target)
 	run("delete", "pod", "reader")
 	// An in-flight reader may exist as a Job before Kubernetes creates its Pod.
-	spec := retrievalJob(claim, k.Image, map[string]string{retrievalLabel: "test-reader"}, 120)
+	spec := retrievalJob(claim, k.Image, map[string]string{retrievalLabel: "test-reader"}, 120, 30)
 	spec["suspend"] = true
 	if err := k.create(ctx, "batch/v1", "Job", "delayed-reader", nil, spec); err != nil {
 		t.Fatal(err)

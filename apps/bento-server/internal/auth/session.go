@@ -8,9 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/lib/pq"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 //go:embed schema.sql
@@ -51,7 +51,7 @@ func (a *Auth) readSession(ctx context.Context, id string) (Session, error) {
 	if id == "" {
 		return Session{}, sql.ErrNoRows
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, a.Timeouts.Get(config.AuthQuery))
 	defer cancel()
 	var member string
 	err := a.db.QueryRowContext(ctx, "SELECT member_id "+activeSessions+" AND session_id = $1", id).Scan(&member)
@@ -82,7 +82,7 @@ func ActiveSessions(ctx context.Context, db *sql.DB, ids []string) (map[string]s
 // replaceSession revokes the browser's previous session and optionally issues
 // a new one in the same transaction. An empty next session is logout.
 func (a *Auth) replaceSession(ctx context.Context, previous string, next Session) error {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, a.Timeouts.Get(config.AuthQuery))
 	defer cancel()
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -104,7 +104,7 @@ func (a *Auth) replaceSession(ctx context.Context, previous string, next Session
 	}
 	if next.SessionID != "" {
 		_, err = tx.ExecContext(ctx, `INSERT INTO bento_login_sessions (session_id, member_id, expires_at)
-			VALUES ($1, $2, now() + $3 * interval '1 second')`, next.SessionID, next.MemberID, int64(sessionTTL.Seconds()))
+			VALUES ($1, $2, now() + $3 * interval '1 second')`, next.SessionID, next.MemberID, int64(a.Timeouts.Get(config.PortalSession).Seconds()))
 		if err != nil {
 			return err
 		}

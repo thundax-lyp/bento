@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -79,7 +80,7 @@ func (s Service) claimRetrievalHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	op := r.PathValue("operationId")
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), s.Timeouts.Get(config.RetrievalRequest))
 	defer cancel()
 	// Reserve the key durably before any bytes can leave the server. If the
 	// process dies, this attempt stays unconfirmed and cannot replay the file.
@@ -261,7 +262,7 @@ func (s Service) sendRetrievalClaim(ctx context.Context, w http.ResponseWriter, 
 		outcome = "server_write_completed"
 	}
 	// Preserve the initial reservation if the write result cannot be committed.
-	auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(ctx), s.Timeouts.Get(config.RetrievalAudit))
 	defer cancelAudit()
 	_ = finishRetrievalClaim(auditCtx, tx, claim, &authorized, outcome)
 	return nil

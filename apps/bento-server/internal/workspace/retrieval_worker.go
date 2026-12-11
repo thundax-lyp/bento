@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -36,10 +37,10 @@ type queuedRetrieval struct {
 
 // RunRetrievalOperations advances durable receipts independently of HTTP requests.
 func (s Service) RunRetrievalOperations(ctx context.Context) {
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(s.Timeouts.Get(config.RetrievalInterval))
 	defer ticker.Stop()
 	for {
-		cycle, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		cycle, cancel := context.WithTimeout(ctx, s.Timeouts.Get(config.RetrievalCycle))
 		_ = s.advanceRetrieval(cycle)
 		cancel()
 		select {
@@ -125,10 +126,10 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 		jobUID = uid
 	}
 	if cleanupErr != nil {
-		return finishRetrieval(ctx, tx, item.id, "cleanup_pending", "pending_confirmation", jobUID, nil)
+		return s.finishRetrieval(ctx, tx, item.id, "cleanup_pending", "pending_confirmation", jobUID, nil)
 	}
 	if status == "cleanup_pending" {
-		return finishRetrieval(ctx, tx, item.id, "failed", "confirmed", jobUID, nil)
+		return s.finishRetrieval(ctx, tx, item.id, "failed", "confirmed", jobUID, nil)
 	}
 	eligible, err := retrievalStillEligible(ctx, tx, item, target)
 	if err != nil {
@@ -147,7 +148,7 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 		operator = role == auth.Operator
 	}
 	if !eligible || activeErr != nil || !operator {
-		return finishRetrieval(ctx, tx, item.id, "ineligible", "confirmed", jobUID, nil)
+		return s.finishRetrieval(ctx, tx, item.id, "ineligible", "confirmed", jobUID, nil)
 	}
 
 	var staged retrievalBuffer
@@ -158,7 +159,7 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 	switch result.Cleanup {
 	case "confirmed", "not_started":
 	default:
-		return finishRetrieval(ctx, tx, item.id, "cleanup_pending", "pending_confirmation", jobUID, nil)
+		return s.finishRetrieval(ctx, tx, item.id, "cleanup_pending", "pending_confirmation", jobUID, nil)
 	}
 	if runErr != nil || result.Cleanup != "confirmed" {
 		cleanup := result.Cleanup
@@ -166,7 +167,7 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 			// Recovery confirmed cleanup for the previous Job.
 			cleanup = "confirmed"
 		}
-		return finishRetrieval(ctx, tx, item.id, "failed", cleanup, jobUID, nil)
+		return s.finishRetrieval(ctx, tx, item.id, "failed", cleanup, jobUID, nil)
 	}
 	eligible, err = retrievalStillEligible(ctx, tx, item, target)
 	if err != nil {
@@ -179,7 +180,7 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 		}
 	}
 	if !eligible || err != nil {
-		return finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
+		return s.finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
 	}
 	// Other lifecycle paths acquire member locks before Workspace locks.
 	// Try once so a pending revocation can proceed without a lock cycle.
@@ -192,17 +193,17 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 	}
 	if err := auth.CheckActiveMember(ctx, tx, item.actor); err != nil {
 		if errors.Is(err, auth.ErrMemberRevoked) {
-			return finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
+			return s.finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
 		}
 		return err
 	}
 	if err := s.RequireOperator(ctx, tx, item.actor); err != nil {
 		if errors.Is(err, auth.ErrRoleForbidden) {
-			return finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
+			return s.finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
 		}
 		return err
 	}
-	return finishRetrieval(ctx, tx, item.id, "extracted", result.Cleanup, jobUID, &staged)
+	return s.finishRetrieval(ctx, tx, item.id, "extracted", result.Cleanup, jobUID, &staged)
 }
 
 func retrievalStillEligible(ctx context.Context, tx *sql.Tx, item queuedRetrieval, target environment.RetrievalTarget) (bool, error) {
@@ -228,7 +229,7 @@ func retrievalStillEligible(ctx context.Context, tx *sql.Tx, item queuedRetrieva
 	return eligible, err
 }
 
-func finishRetrieval(ctx context.Context, tx *sql.Tx, id, status, cleanup, job string, staged *retrievalBuffer) error {
+func (s Service) finishRetrieval(ctx context.Context, tx *sql.Tx, id, status, cleanup, job string, staged *retrievalBuffer) error {
 	var contents []byte
 	var digest, size any
 	if staged != nil {
@@ -243,12 +244,12 @@ func finishRetrieval(ctx context.Context, tx *sql.Tx, id, status, cleanup, job s
  execution_status = CASE WHEN $2 = 'extracted' AND stamp.at >= e.retain_until THEN 'ineligible' ELSE $2 END,
  cleanup_status = $3, job_uid = NULLIF($4, ''),
  finished_at = CASE WHEN $2 <> 'cleanup_pending' THEN stamp.at END,
- retry_after = CASE WHEN $2 = 'cleanup_pending' THEN stamp.at + interval '5 seconds' END,
+ retry_after = CASE WHEN $2 = 'cleanup_pending' THEN stamp.at + $8 * interval '1 millisecond' END,
  staging_bytes = CASE WHEN stamp.at < e.retain_until THEN $5::bytea END,
  staging_sha256 = CASE WHEN stamp.at < e.retain_until THEN $6::text END,
  staging_size = CASE WHEN stamp.at < e.retain_until THEN $7::integer END
  FROM workspace_member_exit e, stamp WHERE r.operation_id = $1 AND e.operation_id = r.exit_operation_id`,
-		id, status, cleanup, job, contents, digest, size)
+		id, status, cleanup, job, contents, digest, size, s.Timeouts.Get(config.RetrievalRetry).Milliseconds())
 	if err != nil {
 		return err
 	}

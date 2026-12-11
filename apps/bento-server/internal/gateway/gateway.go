@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const sessionCookie = "__Host-bento-env"
@@ -23,7 +26,11 @@ type Identity struct{ MemberID, SessionID string }
 // Binding identifies the current ready environment and its trusted DSH endpoint.
 type Binding struct{ Host, InstanceID, Version, BackendURL, LaunchToken string }
 
+type Timing = config.GatewayTiming
+
 type Gateway struct {
+	Timeouts     config.Timing
+	Timing       Timing
 	PortalOrigin string
 	Identity     func(*http.Request) (Identity, bool)
 	Active       func(context.Context, Identity) bool
@@ -103,7 +110,7 @@ func (g *Gateway) Access(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	ticket, err := g.Store.put(r.Context(), true, binding.Host, grant{user: user, workspace: workspace, binding: bindingHash(binding)}, time.Minute)
+	ticket, err := g.Store.put(r.Context(), true, binding.Host, grant{user: user, workspace: workspace, binding: bindingHash(binding)}, cmp.Or(g.Timing.TicketTTL, config.DefaultTicketTTL))
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -228,7 +235,7 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), cmp.Or(g.Timing.ExchangeTimeout, config.DefaultExchangeTimeout))
 	defer cancel()
 	launch := url.URL{Scheme: backend.Scheme, Host: backend.Host, Path: "/", RawQuery: url.Values{"token": {binding.LaunchToken}}.Encode()}
 	req := (&http.Request{Method: http.MethodGet, URL: &launch, Header: make(http.Header)}).WithContext(ctx)
@@ -245,7 +252,7 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 			if _, current := g.current(req, value); !current {
 				break
 			}
-			key, err := g.Store.put(ctx, false, r.Host, value, 8*time.Hour)
+			key, err := g.Store.put(ctx, false, r.Host, value, cmp.Or(g.Timing.SessionTTL, config.DefaultSessionTTL))
 			if err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return

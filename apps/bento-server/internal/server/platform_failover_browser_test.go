@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -180,7 +180,7 @@ func runPlatformFailover(t *testing.T, module, dsn, fault string) {
 	}
 	started, operation := startFailoverControl(t, ctx, db, mux, backend, victim, address)
 	spki := sha256.Sum256(portal.Certificate().RawSubjectPublicKeyInfo)
-	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-06-02-failover.mjs",
+	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-06-02-failover.mjs",
 		module, origin, idp.URL, provider.URL, fault, base64.StdEncoding.EncodeToString(spki[:]))
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)

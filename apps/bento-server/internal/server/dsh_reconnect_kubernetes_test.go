@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net"
 	"net/http"
@@ -89,10 +90,10 @@ func TestNativeDSHReconnectKubernetes(t *testing.T) {
 	}
 	host := net.JoinHostPort(portalName, port)
 	origin := "https://" + host
-	cfg := config{
-		origin: origin, portalHost: host, issuer: issuer.URL, clientID: "bento", clientSecret: "test",
-		members:   map[auth.Identity]string{{Issuer: issuer.URL, Subject: "admitted"}: "ben0509-member"},
-		retention: time.Hour, kubernetes: provider,
+	cfg := config.Config{
+		Origin: origin, PortalHost: host, Issuer: issuer.URL, ClientID: "bento", ClientSecret: "test",
+		Members:   map[auth.Identity]string{{Issuer: issuer.URL, Subject: "admitted"}: "ben0509-member"},
+		Retention: time.Hour, Kubernetes: testKubernetesConfig(provider),
 	}
 	spaces := &workspace.Service{DB: db, Provider: provider, Template: provider.Template}
 
@@ -129,7 +130,7 @@ func TestNativeDSHReconnectKubernetes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-05-09-dsh-reconnect.mjs",
+	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-05-09-dsh-reconnect.mjs",
 		module, origin, portal.Listener.Addr().String(), issuer.URL, kubeconfig)
 	cmd.Env = append(os.Environ(), "BENTO_BEN0509_PARTITION_RULE="+string(encodedRule))
 	result, err := cmd.CombinedOutput()

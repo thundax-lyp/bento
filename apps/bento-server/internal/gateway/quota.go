@@ -11,7 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const lockMemberSlots = "SELECT pg_advisory_xact_lock(117467771, hashtext($1))"
@@ -24,11 +25,12 @@ var (
 // ConnectionQuota uses durable slots so database or Gateway disconnection
 // cannot free capacity while the upstream connection may still be alive.
 type ConnectionQuota struct {
-	db      *sql.DB
-	limit   int
-	ownerID string
-	report  func(string, ...any)
-	closed  sync.Map // slot ID to member ID, for slots safe to remove.
+	Timeouts config.Timing
+	db       *sql.DB
+	limit    int
+	ownerID  string
+	report   func(string, ...any)
+	closed   sync.Map // slot ID to member ID, for slots safe to remove.
 }
 
 func NewConnectionQuota(db *sql.DB, limit int, report func(string, ...any)) *ConnectionQuota {
@@ -38,7 +40,7 @@ func NewConnectionQuota(db *sql.DB, limit int, report func(string, ...any)) *Con
 func (q *ConnectionQuota) OwnerID() string { return q.ownerID }
 
 func (q *ConnectionQuota) acquire(ctx context.Context, member string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, q.Timeouts.Get(config.GatewayQuotaQuery))
 	defer cancel()
 	tx, err := q.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -70,7 +72,7 @@ func (q *ConnectionQuota) acquire(ctx context.Context, member string) (string, e
 }
 
 func (q *ConnectionQuota) release(ctx context.Context, id, member string) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, q.Timeouts.Get(config.GatewayQuotaQuery))
 	defer cancel()
 	if err := q.deleteSlot(ctx, id, member); err != nil {
 		q.report("release Gateway connection slot %s for owner %s: %v", id, q.ownerID, err)
@@ -96,7 +98,7 @@ func (q *ConnectionQuota) deleteSlot(ctx context.Context, id, member string) err
 }
 
 func (q *ConnectionQuota) retryReleases(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, q.Timeouts.Get(config.GatewayQuotaQuery))
 	defer cancel()
 	q.closed.Range(func(id, member any) bool {
 		q.release(ctx, id.(string), member.(string))

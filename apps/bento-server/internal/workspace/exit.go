@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 var errExitConflict = errors.New("member already has a different exit operation")
@@ -241,7 +242,7 @@ func (s Service) exitHandler(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
 	default:
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.Timeouts.Get(config.ExitDisconnect))
 		defer cancel()
 		if s.CloseMember != nil {
 			if err := s.disconnectExit(ctx, member, id); err != nil {

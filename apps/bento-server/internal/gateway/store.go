@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const Schema = `
@@ -49,7 +51,10 @@ type grantStore interface {
 	get(ctx context.Context, ticket bool, host, key string) (grant, error)
 }
 
-type PostgresStore struct{ DB *sql.DB }
+type PostgresStore struct {
+	DB       *sql.DB
+	Timeouts config.Timing
+}
 
 func (s PostgresStore) put(ctx context.Context, ticket bool, host string, value grant, ttl time.Duration) (string, error) {
 	key := rand.Text()
@@ -76,14 +81,14 @@ func (s PostgresStore) get(ctx context.Context, ticket bool, host, key string) (
 }
 
 func (s PostgresStore) RunCleanup(ctx context.Context, report func(error)) {
-	timer := time.NewTicker(time.Minute)
+	timer := time.NewTicker(s.Timeouts.Get(config.GrantCleanupInterval))
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			cleanup, cancel := context.WithTimeout(ctx, 10*time.Second)
+			cleanup, cancel := context.WithTimeout(ctx, s.Timeouts.Get(config.GrantCleanupTimeout))
 			_, err := s.DB.ExecContext(cleanup, "DELETE FROM gateway_grant WHERE expires_at <= statement_timestamp()")
 			cancel()
 			if err != nil && ctx.Err() == nil {

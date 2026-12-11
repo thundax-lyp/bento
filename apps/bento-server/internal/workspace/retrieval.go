@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
@@ -239,7 +240,7 @@ func (s Service) retrievalHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), s.Timeouts.Get(config.RetrievalRequest))
 	defer cancel()
 	result, err := s.acceptRetrieval(ctx, actor, r.PathValue("workspaceId"), key, input)
 	switch {

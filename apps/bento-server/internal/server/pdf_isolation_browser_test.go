@@ -1,8 +1,9 @@
-package main
+package server
 
 import (
 	"context"
 	"fmt"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -119,13 +120,13 @@ func TestSavedPDFIsolationBrowser(t *testing.T) {
 	host := "portal." + domain
 	provider := &pdfIsolationProvider{t: t, prefix: prefix, image: os.Getenv("BENTO_PDF_ISOLATION_IMAGE"),
 		domain: domain, requests: map[string]*pdfRequests{"alice": {}, "bob": {}}, backends: make(map[string]environment.Binding)}
-	cfg := config{
-		origin: "https://" + host, portalHost: host, issuer: idp.URL, clientID: "bento", clientSecret: "test",
-		members: map[auth.Identity]string{
+	cfg := config.Config{
+		Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
+		Members: map[auth.Identity]string{
 			{Issuer: idp.URL, Subject: "alice"}: "alice",
 			{Issuer: idp.URL, Subject: "bob"}:   "bob",
 		},
-		retention: time.Hour, kubernetes: environment.Kubernetes{AppDomain: domain},
+		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: domain},
 	}
 	spaces := &workspace.Service{DB: db, Provider: provider, Template: "test"}
 	handler, err := serverHandler(ctx, cfg, spaces)
@@ -135,8 +136,8 @@ func TestSavedPDFIsolationBrowser(t *testing.T) {
 	portal.Config.Handler = handler
 	portal.StartTLS()
 
-	cmd := exec.CommandContext(ctx, "node", "scripts/acceptance/ben-01-03-browser.mjs", cfg.origin, idp.URL)
-	cmd.Dir = "../.."
+	cmd := exec.CommandContext(ctx, "node", "scripts/acceptance/ben-01-03-browser.mjs", cfg.Origin, idp.URL)
+	cmd.Dir = "../../../.."
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)

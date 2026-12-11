@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const stopAnnotation = "bento.so/stop"
@@ -116,7 +118,7 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 	if err != nil {
 		return StopPending, err
 	}
-	if !evidence.confirms(fence, time.Now()) {
+	if !evidence.confirms(fence, time.Now(), k.Timeouts.Get(config.FenceAge)) {
 		return StopPending, nil
 	}
 	// The observer may finish after the caller or another controller changes state.
@@ -144,9 +146,9 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 	return StopReleased, nil
 }
 
-func (e FenceEvidence) confirms(target FenceTarget, now time.Time) bool {
+func (e FenceEvidence) confirms(target FenceTarget, now time.Time, maxAge time.Duration) bool {
 	return e.Target == target && e.RuntimeStopped && e.StorageFenced &&
-		!e.ObservedAt.Before(target.RequestedAt) && !e.ObservedAt.After(now) && now.Sub(e.ObservedAt) <= 30*time.Second
+		!e.ObservedAt.Before(target.RequestedAt) && !e.ObservedAt.After(now) && now.Sub(e.ObservedAt) <= maxAge
 }
 
 func (f fields) suspended() bool {

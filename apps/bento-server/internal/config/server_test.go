@@ -1,15 +1,10 @@
-package main
+package config
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 )
 
 func TestLoadConfig(t *testing.T) {
@@ -30,10 +25,14 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := auth.Identity{Issuer: issuer, Subject: "alice"}
-	if cfg.members[key] != "a" || cfg.listen != "127.0.0.1:8080" || cfg.kubernetes.Port != 3000 ||
-		cfg.connectionLimit != 6 || cfg.kubernetes.Context != "sandbox" || cfg.portalHost != "portal.example.test" || cfg.kubernetes.ProbeFence != nil {
+	key := Identity{Issuer: issuer, Subject: "alice"}
+	if cfg.Members[key] != "a" || cfg.Listen != "127.0.0.1:8080" || cfg.Kubernetes.Port != 3000 ||
+		cfg.ConnectionLimit != 6 || cfg.Kubernetes.Context != "sandbox" || cfg.PortalHost != "portal.example.test" || cfg.Kubernetes.FenceNamespace != "" {
 		t.Fatal("configured members, defaults, and sandbox context were not preserved")
+	}
+	if cfg.GatewayTiming.TicketTTL != time.Minute || cfg.GatewayTiming.SessionTTL != 8*time.Hour ||
+		cfg.GatewayTiming.ExchangeTimeout != 10*time.Second || cfg.GatewayTiming.ConnectionCheckInterval != 10*time.Second {
+		t.Fatalf("unexpected Gateway defaults: %+v", cfg.GatewayTiming)
 	}
 	for name, value := range map[string]string{
 		"BENTO_DATABASE_URL": "", "BENTO_PORTAL_ORIGIN": "https://b.workspace.example.test",
@@ -41,6 +40,9 @@ func TestLoadConfig(t *testing.T) {
 		"BENTO_DSH_PORT": "65536", "BENTO_MEMBER_CONNECTION_LIMIT": "0", "BENTO_WORKSPACE_ACCESS_MODE": "ReadWriteMany",
 		"BENTO_FENCE_EVIDENCE_NAMESPACE": "Invalid/Namespace",
 		"BENTO_OPERATOR_MEMBER_IDS":      "not-approved", "BENTO_WORKSPACE_RETENTION": "0s",
+		"BENTO_GATEWAY_TICKET_TTL": "0s", "BENTO_GATEWAY_SESSION_TTL": "bad",
+		"BENTO_GATEWAY_EXCHANGE_TIMEOUT": "500ms", "BENTO_GATEWAY_CONNECTION_CHECK_INTERVAL": "-1s",
+		"BENTO_PDF_MAX_BYTES": "0", "BENTO_PDF_WORKSPACE_QUOTA_BYTES": "1",
 	} {
 		t.Run(name, func(t *testing.T) {
 			previous := env[name]
@@ -54,11 +56,26 @@ func TestLoadConfig(t *testing.T) {
 	env["BENTO_MEMBER_CONNECTION_LIMIT"] = "3"
 	env["BENTO_OPERATOR_MEMBER_IDS"] = "a"
 	env["BENTO_WORKSPACE_RETENTION"] = "45s"
-	if configured, err := loadConfig(getenv); err != nil || !configured.operators["a"] || configured.retention != 45*time.Second || configured.connectionLimit != 3 {
+	if configured, err := loadConfig(getenv); err != nil || !configured.Operators["a"] || configured.Retention != 45*time.Second || configured.ConnectionLimit != 3 {
 		t.Fatalf("operator, retention or connection limit was not configured: %v", err)
 	}
+	env["BENTO_GATEWAY_TICKET_TTL"] = "13s"
+	env["BENTO_GATEWAY_SESSION_TTL"] = "24s"
+	env["BENTO_GATEWAY_EXCHANGE_TIMEOUT"] = "3s"
+	env["BENTO_GATEWAY_CONNECTION_CHECK_INTERVAL"] = "2s"
+	configured, err := loadConfig(getenv)
+	if err != nil || configured.GatewayTiming.TicketTTL != 13*time.Second || configured.GatewayTiming.SessionTTL != 24*time.Second ||
+		configured.GatewayTiming.ExchangeTimeout != 3*time.Second || configured.GatewayTiming.ConnectionCheckInterval != 2*time.Second {
+		t.Fatalf("unexpected Gateway timing overrides: %+v (%v)", configured.GatewayTiming, err)
+	}
+	env["BENTO_PDF_MAX_BYTES"] = "65536"
+	env["BENTO_PDF_WORKSPACE_QUOTA_BYTES"] = "262144"
+	configured, err = loadConfig(getenv)
+	if err != nil || configured.Kubernetes.PDFMaxBytes != 65536 || configured.Kubernetes.PDFWorkspaceQuotaBytes != 262144 {
+		t.Fatalf("PDF limits did not reach the Kubernetes configuration: %v", err)
+	}
 	env["BENTO_FENCE_EVIDENCE_NAMESPACE"] = "bento-fence"
-	if configured, err := loadConfig(getenv); err != nil || configured.kubernetes.ProbeFence == nil {
+	if configured, err := loadConfig(getenv); err != nil || configured.Kubernetes.FenceNamespace != "bento-fence" {
 		t.Fatalf("configured fence namespace did not enable receipt lookup: %v", err)
 	}
 	if err := os.WriteFile(file, []byte(`[{"issuer":"`+issuer+`","subject":"alice","memberId":"a"},{"issuer":"`+issuer+`","subject":"bob","memberId":"a"}]`), 0600); err != nil {
@@ -66,26 +83,5 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if _, err := loadConfig(getenv); err == nil {
 		t.Fatal("duplicate member ID accepted")
-	}
-}
-
-func TestHostRouter(t *testing.T) {
-	portal := http.NewServeMux()
-	portal.HandleFunc("GET /login", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("portal")) })
-	proxy := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("environment")) })
-	handler := hostRouter("portal.example.test", "workspace.example.test", portal, proxy)
-	for addr, want := range map[string]string{
-		"portal.example.test/login": "portal", "workspace-1.workspace.example.test/_bento/entry": "environment",
-		"workspace-1.workspace.example.test/login": "environment", "portal.example.test/_bento/entry": "",
-		"workspace.example.test/login": "", "a.b.workspace.example.test/login": "", "a.workspace.example.test.evil.test/login": "",
-	} {
-		out := httptest.NewRecorder()
-		handler.ServeHTTP(out, httptest.NewRequest(http.MethodGet, "https://"+addr, nil))
-		if want == "" && out.Code == http.StatusNotFound {
-			continue
-		}
-		if want == "" || out.Code != http.StatusOK || strings.TrimSpace(out.Body.String()) != want {
-			t.Errorf("%s returned %d %q", addr, out.Code, out.Body.String())
-		}
 	}
 }

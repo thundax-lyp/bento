@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -108,7 +108,7 @@ func TestReadyWorkspaceNativeDSHBrowser(t *testing.T) {
 	}
 	portal.StartTLS()
 
-	cmd := exec.CommandContext(ctx, "node", "../../scripts/acceptance/ben-03-01-native-dsh.mjs",
+	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-03-01-native-dsh.mjs",
 		module, origin, portal.Listener.Addr().String(), issuer.URL, nativeDSHPrompt, nativeDSHReply)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
