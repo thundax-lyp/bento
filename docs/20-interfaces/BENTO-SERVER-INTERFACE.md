@@ -80,7 +80,7 @@ Workspace 文件系统空间耗尽时导入返回 507 `workspace_storage_full`�
 
 - 销毁确认使用可信运营会话。请求中的 `requestId` 和 `memberId` 必须匹配目标 Workspace 的成员申请与当前归属。`scope` 取 `workspace_and_dsh`，覆盖 Workspace 文件和 DSH 会话历史、附件及配置。`backupPolicy` 取 `retain_separately`，表示备份按独立保留规则处置。服务端保存当前绑定并返回 `confirmationId` 和 `expiresAt`，有效期 5 分钟。缺可信绑定返回 `409`，申请与目标不匹配返回 `404`。确认仅登记授权，受理销毁时再核对绑定、确认有效期和生命周期条件。
 - 退出结果包含撤权生效时间、连接关闭、写入权回收及保留截止时间。运营查询还返回处置阶段及 Workspace 的保留或锁定状态。销毁操作分别返回 `onlineDeletion`、`storageReclamation`、`capacityRecovery` 和 `backupState`。原卷在线数据处置有证据后，`onlineDeletion` 变为 `confirmed`，操作变为 `succeeded`，销毁及退出查询的 Workspace 状态变为 `destroyed`。CSI 回收凭匹配原操作及原卷的回执单独确认。实际容量与备份状态继续待确认，原操作仍锁定该 Workspace。
-- 授权或目标校验失败时不加销毁锁。确认过期、已消费、绑定改变或目标冲突时返回 `409`。同一已受理请求重投时先按幂等键查原操作，仍须校验查询权限。
+- 授权或目标校验失败时不加销毁锁。确认过期、已消费、绑定改变或目标冲突时返回 `409`。启用 Kubernetes 销毁执行时，受理还会在提交锁前直接核对实际 PVC/PV 身份。无法证实原卷时返回 `409`，运营须重新核对目标与确认。受理之后工作器仍按原身份复核。已受理请求按幂等键回读原操作，仍须校验查询权限。
 - 正常销毁提交 `confirmationId` 和 `reason`。受理前须确认成员退出和匹配原绑定的写入权回收已完成。受理响应含运营操作查询入口 `Location`，同一运营人员按原键和原请求重投返回同一操作。持久销毁操作的 Workspace 唯一关联即销毁锁。销毁与取回受理先对同一 Workspace 行加事务锁，再读取该关联，以同一个持久状态判定是否允许新取回。
 - 准入请求的 JSON 包含 `issuer`、`subject` 和 `reason`，其中 `issuer` 必须匹配 Server 配置的 OIDC 发行方。成功响应包含 `memberId`、`issuer`、`subject` 和 `memberState: "active"`。相同身份重投复用原成员 ID 和首条准入记录，已撤销身份返回 `409`。
 - 显式恢复绑定路径中的退出操作与请求中的 `issuer`、`subject`。发行方须匹配当前受信配置，既有身份绑定和 `memberId` 保持稳定。记录恢复时间、操作者与原因。相同操作者、退出操作和原因重投返回原资格结果。绑定不符、已被后续退出撤销或修改恢复原因时返回 `409`。成员须重新登录，旧会话和入口票据继续失效。
