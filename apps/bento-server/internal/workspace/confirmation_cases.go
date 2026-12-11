@@ -11,7 +11,9 @@ import (
 )
 
 // Older opens have no persisted acceptance time. Capture the first possible
-// observation once at migration, independently of the retry schedule.
+// observation once at migration, independently of the retry schedule. A binding
+// mismatch can keep an existing initial case open, but a previously bound
+// Workspace does not start a new reminder dated to its original allocation.
 const confirmationCaseSchema = `
 ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS open_accepted_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE workspace_reopen_operation ADD COLUMN IF NOT EXISTS accepted_at timestamptz NOT NULL DEFAULT now();
@@ -31,17 +33,17 @@ CREATE INDEX IF NOT EXISTS workspace_confirmation_case_open ON workspace_confirm
 CREATE INDEX IF NOT EXISTS workspace_confirmation_case_workspace ON workspace_confirmation_case(workspace_id);
 CREATE OR REPLACE VIEW workspace_confirmation_source AS
  SELECT w.operation_id, w.workspace_id, 'initial_open'::text AS kind,
- w.open_accepted_at AS started_at, w.instance IS NULL AS pending,
+ w.open_accepted_at AS started_at, (w.instance IS NULL OR w.binding_mismatch_at IS NOT NULL) AS pending,
  'initial_binding_recorded'::text AS evidence, 'workspace_volume'::text AS residual,
- 'check_workspace_access'::text AS next_action
+ 'check_workspace_access'::text AS next_action, w.instance IS NULL AS may_start_reminder
  FROM default_workspace w
  UNION ALL
  SELECT r.operation_id, r.workspace_id, 'reopen', r.accepted_at, r.status <> 'succeeded',
- 'replacement_binding_recorded', 'workspace_volume', 'check_workspace_access'
+ 'replacement_binding_recorded', 'workspace_volume', 'check_workspace_access', true
  FROM workspace_reopen_operation r
  UNION ALL
  SELECT c.operation_id, c.workspace_id, c.kind, c.created_at, c.status <> 'succeeded',
- 'write_release_confirmed', 'retained_workspace_volume', 'check_reopen_eligibility'
+ 'write_release_confirmed', 'retained_workspace_volume', 'check_reopen_eligibility', true
  FROM workspace_close_operation c
  WHERE NOT EXISTS (
   SELECT 1 FROM workspace_member_exit e
@@ -54,13 +56,13 @@ CREATE OR REPLACE VIEW workspace_confirmation_source AS
  AND (c.member_id, c.allocation_key, c.template, c.instance, c.binding_version, c.volume) =
      (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume), false),
  CASE WHEN e.resumed_at IS NULL THEN 'write_release_confirmed' ELSE 'retained_workspace_reopen_reserved' END,
- 'workspace_volume', 'check_disposition'
+ 'workspace_volume', 'check_disposition', true
  FROM workspace_member_exit e JOIN default_workspace w USING (workspace_id)
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
  UNION ALL
  SELECT d.operation_id, d.workspace_id, 'destroy', d.accepted_at, d.online_deleted_at IS NULL OR d.storage_receipt IS NULL,
  'online_deletion_and_storage_confirmed', 'capacity_backups',
- 'check_destruction_receipts'
+ 'check_destruction_receipts', true
  FROM workspace_destruction_operation d;`
 
 func (s Service) RunConfirmationCases(ctx context.Context) {
@@ -83,7 +85,7 @@ func (s Service) reconcileConfirmationCases(ctx context.Context, observation tim
  INSERT INTO workspace_confirmation_case (operation_id, workspace_id, kind, started_at, reminded_at)
  SELECT operation_id, workspace_id, kind, started_at, at
  FROM workspace_confirmation_source CROSS JOIN observation
- WHERE pending AND started_at <= at - $2 * interval '1 millisecond'
+ WHERE pending AND may_start_reminder AND started_at <= at - $2 * interval '1 millisecond'
  ON CONFLICT (operation_id) DO NOTHING
 )
 UPDATE workspace_confirmation_case c

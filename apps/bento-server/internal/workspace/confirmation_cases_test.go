@@ -42,7 +42,8 @@ func TestPendingConfirmationCases(t *testing.T) {
 	}
 	exec(Schema)
 	provider := &openTestProvider{bindings: make(map[environment.Allocation]environment.Observation)}
-	first := Service{DB: db, Timeouts: timing, Provider: provider, Template: "v1", Operators: map[string]bool{"operator": true}}
+	destroyer := &destructionTestProvider{}
+	first := Service{Destroyer: destroyer, DB: db, Timeouts: timing, Provider: provider, Template: "v1", Operators: map[string]bool{"operator": true}}
 	second := first
 	second.DB = other
 
@@ -61,15 +62,17 @@ func TestPendingConfirmationCases(t *testing.T) {
  ('carol','release-work','release-open','carol-key','v1','vol','pod','version','target',true,false),
  ('dana','reopen-work','first-reopen','dana-key','v1','vol','pod','version','target',false,true),
  ('eve','exit-work','exit-open','eve-key','v1','vol','pod','version','target',true,false),
- ('frank','destroy-work','destroy-open','frank-key','v1','vol','pod','version','target',false,true)`)
+ ('frank','destroy-work','destroy-open','frank-key','v1','original','pod','version','target',true,false),
+ ('gina','bound-work','bound-open','gina-key','v1','vol','pod','version','target',false,false)`)
+	exec(`UPDATE default_workspace SET open_accepted_at = $1, binding_mismatch_at = now() WHERE member_id = 'gina'`, start)
 	exec(`INSERT INTO workspace_close_operation
  (operation_id, workspace_id, idempotency_key, kind, status, created_at, member_id, allocation_key, template, instance, binding_version, volume)
  SELECT CASE workspace_id WHEN 'exit-work' THEN 'exit-stop' ELSE workspace_id || '-close' END, workspace_id,
- CASE workspace_id WHEN 'exit-work' THEN 'exit:eve-exit' ELSE 'close' END,
+ CASE workspace_id WHEN 'exit-work' THEN 'exit:eve-exit' WHEN 'destroy-work' THEN 'exit:frank-exit' ELSE 'close' END,
  CASE workspace_id WHEN 'release-work' THEN 'release' ELSE 'stop' END,
  CASE WHEN released THEN 'succeeded' ELSE 'pending_confirmation' END,
  $1, member_id, allocation_key, template, instance, version, volume
- FROM default_workspace WHERE member_id <> 'alice'`, start)
+ FROM default_workspace WHERE member_id NOT IN ('alice', 'gina')`, start)
 	exec(`INSERT INTO workspace_member_exit
  (operation_id, member_id, workspace_id, close_operation_id, actor_id, reason, idempotency_key, effective_at)
  VALUES ('eve-exit','eve','exit-work','exit-stop','operator','private','exit',$1)`, start)
@@ -81,11 +84,28 @@ func TestPendingConfirmationCases(t *testing.T) {
  INSERT INTO workspace_destruction_confirmation
  (confirmation_id, request_id, workspace_id, member_id, actor_id, allocation_key, template, instance, binding_version, volume,
  scope, backup_policy, created_at, expires_at)
- VALUES ('confirmation','request','destroy-work','frank','operator','frank-key','v1','pod','version','vol',
- 'workspace_and_dsh','retain_separately',now(),now())`)
-	exec(`INSERT INTO workspace_destruction_operation
- (operation_id, workspace_id, confirmation_id, actor_id, idempotency_key, reason, accepted_at)
- VALUES ('destroy','destroy-work','confirmation','operator','destroy','private',$1)`, start)
+ VALUES ('confirmation','request','destroy-work','frank','operator','frank-key','v1','pod','version','original',
+ 'workspace_and_dsh','retain_separately',now(),now() + interval '1 hour');
+ INSERT INTO bento_login_sessions VALUES ('ops-session', 'operator', now() + interval '1 hour')`)
+	actor := auth.Session{SessionID: "ops-session", MemberID: "operator"}
+	destroyInput := destructionInput{ConfirmationID: "confirmation", Reason: "private"}
+	destroy, err := first.acceptDestruction(ctx, actor, "destroy-work", "destroy", destroyInput)
+	if err != nil || destroy.WorkspaceState != "destruction_locked" || len(destroy.PendingChecks) != 1 ||
+		destroy.PendingChecks[0] != "write_release" {
+		t.Fatalf("destruction was not locked while fencing: %+v %v", destroy, err)
+	}
+	exec(`UPDATE workspace_destruction_operation SET accepted_at = $1 WHERE operation_id = $2`, start, destroy.ID)
+	runDestruction := func() {
+		t.Helper()
+		exec(`UPDATE workspace_destruction_operation SET next_attempt_at = now() WHERE operation_id = $1`, destroy.ID)
+		if err := second.advanceDestruction(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runDestruction()
+	if destroyer.prepares != 1 || destroyer.attempts != 0 {
+		t.Fatalf("destruction worker advanced before fencing: %+v", destroyer)
+	}
 
 	reopen, err := first.acceptOpen(ctx, "dana", "reopen")
 	if err != nil {
@@ -133,6 +153,10 @@ func TestPendingConfirmationCases(t *testing.T) {
 			t.Fatalf("replay lost original operation: %+v %v", op, err)
 		}
 	}
+	replayedDestroy, err := second.acceptDestruction(ctx, actor, "destroy-work", "destroy", destroyInput)
+	if err != nil || replayedDestroy.ID != destroy.ID {
+		t.Fatalf("destruction replay lost the original operation: %+v %v", replayedDestroy, err)
+	}
 	exec(`UPDATE workspace_close_operation SET next_attempt_at = now() + interval '1 hour';
  UPDATE workspace_reopen_operation SET next_attempt_at = now() + interval '1 hour';
  UPDATE workspace_destruction_operation SET next_attempt_at = now() + interval '1 hour'`)
@@ -149,7 +173,7 @@ func TestPendingConfirmationCases(t *testing.T) {
 
 	expected := map[string]string{
 		initial.ID: "initial_open", reopen.ID: "reopen", "stop-work-close": "stop",
-		"release-work-close": "release", "eve-exit": "exit", "destroy": "destroy",
+		"release-work-close": "release", "eve-exit": "exit", "frank-exit": "exit", destroy.ID: "destroy",
 	}
 	assertCases := func(closed bool) {
 		t.Helper()
@@ -162,7 +186,11 @@ func TestPendingConfirmationCases(t *testing.T) {
 				t.Fatalf("wrong original operation or time: %+v", c)
 			}
 			if closed {
-				if c.Status != "closed" || c.ClosedAt == nil || !c.ClosedAt.Equal(start.Add(64*time.Second)) ||
+				closedAt := start.Add(63 * time.Second)
+				if c.Kind == "destroy" {
+					closedAt = start.Add(64 * time.Second)
+				}
+				if c.Status != "closed" || c.ClosedAt == nil || !c.ClosedAt.Equal(closedAt) ||
 					c.Evidence == nil || c.Residual == nil || c.NextAction == nil {
 					t.Fatalf("missing conclusion or audit: %+v", c)
 				}
@@ -200,11 +228,21 @@ func TestPendingConfirmationCases(t *testing.T) {
 	if _, ready := second.Ready(ctx, "alice", alice.WorkspaceID); !ready {
 		t.Fatal("original allocation was not recovered")
 	}
+	// A recorded instance cannot close the initial case while a later binding
+	// observation has invalidated access to that same allocation.
+	exec(`UPDATE default_workspace SET binding_mismatch_at = now() WHERE member_id = 'alice'`)
+	reconcile(first, 62*time.Second)
+	if cases := read(memberPath, "alice", 200); len(cases) != 1 || cases[0].Status != "protected" {
+		t.Fatalf("binding pending confirmation was prematurely closed: %+v", cases)
+	}
+	if _, ready := second.Ready(ctx, "alice", alice.WorkspaceID); !ready {
+		t.Fatal("matching evidence did not clear the pending binding")
+	}
 	exec(`UPDATE workspace_close_operation SET next_attempt_at = now() WHERE status = 'pending_confirmation'`)
 	stop := stopFunc(func(context.Context, environment.StopTarget) (environment.StopState, error) {
 		return environment.StopReleased, nil
 	})
-	for range 3 {
+	for range 4 {
 		if err := second.advanceClose(ctx, stop, time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -219,14 +257,22 @@ func TestPendingConfirmationCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Model the two existing destruction receipt writes separately.
-	exec(`UPDATE workspace_destruction_operation SET online_deleted_at = now() WHERE operation_id = 'destroy'`)
+	runDestruction() // Persist the original target after write-release confirmation.
+	runDestruction() // The first delete attempt has an unknown outcome.
+	reconcile(second, 63*time.Second)
+	for _, c := range read(opsPath+"?workspaceId=destroy-work", "operator", 200) {
+		if c.OperationID == destroy.ID && c.Status != "protected" {
+			t.Fatalf("unknown deletion was closed: %+v", c)
+		}
+	}
+	runDestruction() // Online deletion is confirmed, storage receipt is still missing.
 	reconcile(second, 64*time.Second)
 	cases := read(opsPath+"?workspaceId=destroy-work", "operator", 200)
-	if len(cases) != 1 || cases[0].Status != "protected" {
+	if len(cases) != 2 || cases[0].OperationID != destroy.ID || cases[0].Status != "protected" {
 		t.Fatalf("missing storage receipt did not keep the case open: %+v", cases)
 	}
-	exec(`UPDATE workspace_destruction_operation SET storage_receipt = '{"CompletedAt":"2026-12-11T00:00:00Z"}' WHERE operation_id = 'destroy'`)
+	runDestruction() // Storage receipt arrives on retry.
+
 	reconcile(first, 64*time.Second)
 	reconcile(second, 65*time.Second)
 	assertCases(true)
