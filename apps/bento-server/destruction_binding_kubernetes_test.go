@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -26,8 +27,9 @@ import (
 // swaps the PVC. Once released, all reconciliation calls reach Kubernetes.
 type destructionBindingBarrier struct {
 	environment.KubernetesDestroyer
-	ready    atomic.Bool
-	attempts atomic.Int32
+	ready             atomic.Bool
+	attempts          atomic.Int32
+	bindingRejections atomic.Int32
 }
 
 func (b *destructionBindingBarrier) Destroy(ctx context.Context, target environment.DestructionTarget) (environment.DestructionResult, error) {
@@ -35,6 +37,9 @@ func (b *destructionBindingBarrier) Destroy(ctx context.Context, target environm
 		return environment.DestructionResult{}, errors.New("waiting for isolated PVC replacement")
 	}
 	result, err := b.KubernetesDestroyer.Destroy(ctx, target)
+	if err != nil && err.Error() == "original PVC identity changed" {
+		b.bindingRejections.Add(1)
+	}
 	b.attempts.Add(1)
 	return result, err
 }
@@ -57,16 +62,20 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	namespace := node + "-" + stage
+	namespace := node + "-" + stage + "-" + strings.ToLower(rand.Text()[:8])
 	kube := environment.Kubernetes{Kubeconfig: kubeconfig, Context: "default", Namespace: namespace,
 		Template: node, Image: node + "-fixture:1", StorageClass: node, Capacity: "1Gi", Port: 3080, AppDomain: "apps.ben1002.test"}
 	run := func(input string, args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, "kubectl", append([]string{"--kubeconfig", kubeconfig, "--context", "default", "-n", namespace}, args...)...)
 		cmd.Stdin = strings.NewReader(input)
-		out, err := cmd.CombinedOutput()
+		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("kubectl %v: %v: %s", args, err, out)
+			var failure *exec.ExitError
+			if errors.As(err, &failure) {
+				t.Fatalf("kubectl %v: %v: %s", args, err, failure.Stderr)
+			}
+			t.Fatalf("kubectl %v: %v", args, err)
 		}
 		return strings.TrimSpace(string(out))
 	}
@@ -315,6 +324,9 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 	} else {
 		barrier.ready.Store(true)
 		wait("two persistent worker retries after replacement", func() bool { return barrier.attempts.Load() >= 2 })
+		if barrier.bindingRejections.Load() < 2 {
+			t.Fatalf("worker did not reject the replaced PVC identity: %d of %d", barrier.bindingRejections.Load(), barrier.attempts.Load())
+		}
 		var intact bool
 		if err := db.QueryRowContext(ctx, `SELECT target = $2::jsonb AND online_deleted_at IS NULL AND storage_receipt IS NULL
    FROM workspace_destruction_operation WHERE operation_id=$1`, operation, string(pinned)).Scan(&intact); err != nil || !intact {
