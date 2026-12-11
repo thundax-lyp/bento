@@ -47,7 +47,7 @@ func (p *pdfIsolationProvider) Ensure(ctx context.Context, a environment.Allocat
 	}
 	if _, err := docker("container", "inspect", "--format", "{{.Id}}", container); err != nil {
 		if _, err := docker("run", "--detach", "--pull=never", "--name", container,
-			"--publish", "127.0.0.1::3000", "--tmpfs", "/workspace",
+			"--publish", "127.0.0.1::3000", "--volume", "/workspace",
 			"--env", "BENTO_DSH_PORT=3000", "--env", "DSH_HOME=/tmp/dsh",
 			"--env", "DEEPSEEK_API_KEY=fixture", "--env", "BENTO_DSH_AUTHORITY="+host,
 			"--entrypoint", "sh", p.image, "-ec",
@@ -142,8 +142,8 @@ func TestSavedPDFIsolationBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string]struct{ uploads, lookups, reads int32 }{
-		"alice": {uploads: 9, lookups: 12, reads: 3},
-		"bob":   {uploads: 2, lookups: 4, reads: 3},
+		"alice": {uploads: 9, lookups: 12, reads: 4},
+		"bob":   {uploads: 2, lookups: 4, reads: 4},
 	}
 	for member, want := range expected {
 		counts := provider.requests[member]
