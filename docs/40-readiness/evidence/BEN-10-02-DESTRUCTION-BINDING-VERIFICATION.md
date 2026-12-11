@@ -25,7 +25,25 @@
 
 ## 核准目标拓扑
 
-目标门户入口、平台与沙盒跨集群部署、核准 CSI 与独立删除身份仍待验，P03 验收保持受阻。
+2026-12-11 17:28:57–17:31:55（北京时间），在 `server-007` 的 C 线隔离双 K3s 上部署主干 `2fac8f50552aae3a20e8d7dbbaacdf4c8147fd8d`，验证 A03 的角色拒绝及 P03 中 BEN-10-02 的绑定变更。平台与沙盒均为 K3s `v1.34.1+k3s1`，使用独立的集群 UID、数据卷及 Pod 和 Service 网段。Nginx 将实际 HTTPS 门户与 Keycloak 登录接入同一专用回环端口 `127.0.0.1:18084`，调用端和 Server 都校验证书。状态库为 PostgreSQL 17.11。沙盒运行 Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1，按 `Immediate`、`Delete` 分配 1 GiB RWOP 卷。
+
+Keycloak 26.8.2 的独立 realm 通过标准表单和 OIDC 回调建立 Bento 会话。运营账号由 `BENTO_OPERATOR_MEMBER_IDS` 授权。Alice 用于受理前场景，Carol 用于受理后场景，Bob 在两段中保持为独立普通成员对照。沙盒运行仓库的 [Provider 工作负载夹具](../../../scripts/acceptance/fixtures/ben-a02-provider/web.mjs)。平台 Provider 可创建和读取 PVC，节点观察器独立发布 CRI 停止和 CSI 卸载回执，销毁工作器使用独立 deleter 身份。
+
+| 检查                     | 现场结果                                                                                                                                                                                                                                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 普通成员与跨账号请求     | 申请本人回读 `200`。Bob 查询 Alice 的申请返回 `404`。Alice 确认销毁返回 `403`。运营取得有效确认后，Alice 和 Bob 携该确认直接调用销毁均返回 `403`。持久销毁操作为 0，两个 Workspace 仍为 ready，PVC/PV 和文件摘要一致。                                                                         |
+| 已失效的确认             | 测试将 TTL 配置为 20 秒，等实际时钟越过服务返回的 `expiresAt`。运营提交过期确认收到 `409`，无持久销毁操作或 PVC DELETE，Alice 原卷与 Bob 对照保持。                                                                                                                                            |
+| 确认后、受理前换卷       | 写入权回收后，测试管理员先核对集群 UID、Sandbox 归属、PVC/PV 双向绑定和 CSI 句柄，再用原 PVC UID 前置条件置换同名卷。旧确认提交返回 `409`。换卷后再次申请确认返回 `201`，数据库记录仍绑定原卷，该确认提交也返回 `409`。持久销毁操作为 0。                                                      |
+| 受理后、已固定原卷时换卷 | 合法提交返回 `202` 并锁定 Carol 的 Workspace。工作器持久固定原 PVC/PV UID 和 CSI 句柄之后，测试管理员置换同名卷。试验期间先暂挂 deleter 的 RoleBinding，换卷后恢复为仅目标 PVC 名称可删除，并确认授权生效。两次调度重试沿用原目标，在线删除与 CSI 回收保持待确认。用原幂等键重投回读同一操作。 |
+| 删除审计和数据           | 审计只有测试管理员发出的两次带原 UID 前置条件的 PVC DELETE，工作器 DELETE 为 0。两份原卷、两份同名替换卷及 Bob 的原卷共五份标记摘要全部匹配。Bob 的门户摘要仍为 ready。                                                                                                                        |
+
+### 复跑与证据
+
+原件目录为 `/home/ser-zj/bento-dev/bento-l4/ben1002-2fac8f5/`。将脚本中的本轮专用名称和目录替换为新一轮独占值后，使用 `bootstrap.sh` 建立专用 Docker 网络和双 K3s，通过 `deploy-replay.sh` 导入公共镜像并部署。使用 Go 1.25.3 从上述提交交叉编译 Linux amd64 的 Server 与 `cmd/hostpath-fence`，并按实际路径展开该提交的 `deploy/kubernetes` 和 `scripts/acceptance/fixtures/ben-a02-provider`。部署脚本汇总现场分段命令，已检查 Shell 语法。复跑使用新的数据库和本轮独占沙盒资源。HTTPS portal 与 issuer 的连通检查完成后运行 `BEN1002_DATABASE=<测试数据库> node scenario.mjs`。脚本用 curl 验证入口证书，以只读事务核对数据库，并在两次换卷前验证沙盒已停止及卷归属；任一校验失败即中止后续变更。
+
+`evidence/scenario-07.jsonl` 和 `evidence/scenario-08.jsonl` 记录同一轮的两段执行。第一段在确认重发返回 `201` 时因脚本预期不同而暂停，保留生效中的数据库与沙盒。第二段回读同一替换卷和零销毁操作，从该点继续。复跑脚本默认从新数据库执行完整场景。`evidence/pvc-deletes.json` 记录 Kubernetes 删除审计，`evidence/alice-fence.json` 和 `evidence/carol-fence.json` 保留节点回执。使用 `sha256sum -c evidence/SHA256SUMS --quiet` 核对原件。清单 SHA-256 为 `cf2a0ef8c8963d48719d0b9b14f63e5e521caf7180f040d6dfc95cbb2e369cff`。受理后原操作为 `0b576e69-af13-485e-afcf-52ab4f47cc87`，清理回读路径为 `evidence/cleanup.log`。
+
+BEN-10-02 在核准 MVP 目标通过。生产组织 OIDC、生产运营授权和双人处置、生产入口及生产 CSI 需分别复验。本次现场检查采用测试工作负载和缩短的确认期限。BEN-10-01 的正常在线销毁、物理容量和备份，以及 BEN-A03 的整体交付分别验收。
 
 ## 历史验收记录
 
