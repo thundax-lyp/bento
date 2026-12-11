@@ -1,5 +1,46 @@
 # BEN-09-03 正常退出与授权取回联合验收
 
+## 2026-12-11 server-007 核准 MVP 目标
+
+17:14:47–17:16:53（北京时间），浏览器从真实 Keycloak 进入受信 HTTPS 门户，BEN-09-03 正常轮 11 项断言通过。Bento Server 从 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1` 构建，两个 Server 副本部署在平台 K3s，另一个 K3s 运行 Sandbox Controller。两个集群的 `kube-system` UID 各自独立。使用 Keycloak 26.8.2、PostgreSQL 17.11、K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、原生 DSH 0.2.2-rc.5 和 Chrome Headless Shell 160.0.8195.19。两个成员各用 1 GiB `ReadWriteOncePod` 原卷，StorageClass 为 `Immediate` 和 `Retain`，正常轮保留期为 1 小时。
+
+本轮使用 server-007 的 l3 独占 Docker 网段、运行目录和回环入口 `127.0.0.1:18083`。Bento Server 与浏览器信任本轮 CA。准备轮遇到 Keycloak 测试账号缺少邮箱而停在资料补全页，补齐资料后正常登录。早期浏览器轮的 DSH 资源请求出现 `401`，提高平台副本的 CPU 限额至 1.8 核并将绑定查询时限设为 45 秒后，两个原生 WebSocket 均成功建立。正常轮与短保留轮的准备阶段均曾遇到 PDF 读回 `502`，在原 Workspace 上重新从门户进入后通过。该 `502` 的根因尚未定位。
+
+| 检查                     | 现场结果                                                                                                                                                                                                                                                                                                        |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 正常退出与访问撤销       | 两位受邀成员的原生 WebSocket 均为 `101`，各自写入并读回同一份测试 PDF。运营确认退出返回 `202`，原操作先显示 `pending_confirmation`。旧门户会话、未兑换票据、旧环境入口和重新登录分别返回 `401`、`404`、`401`、`403`。退出由 `10.245.46.12` 上的 Server 受理，`10.245.46.11` 上的原 WebSocket 在 600 ms 内关闭。 |
+| 停止、原卷与可见保留状态 | `k3s-cri/hostpath-csi` 回执关联原 Pod、关闭操作和原卷。门户显示已确认回收旧写入权、保留中、截止 18:16:08（北京时间）及组织工单渠道。原 PVC/PV UID 保持不变，独立 Pod 只读挂载后读回 589 字节，SHA-256 与写入前一致。对照成员保持原 Workspace、Pod、PVC/PV、WebSocket 和 PDF。                                   |
+| 角色、审计与领取         | 活跃普通成员提交取回返回 `403`，数据库无取回记录。授权运营提交单文件授权返回 `202`，原退出、关闭、原卷、工单和操作者在同一持久记录中关联。受限 Runner 完成原卷提取和清理，浏览器领取的 589 字节摘要一致，审计为 `server_write_completed`。                                                                      |
+
+- Workspace · `b44f070b-add2-40f7-9d77-7da6cd7eedbd`
+- 原 PVC/PV UID · `57ef6dfa-4cbb-4dfd-b028-420e4128b970` / `49e961bb-73a9-4002-9db3-1bf3c7f43458`
+- 退出 / 关闭操作 · `06c4511a-a705-488c-b07c-938803cfb63c` / `49e4f084-b51d-4ec4-914a-9e3c6b117174`
+- 取回操作 / 领取审计 · `0f6ac2b9-1f72-4e58-b48b-993d2fd62aac` / `97e5051a-a554-4305-9a01-0d60cfb8994b`
+- PDF SHA-256 · `0f3532d1a35757210ffc8a996a664de736aece393ed2ca1d20860ba8ed1a17cf`
+- `normal-05.json` SHA-256 · `8574347bfc6b1da074e2e5de95cdbcd5ce2e3b2c815bfe29ab0f837c56bbec3c`
+
+独立短保留轮使用另一组成员、运营身份与 Workspace，12 项断言通过。退出于 17:20:28.093593 生效，取回于 17:20:47.766985 受理，运营在 17:21:04.498456 完成领取。17:22:28.093593 到期，17:22:29.389 回读到 `retention_expired`，门户隐藏取回入口，运营以新幂等键申请返回 `409`，数据库仍只有到期前的取回操作。到期后另行回读，原 PVC 和 PV 仍为 `Bound`，取回 Job 和 Pod 均已清理。以上时间为北京时间。
+
+- 短保留退出 · `f610432b-0b17-47cb-8682-0f9192af28a7`
+- 短保留原 PVC/PV UID · `fecc5412-e601-467d-b984-936a2232d9cd` / `0b3b77c6-d6b0-472b-ae15-1dbd2c6ae7a4`
+- `short-02.json` SHA-256 · `401a62851f57ccf74e490e684ef0efc634bdd8ce21469b9fe5c3b6a99d21707a`
+
+两轮浏览器证据、入口记录及原卷回读的归档位置为 server-007 的 `~/bento-dev/bento-l3/evidence/ben-09-03-mvp-c80e403/`，可用 `sha256sum -c SHA256SUMS --quiet` 核对。
+
+BEN-09-03 在核准 MVP 环境通过。BEN-09-06 的组织对外交付、BEN-10 的销毁与生产期限、生产运营策略仍需各自取证。
+
+## 核准 MVP 环境的复跑入口
+
+在 server-007 的 B 线独占目录和回环端口部署两套 K3s，平台集群运行 Bento Server 和 HTTPS 入口，沙盒集群运行 Agent Sandbox、原生 DSH 与 HostPath CSI。使用真实 Keycloak 的独立 realm、独立 PostgreSQL 和测试 CA。门户与环境子域使用同一 HTTPS 站点。正常浏览器入口使用 Keycloak 表单账号，平台通过专用 Provider 身份访问沙盒 API。按下文启用受限取回 Runner、原卷观察和数据库只读审计。
+
+使用[退出配置示例](../../../scripts/acceptance/ben-a03-exit.example.json)配置正式门户地址、Keycloak 地址、登录表单和三名独立测试身份。配置 `operationsExit.retrieval.actorId` 和 `auditCommand`，在保存凭据的外部环境中运行：
+
+```sh
+node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_A03_BROWSER_CONFIG" "$BENTO_A03_EVIDENCE"
+```
+
+短保留样本使用另一组成员、运营身份及 Workspace，设置 `BENTO_WORKSPACE_RETENTION=120s` 和 `operationsExit.retrieval.verifyExpiry=true`。脚本在保留期内完成取回与领取，随后等待该退出记录的实际截止时间，核对门户撤下取回入口、新授权请求返回 `409`，并确认数据库只保留到期前的取回操作。
+
 ## 复跑条件
 
 从 [BEN-A03 退出联验](BEN-A03-EXIT-VERIFICATION.md#实验步骤与复跑入口) 准备独占 K3s、PostgreSQL、签名测试 OIDC、HTTPS 和原生 DSH。使用独立账号和新数据库。将保留测试卷的 StorageClass 配置为 `ReadWriteOncePod`、`Immediate` 和 `Retain`。保留验证结束后按本轮基础设施归属清理。
