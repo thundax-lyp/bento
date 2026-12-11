@@ -136,7 +136,7 @@ BEN-04-04 已接入门户释放，复用 #44 隔离双集群的实际计算释�
 | BEN-05-06  | 超限与重名         | A02（基本限额与重名） / A04（其余） | 已实现   | 受阻     |
 | BEN-05-07  | 导入中断或回执丢失 | A04                                 | 已实现   | 受阻     |
 | BEN-05-08  | 路径与归属限制     | A04                                 | 已实现   | 受阻     |
-| BEN-05-09  | DSH 数据挂载与重连 | A04                                 | 待实现   | 受阻     |
+| BEN-05-09  | DSH 数据挂载与重连 | A04                                 | 已实现   | 受阻     |
 
 2026-12-09，基于 `89f47e3` 的 Kubernetes 重开候选改动通过[隔离验收](../../apps/bento-server/internal/environment/stop_integration_test.go)。K3s v1.34.1、Agent Sandbox v1.0.10 与 CSI HostPath v1.17.1 上，先确认旧写入端停止，再用同一预留重开，获得新 Pod UID 和绑定版本，原 PVC/PV 与原路径的测试文件 SHA-256 不变。重试复用新绑定；缺卷、同名替换卷和旧证据不匹配均保持关闭。测试文件由容器内写入，目标 CSI、HTTP 生命周期装配和原生 DSH 浏览器 PDF 路径仍待验证。
 
@@ -145,6 +145,8 @@ BEN-04-04 已接入门户释放，复用 #44 隔离双集群的实际计算释�
 2026-12-11，BEN-05-02 通过隔离 Kubernetes、PostgreSQL 和 Server HTTP 重开验收。原卷暂不可观测或 Server 收到错绑观测时，重开保持待确认且 Gateway 不签发入口。同键重投沿用原操作，恢复后新写入端挂载原 PVC/PV 并读回同路径同摘要文件。A04 目标环境仍受阻。 [执行命令与证据](evidence/BEN-05-02-REOPEN-VOLUME-VERIFICATION.md)
 
 2026-12-11，BEN-05-04 通过隔离双 worker Kubernetes、PostgreSQL 和 Server HTTP 联验。旧节点失联后仍可从本地 CRI 写原卷，关停保持待确认，重开、取回和销毁均被拒绝。恢复节点通信并确认 CRI 停止与 CSI 卸载后，唯一新 Pod 挂载原 PVC/PV，并从同路径读回相同摘要。A04 目标环境仍受阻。[执行命令与证据](evidence/BEN-05-04-NODE-PARTITION-VERIFICATION.md)
+
+2026-12-11，BEN-05-09 通过隔离 HTTPS、Chromium 和原生 DSH 的关页、显式停止及节点恢复联验。关页重进复用原 Pod。两轮可信关停后，新 Pod 均挂载原 PVC/PV，DSH Web 读回原会话事件并加载持久主题配置，卷上附件摘要一致。A04 核准环境与目标 CSI 跨节点重挂待验收。[复跑和绑定证据](evidence/BEN-05-09-DSH-RECONNECT-VERIFICATION.md)
 
 ### BEN-06 生产集群故障切换
 
