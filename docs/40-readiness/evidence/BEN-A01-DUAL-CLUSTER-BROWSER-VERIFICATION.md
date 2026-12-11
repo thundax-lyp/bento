@@ -59,3 +59,38 @@
 - **BEN-A01 登录和分配**。受邀账号准入、未获准账号拒绝、双账号分别绑定 Workspace/PVC/实例、登出旧会话失效且重登找回原 Workspace。 隔离双集群复跑已验证未准入零记录、双账号分配及重登原绑定。目标双集群的身份、PVC 和实例仍待验收。
 
 - **BEN-A01 原生 DSH Web 和隔离**。从门户进入原生页面并完成一轮对话。跨账号入口、状态查询和应用长连接被拒，合法访问仍可用。 隔离 HTTPS 入口调整后已复验双账号原生 DSH 对话、跨账号拒绝与登出断连。目标入口、模型和长连接仍待验收。
+
+## 2026-12-11 目标前置核对与本机复验
+
+在 Bento A 的 `/Volumes/storage/workspace/bento-a`，以 `53c8c5b8ca40a28fcebd0796e093f380c82da62e` 为复验基线。核对 [K8S-P01 配置放行条件](../KUBERNETES-PRODUCTION-CHECKLIST.md#部署与访问配置评审)及本机环境登记。登记提供本线开发资源，未提供目标部署的核准记录。本轮只使用本机独占夹具、合成主体和回环地址。
+
+| 前置           | 已有证据                                                       | 恢复现场验收需补齐                                                                                    |
+| -------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 双集群和版本   | 上述隔离 K3s 与历史归档                                        | 核准的平台及沙盒集群标识、命名空间、实际组件版本、部署清单提交及镜像摘要                              |
+| OIDC 和账号    | 历史 Keycloak 隔离测试，本轮合成发行方                         | 核准 issuer、客户端、回调、准入映射、两个新受邀测试账号及一个能认证但未获准的测试账号                 |
+| 门户和应用入口 | 历史 HTTPS 通配子域、WebSocket 101 与缓冲调整后复跑            | 核准域名、DNS、Chromium 信任链、入口代理流式及 Upgrade 配置和模型端点                                 |
+| 私网和权限     | 历史 Kubernetes Provider 与 Gateway 访问路径，仓库只读观察身份 | 从实际 Bento Pod 到沙盒 API 与 DSH 的私网路径，服务身份及最小权限，平台数据库和沙盒绑定的只读取证权限 |
+| CSI 与真实绑定 | 历史 HostPath CSI 的独立 PVC/PV/Pod UID 及重登复用             | 核准 CSI 和 StorageClass、绑定与回收策略，现场核对 Workspace、PVC/PV 和实例身份                       |
+
+### 本机执行结果
+
+Go 1.25.3、Node.js 22.23.2、npm 10.9.8、PostgreSQL 17.12、Playwright Core 1.66.0、Chrome for Testing 160.0.8195.19（headless shell）。PostgreSQL 用 `initdb -A trust --no-locale` 初始化在本轮私有临时目录，仅监听该目录的 Unix socket。测试库为 `bena01`，DSN 采用 `sslmode=disable timezone=UTC`。测试完毕停库并清理本轮目录。以本机的独立安装路径设置以下变量即可复跑。
+
+```sh
+BENTO_AUTH_TEST_DATABASE_URL='host=<临时目录> dbname=bena01 sslmode=disable timezone=UTC' \
+BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 绝对路径>' \
+BENTO_TEST_CHROMIUM='<chrome-headless-shell 绝对路径>' \
+  go -C apps/bento-server test -race -count=1 -v \
+    -run '^(TestAdmissionHTTP|TestPortalLoginFailures|TestPortalLoginLogoutAcrossReplicasBrowser|TestPortalOpenPreparationBrowser)$' \
+    ./internal/server
+```
+
+| 场景                  | 本轮实测                                                                                                                                                                               | 待补证                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| BEN-01-01             | Chromium 完成跨副本登录，登录走副本 1，回调走副本 0。环境入口导航过程中等待夹具页面超时，日志同时出现本机 TLS 握手错误，原因待定位。                                                   | 本轮未执行到旧会话拒绝及重登恢复。目标组织 OIDC 和原绑定仍待复验。                                 |
+| BEN-01-02（准入拒绝） | `TestPortalLoginFailures` 八项通过，含 `NotAdmitted`。                                                                                                                                 | 目标未准入账户的浏览器回调以及零会话、零 Workspace、零沙盒的前后读回。                             |
+| BEN-02-01             | `TestPortalOpenPreparationBrowser` 失败。阻断夹具收到 `pending_confirmation` 及 `preparationPhase: checking_binding`，脚本的精确对象断言只列出了前者及操作标识。                       | 本轮未完成夹具流程。目标两名成员首次打开的就绪、正确挂载及独立 UID 仍待实测。                      |
+| BEN-06-01             | 本轮只核对前置和既有归档索引。                                                                                                                                                         | 核准集群中复验真实浏览器路径、Bento 至沙盒 API 及 Gateway 至私网 DSH 的访问。                      |
+| BEN-09-01             | `TestAdmissionHTTP` 主流程执行到退出后拒绝，`SharedRoleChanges` 和 `RetainedWorkspace` 通过。同次运行的 `WorkspaceDisposition` 断言报出处置查询响应含 `reason-private`，导致整体失败。 | 目标以真实准入操作加两名受邀账号首次分配，核对获批但未打开时没有分配，未获准主体无新增会话和资源。 |
+
+正式 BEN-A01 继续受阻。核准前置齐全后，按本页[复跑步骤](#复跑)先记录平台与沙盒的初始状态。受邀账号分别登录并打开环境，读回平台成员与 Workspace 记录，以及沙盒 PVC/PV 和实例 UID。对未获准主体比较登录前后的会话与资源记录。随后回放登出前的会话和入口凭据，再登录并比较原 Workspace 与卷标识。保存脱敏浏览器结果、双集群只读记录与校验和。
