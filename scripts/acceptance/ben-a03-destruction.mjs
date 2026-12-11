@@ -1,0 +1,135 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+export async function writeWorkspacePdf(account, origin, source, input, status, check, timeout) {
+    const query = new URLSearchParams({ name: source.name, sha256: source.sha256 });
+    const response = await account.context.request.post(origin + '/api/bento/workspace-pdf?' + query, {
+        headers: { Origin: origin, 'Content-Type': 'application/pdf' }, data: input, maxRedirects: 0, timeout,
+    });
+    status(response.status(), [201]);
+    const saved = await response.json();
+    check(saved.path === source.path && saved.bytes === source.bytes && saved.sha256 === source.sha256,
+        'Authenticated DSH PDF import receipt differs from source');
+}
+
+export function destructionFlow({ portal, status, check, timeout }) {
+    const reason = 'BEN-10-01 isolated online destruction';
+    let requestId;
+    async function post(session, path, data, expected, key) {
+        const headers = { Origin: portal };
+        if (key) headers['Idempotency-Key'] = key;
+        const response = await session.request.post(portal + path, { headers, data });
+        status(response.status(), [expected]);
+        return response;
+    }
+    async function read(session, path) {
+        const response = await session.request.get(portal + path);
+        status(response.status(), [200]);
+        return response.json();
+    }
+    return {
+        async createDshData(account, origin) {
+            const { request } = account.context;
+            const marker = 'ben1001-' + randomUUID();
+            const filename = marker + '.txt';
+            const attachment = Buffer.from('DSH attachment ' + marker);
+            const sha256 = createHash('sha256').update(attachment).digest('hex');
+            async function rpc(method, args) {
+                const rpcId = randomUUID();
+                const response = await request.post(origin + '/api/' + method, {
+                    headers: { Origin: origin },
+                    data: { type: 'client-request', rpcId, method, payload: { args } },
+                });
+                status(response.status(), [200]);
+                const envelope = await response.json();
+                check(envelope.rpcId === rpcId && envelope.result?.ok, 'Native DSH ' + method + ' failed');
+                return envelope.result.value;
+            }
+            const { sessionId } = await rpc('session/create', { request: {} });
+            check(/^session-[a-f0-9-]{36}$/.test(sessionId), 'Native DSH did not create a session');
+            const { receiptId, file } = await rpc('fileUploads/upload', {
+                agentId: sessionId, request: { name: filename, data: attachment.toString('base64') },
+            });
+            check(receiptId && file?.attachmentId === 'sha256:' + sha256 && file.name === filename &&
+                file.bytes === attachment.length, 'Native DSH did not store the attachment');
+            const prompt = await rpc('session/prompt', {
+                request: { sessionId, requestId: randomUUID(), mode: 'queue',
+                    content: [{ type: 'text', text: marker }, { type: 'file', receiptId }] },
+            });
+            check(prompt.accepted, 'Native DSH did not accept the prompt and attachment');
+            const { namespaces } = await rpc('settings/describe', {});
+            const settings = namespaces.find(item => item.ns === 'ui-theme');
+            check(settings && Number.isInteger(settings.revision), 'Native DSH theme settings unavailable');
+            const updated = await rpc('settings/update', {
+                ns: 'ui-theme', patch: { textFontFamily: marker }, expectedRevision: settings.revision,
+            });
+            check(updated.user?.textFontFamily === marker, 'Native DSH did not save the config marker');
+            const deadline = Date.now() + timeout;
+            while (Date.now() < deadline) {
+                const history = await rpc('session/events', { request: { address: { kind: 'session', sessionId } } });
+                const events = JSON.stringify(history);
+                if (events.includes(marker) && events.includes(file.attachmentId)) {
+                    return { marker, sessionId, filename, sha256 };
+                }
+                await delay(250);
+            }
+            check(false, 'Native DSH history did not contain the prompt and attachment');
+        },
+        async request(member, workspaceId) {
+            const path = '/api/v1/workspaces/' + workspaceId + '/destruction-requests';
+            const response = await post(member, path, { reason }, 201, randomUUID());
+            const result = await response.json();
+            requestId = result.requestId;
+            check(requestId && result.workspaceId === workspaceId && result.status === 'submitted' &&
+                response.headers().location === path + '/' + requestId, 'Unexpected destruction request receipt');
+            const stored = await read(member, response.headers().location);
+            check(stored.requestId === requestId && stored.workspaceId === workspaceId && stored.reason === reason,
+                'Destruction request readback did not match');
+            return { requestId, workspaceId };
+        },
+        async destroy(operator, workspaceId, memberId) {
+            const path = '/api/v1/ops/workspaces/' + workspaceId;
+            const approval = await post(operator, path + '/destruction-confirmations', {
+                requestId, memberId, scope: 'workspace_and_dsh', backupPolicy: 'retain_separately',
+            }, 201);
+            const { confirmationId } = await approval.json();
+            check(confirmationId, 'Destruction confirmation did not return an ID');
+            const response = await post(operator, path + '/destroy', { confirmationId, reason }, 202, randomUUID());
+            const { operationId, workspaceState, onlineDeletion } = await response.json();
+            const operationPath = '/api/v1/operations/' + operationId;
+            check(operationId && response.headers().location === operationPath &&
+                workspaceState === 'destruction_locked' && onlineDeletion === 'pending_confirmation',
+                'Destruction did not persist the initial lock');
+            let result;
+            const deadline = Date.now() + timeout;
+            do {
+                result = await read(operator, operationPath);
+                check(result.operationId === operationId && result.kind === 'destroy' &&
+                    result.backupState === 'pending_confirmation' && result.capacityRecovery === 'pending_confirmation',
+                    'Destruction changed operation or reported unmeasured backup or capacity outcomes');
+                if (result.onlineDeletion === 'confirmed' && result.storageReclamation === 'confirmed') break;
+                await delay(500);
+            } while (Date.now() < deadline);
+            check(result.onlineDeletion === 'confirmed' && result.storageReclamation === 'confirmed',
+                'Online deletion and CSI reclamation were not confirmed');
+            check(result.status === 'succeeded' && result.workspaceState === 'destroyed', 'Unexpected destruction terminal state');
+            return { requestId, confirmationId, ...result };
+        },
+        async verifyDisposition(operator, audit) {
+            const path = '/api/v1/ops/workspaces/' + audit.workspaceId + '/disposition';
+            const result = await read(operator, path);
+            const { destruction, lastObservedAt } = result;
+            check(result.workspaceId === audit.workspaceId && result.memberId === audit.memberId &&
+                result.workspaceState === 'destroyed' && result.binding?.volume === audit.pvcUid + '/' + audit.pvUid &&
+                result.exit?.operationId === audit.exitId && result.exit.writeReleased === true &&
+                destruction?.operationId === audit.operationId && destruction.onlineDeletion === 'confirmed' &&
+                destruction.storageReclamation === 'confirmed' && destruction.capacityRecovery === 'pending_confirmation' &&
+                destruction.backupState === 'pending_confirmation' &&
+                result.operations.some(item => item.kind === 'destroy' && item.operationId === audit.operationId &&
+                    item.actorId === audit.operatorId), 'Disposition does not match the original destruction audit');
+            const newest = Math.max(...[audit.writeReleaseConfirmedAt, audit.onlineDeletedAt, audit.csi.CompletedAt].map(Date.parse));
+            check(Date.parse(lastObservedAt) === newest, 'Disposition timestamp does not match the latest durable observation');
+            return lastObservedAt;
+        },
+    };
+}

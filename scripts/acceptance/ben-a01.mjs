@@ -95,6 +95,7 @@ async function step(name, run) {
     const detail = await run();
     evidence.checks.push({ name, result: 'passed', elapsedMs: Date.now() - started, ...detail });
     process.stdout.write(`PASS ${name}\n`);
+    return detail;
 }
 
 function matches(response, targetOrigin, path, method) {
@@ -162,6 +163,10 @@ try {
     await writeFile(evidencePath, JSON.stringify(evidence), { flag: 'wx', mode: 0o600 });
     reserved = true;
     const config = JSON.parse(await readFile(configPath, 'utf8'));
+    if (operationsExit && config.operationsExit?.destruction === true) {
+        check(!config.operationsExit.dispositionAudit, 'Select one BEN-A03/BEN-A04 acceptance path');
+        evidence.scenario = 'BEN-A03 / BEN-10-01';
+    }
     check(config.isolated === undefined || typeof config.isolated === 'boolean', 'Invalid isolated flag');
     if (operationsExit && config.operationsExit?.dispositionAudit) evidence.scenario = 'BEN-A04 / BEN-07-01';
     evidence.mode = config.localFixture === true ? 'local-fixture' : config.isolated ? 'isolated' : 'target';

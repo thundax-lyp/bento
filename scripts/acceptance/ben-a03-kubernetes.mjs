@@ -66,9 +66,15 @@ async function confirmFence(config, ...binding) {
     throw Error('Trusted runtime and CSI receipt never arrived');
 }
 
-async function readRetainedFile(config, workspaceId, instanceId, pvcUid, pvUid, name) {
+async function readRetainedFile(config, workspaceId, instanceId, pvcUid, pvUid, name, ...dshArgs) {
     assert([workspaceId, instanceId, pvcUid, pvUid].every(value => id.test(value ?? '')));
     assert(proofName.test(name ?? ''), 'Expected a generated acceptance PDF name');
+    const [marker, sessionId, filename, attachmentHash] = dshArgs;
+    if (dshArgs.length) {
+        assert(dshArgs.length === 4 && /^ben1001-[a-f0-9-]{36}$/.test(marker) &&
+            /^session-[a-f0-9-]{36}$/.test(sessionId) && filename === marker + '.txt' &&
+            /^[a-f0-9]{64}$/.test(attachmentHash), 'Invalid native DSH fixture identifiers');
+    }
     const { kubeconfig, context, namespace, readerImage } = config;
     assert([kubeconfig, context, namespace, readerImage].every(value => typeof value === 'string' && value),
         'Configure an explicit kubeconfig, context, namespace and fixture reader image');
@@ -104,6 +110,22 @@ async function readRetainedFile(config, workspaceId, instanceId, pvcUid, pvUid, 
         test "$bytes" -le 65536
         printf '%s\\n' "$bytes"
         sha256sum "$file" | awk '{print $1}'
+        if [ "$#" -gt 1 ]; then
+            root=/proof/.dsh
+            set -- "$2" "$3" "$4" "$5"
+            history="$root/sessions/--workspace--/$2/session.v4.jsonl.zstd"
+            prefix=$(printf '%s' "$4" | cut -c 1-2)
+            attachment="$root/attachments/v1/files/$prefix/$4/$3"
+            config="$root/profiles/web/cordis.patch.yml"
+            for artifact in "$history" "$attachment" "$config"; do
+                test -s "$artifact" && test ! -L "$artifact"
+                test "$(wc -c < "$artifact")" -le 131072
+                sha256sum "$artifact" | awk '{print $1}'
+            done
+            grep -Fq -- "$1" "$config"
+            base64 "$history" | tr -d '\\n'
+            printf '\\n'
+        fi
     `;
     const pod = {
         apiVersion: 'v1', kind: 'Pod',
@@ -113,7 +135,7 @@ async function readRetainedFile(config, workspaceId, instanceId, pvcUid, pvUid, 
             securityContext: { runAsUser: 0, seccompProfile: { type: 'RuntimeDefault' } },
             containers: [{
                 name: 'reader', image: readerImage, imagePullPolicy: 'IfNotPresent',
-                command: ['sh', '-c', script, 'proof', name],
+                command: ['sh', '-c', script, 'proof', name, ...dshArgs],
                 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } },
                 volumeMounts: [{ name: 'retained', mountPath: '/proof', readOnly: true }],
             }],
@@ -138,19 +160,80 @@ async function readRetainedFile(config, workspaceId, instanceId, pvcUid, pvUid, 
             if (!succeeded) await delay(500);
         }
         assert(succeeded, 'Timed out waiting for the read-only file probe');
-        const [size, sha256] = (await kube('logs', podName)).trim().split(/\s+/);
+        const [size, sha256, history, attachment, patch, historyBody] = (await kube('logs', podName)).trim().split(/\s+/);
         assert(/^\d+$/.test(size) && /^[a-f0-9]{64}$/.test(sha256), 'Invalid read-only file proof');
+        let dsh;
+        if (dshArgs.length) {
+            assert(attachment === attachmentHash && [history, patch].every(value => /^[a-f0-9]{64}$/.test(value ?? '')),
+                'Original volume did not contain the expected DSH attachment, history and config');
+            const raw = Buffer.from(historyBody, 'base64');
+            assert.equal(createHash('sha256').update(raw).digest('hex'), history, 'DSH history checksum mismatch');
+            const decoded = spawnSync('zstd', ['-dc'], { input: raw, timeout: 5000, maxBuffer: 2 ** 20 });
+            assert(decoded.status === 0 && decoded.stdout.includes(marker) && decoded.stdout.includes(attachmentHash),
+                'Original session log does not contain the prompt and attachment reference');
+            dsh = { history, attachment, config: patch };
+        }
         await verifyBinding();
-        return { workspaceId, instanceId, pvcUid, pvUid, bytes: Number(size), sha256, readOnly: true };
+        return { workspaceId, instanceId, pvcUid, pvUid, bytes: Number(size), sha256, readOnly: true, dsh };
     } finally {
         if (created) await kube('delete', 'pod', podName, '--wait=true', '--timeout=10s');
     }
 }
 
+async function readDestructionAudit(config, workspaceId, instanceId, pvcUid, pvUid, volumeHandle,
+    exitId, closeId, requestId, confirmationId, operationId, memberId) {
+    assert([workspaceId, instanceId, pvcUid, pvUid, volumeHandle, exitId, closeId,
+        requestId, confirmationId, operationId, memberId].every(value => id.test(value ?? '')),
+        'Invalid destruction audit identifiers');
+    const dsn = process.env[config.databaseEnv];
+    assert(dsn, 'Missing isolated read-only database DSN');
+    const sql = `SELECT json_build_object(
+        'operationId', o.operation_id, 'operatorId', o.actor_id, 'memberId', d.member_id,
+        'workspaceId', o.workspace_id, 'exitId', e.operation_id, 'closeId', e.close_operation_id,
+        'requestId', r.request_id, 'confirmationId', d.confirmation_id, 'pvName', o.target->>'PVName',
+        'writeReleaseConfirmedAt', c.write_release_confirmed_at,
+        'onlineDeletedAt', o.online_deleted_at, 'csi', o.storage_receipt)
+        FROM workspace_destruction_operation o
+        JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id
+        JOIN workspace_destruction_request r ON r.request_id = d.request_id
+        JOIN workspace_member_exit e ON e.workspace_id = o.workspace_id AND e.member_id = d.member_id
+        JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = o.workspace_id
+        WHERE o.operation_id = '${operationId}' AND o.workspace_id = '${workspaceId}'
+          AND r.request_id = '${requestId}' AND r.applicant_id = '${memberId}' AND r.workspace_id = o.workspace_id
+          AND d.confirmation_id = '${confirmationId}' AND d.workspace_id = o.workspace_id
+          AND d.member_id = r.applicant_id AND d.actor_id = o.actor_id AND o.actor_id <> d.member_id
+          AND d.scope = 'workspace_and_dsh' AND d.backup_policy = 'retain_separately'
+          AND e.operation_id = '${exitId}' AND e.close_operation_id = '${closeId}'
+          AND c.status = 'succeeded' AND c.write_release_confirmed_at <= o.online_deleted_at
+          AND d.instance = '${instanceId}' AND d.volume = '${pvcUid}/${pvUid}'
+          AND o.target->>'OperationID' = o.operation_id AND o.target->>'VolumeHandle' = '${volumeHandle}'
+          AND o.target#>>'{Released,OperationID}' = e.close_operation_id
+          AND o.target#>>'{Released,Instance}' = d.instance AND o.target#>>'{Released,Volume}' = d.volume
+          AND o.online_deleted_at IS NOT NULL AND o.storage_receipt->>'OperationID' = o.operation_id
+          AND o.storage_receipt->>'PVUID' = '${pvUid}' AND o.storage_receipt->>'VolumeHandle' = '${volumeHandle}'`;
+    const row = (await run('psql', ['-XAtw', '-d', dsn, '-v', 'ON_ERROR_STOP=1', '-c', sql], {
+        env: { ...process.env, PGOPTIONS: '-c default_transaction_read_only=on' },
+    })).trim();
+    assert(row, 'Audit did not link destruction, member request, operator confirmation, exit and original storage');
+    const proof = JSON.parse(row);
+    assert(id.test(proof.pvName ?? '') && proof.csi?.EventID && proof.csi?.CompletedAt, 'Missing original CSI deletion receipt');
+    const claim = 'workspace-' + createHash('sha256').update(workspaceId).digest('hex').slice(0, 32);
+    for (const resource of [['pvc', claim], ['pv', proof.pvName]]) {
+        const result = await run('kubectl', ['--kubeconfig', config.kubeconfig, '--context', config.context,
+            '--namespace', config.namespace, 'get', ...resource, '--ignore-not-found', '-o', 'name']);
+        assert(!result.trim(), 'Original ' + resource[0] + ' remains after confirmed CSI deletion');
+    }
+    return { ...proof, pvcUid, pvUid, instanceId, pvcAbsent: true, pvAbsent: true };
+}
+
 try {
-    assert(configPath && ['fence', 'retained-file', 'exit-audit'].includes(mode), 'Use <config.json> fence|retained-file|exit-audit <operation and binding arguments>');
+    const observers = {
+        fence: confirmFence, 'retained-file': readRetainedFile,
+        'exit-audit': readExitAudit, 'destruction-audit': readDestructionAudit,
+    };
+    assert(configPath && Object.hasOwn(observers, mode),
+        'Use <config.json> fence|retained-file|exit-audit|destruction-audit <identifiers>');
     const config = JSON.parse(await readFile(configPath, 'utf8'));
-    const observers = { fence: confirmFence, 'retained-file': readRetainedFile, 'exit-audit': readExitAudit };
     const proof = await observers[mode](config, ...args);
     process.stdout.write(JSON.stringify(proof) + '\n');
 } catch (error) {
