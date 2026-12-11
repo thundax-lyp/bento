@@ -164,6 +164,7 @@ try {
     await writeFile(evidencePath, JSON.stringify(evidence), { flag: 'wx', mode: 0o600 });
     reserved = true;
     const config = JSON.parse(await readFile(configPath, 'utf8'));
+    if (operationsExit && config.operationsExit?.rejoin) evidence.scenario = 'BEN-09-05';
     if (operationsExit && config.operationsExit?.destruction === true) {
         check(!config.operationsExit.dispositionAudit, 'Select one BEN-A03/BEN-A04 acceptance path');
         evidence.scenario = 'BEN-A03 / BEN-10-01';

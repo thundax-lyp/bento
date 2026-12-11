@@ -87,11 +87,11 @@ function authorize([workspace, pvcUID, pvUID, operation]) {
     assert.equal(pv.spec.claimRef.uid, pvcUID);
     assert.equal(pv.spec.claimRef.namespace, namespace);
     assert.equal(pv.spec.persistentVolumeReclaimPolicy, 'Delete');
-    const scoped = query(`SELECT EXISTS (SELECT 1 FROM workspace_destruction_operation d
+    const scoped = query(`SELECT to_json(EXISTS (SELECT 1 FROM workspace_destruction_operation d
       JOIN default_workspace w USING (workspace_id)
       WHERE d.workspace_id = '${workspace}' AND d.operation_id = '${operation}'
         AND w.member_id = '${config.destructibleMember}' AND w.volume = '${pvcUID}/${pvUID}'
-        AND d.online_deleted_at IS NULL)`);
+        AND d.online_deleted_at IS NULL))`);
     assert(scoped, 'The locked Workspace is outside the synthetic deletion scope');
     // The platform worker has a separate ServiceAccount and still submits UID and
     // resourceVersion preconditions. Grant its delete verb for only this claim.

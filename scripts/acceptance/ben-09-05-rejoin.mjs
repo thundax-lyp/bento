@@ -182,6 +182,9 @@ export async function runRejoin({
             destruction = await flow.destroy(operator.context, original.workspaceId, memberId, async operationPath => {
                 await restore();
                 const lockedMember = await login('alice', true);
+                const before = await (await get(lockedMember, route.summary)).json();
+                check(before.workspaceId === original.workspaceId && before.workspaceState === 'destruction_locked',
+                    'Default Workspace summary lost the pending destruction lock');
                 const blocked = await post(lockedMember, route.open, 409, undefined, randomUUID());
                 await post(lockedMember, route.access(original.workspaceId), 404);
                 const locked = await (await get(operator, operationPath)).json();
@@ -200,6 +203,10 @@ export async function runRejoin({
         await step('fresh Keycloak login after online deletion provisions an empty Workspace', async () => {
             await restore();
             const fresh = await login('alice', true);
+            const before = await (await get(fresh, route.summary)).json();
+            check(before.workspaceState === 'uninitialized' && before.environmentState === 'absent' && !before.workspaceId,
+                'Confirmed deletion did not expose the first-open action');
+            await post(fresh, route.access(original.workspaceId), 404);
             const allocated = await openWorkspace(fresh, true);
             const current = await binding(allocated);
             check(['workspaceId', 'instanceId', 'pvcUid', 'pvUid'].every(key => current[key] !== original[key]),
