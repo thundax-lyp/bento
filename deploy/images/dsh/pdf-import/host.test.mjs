@@ -173,6 +173,51 @@ function verifyVersion(upload, path, body = bytes) {
     return upload(new Request(endpoint + "/file?" + query));
 }
 
+function mutation(upload, query, method = "GET") {
+    return upload(new Request(endpoint + "/mutation?" + new URLSearchParams(query), { method }));
+}
+
+test("rename and delete contend on the observed file without double application", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const path = "source.pdf";
+    const to = "renamed.pdf";
+    assert.equal((await upload(request(path))).status, 201);
+    const { source } = await (await mutation(upload, { path })).json();
+    const [renamed, removed] = await Promise.all([
+        mutation(upload, { path, to, version: source.version }, "POST"),
+        mutation(upload, { path, version: source.version }, "POST"),
+    ]);
+    assert.equal(renamed.status, 200);
+    assert.equal(removed.status, 409);
+    assert.equal((await removed.json()).code, "file_operation_in_progress");
+    const state = await (await mutation(upload, { path, to })).json();
+    assert.equal(state.source, null);
+    assert.equal(state.destination.identity, source.identity);
+    assert.deepEqual(await readFile(join(root, to)), bytes);
+    assert.deepEqual(await readdir(root), [to]);
+});
+
+test("mutations reject invalid paths, symlink sources and occupied targets", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const path = "original.pdf";
+    const alias = "alias.pdf";
+    assert.equal((await upload(request(path))).status, 201);
+    await symlink(join(root, path), join(root, alias));
+    const { source } = await (await mutation(upload, { path: join(root, path) })).json();
+    const version = source.version;
+    assert.equal((await mutation(upload, { path, to: "../outside.pdf", version }, "POST")).status, 400);
+    const sourceAlias = await mutation(upload, { path: alias, version }, "POST");
+    assert.equal(sourceAlias.status, 409);
+    assert.equal((await sourceAlias.json()).code, "version_mismatch");
+    const targetAlias = await mutation(upload, { path, to: alias, version }, "POST");
+    assert.equal(targetAlias.status, 409);
+    assert.equal((await targetAlias.json()).code, "file_exists");
+    assert.deepEqual(await readFile(join(root, path)), bytes);
+    assert.deepEqual(await readFile(join(root, alias)), bytes);
+});
+
 test("an interrupted transfer with a valid PDF prefix cannot publish", async (t) => {
     const root = await workspace(t);
     const upload = uploadTo(root);

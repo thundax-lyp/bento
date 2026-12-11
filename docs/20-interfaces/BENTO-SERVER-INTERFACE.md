@@ -60,6 +60,10 @@ Gateway 按环境会话中的成员合并计量 SSE 和 WebSocket。已声明 SS
 
 Workspace 文件系统空间耗尽时导入返回 507 `workspace_storage_full`，只读时返回 503 `workspace_read_only`，其他保存异常返回 503 `workspace_save_failed`。界面展示失败原因。写入者中断且界面未收到导入回执时，通过版本核对确认内容是否已发布，再决定是否重试。
 
+BEN-12-02 首期的竞争范围是同一 Workspace 中由 PDF 扩展受理的导入、改名和删除。三者共享沙盒内互斥门禁。DSH 及其他进程直接写卷属于另一个写入范围。文件操作沿用环境会话授权，仅针对卷根目录、符合现有文件名和大小限制的常规 PDF。改名保留原字节，目标已有目录项时返回冲突。改名不改变逻辑用量，删除后下次导入按真实常规文件重新计量。
+
+`GET /api/bento/workspace-pdf/mutation?path=…` 回读源文件，可用 `to` 同时回读目标。结果中的 `source` 和 `destination` 使用 `null` 表示路径空缺，`kind: other` 表示路径上已有其他条目。可操作的 PDF 带 `path`、`bytes`、`sha256`、文件身份 `identity` 和版本 `version`。同一路径 POST 提交源路径和所观察的 `version`，改名须带 `to`，删除省略 `to`。200 确认完成，409 区分在途、版本变化和重名。错误代码 `mutation_failed` 表示明确失败，`mutation_unconfirmed` 和无明确回执进入待确认。浏览器随即保留目标信息供显式回读，不自动重投。回读结论限定于查询时的卷状态。
+
 ## 运营操作
 
 以下为 MVP 路径和语义草案。运营页面调用同一权限与状态契约。操作者身份来自有效会话。成员准入使用可信 OIDC 的 issuer 和 subject。
