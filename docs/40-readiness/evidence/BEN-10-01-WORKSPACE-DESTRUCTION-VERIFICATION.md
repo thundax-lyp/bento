@@ -17,3 +17,37 @@
 ## BEN-A03 已锁定原卷的在线删除和 CSI 回收
 
 2026-12-10，在独立 K3s v1.34.1、HostPath CSI v1.17.1、PostgreSQL 17.11 和 HTTPS 测试路由上预置已受理操作。运行时和 CSI 证据确认原写入端释放，工作器使用同一操作 ID 和原卷 CSI 身份执行删除，独立身份只获准删除目标 PVC。原 PVC、PV 和后端目录均已移除，目录包含 Workspace 文件和模拟 DSH 历史、附件及配置。HTTPS 首先确认在线删除，再依原 CSI 卷的成功 DeleteVolume 回执确认资源回收。第二账号读回原文件，实际容量和备份继续待确认。PostgreSQL 另验了绑定变化、取回在途、暂存未清、同一 Workspace 行被占用及提交结果不明时的行为。真实 DSH 写入、取回后联合销毁及目标部署的存储观察端待验。 [K3s HTTPS 验证](../../../apps/bento-server/internal/workspace/destruction_kubernetes_test.go) · [PostgreSQL 验证](../../../apps/bento-server/internal/workspace/destruction_request_test.go)
+
+## BEN-A03 原生 DSH 在线销毁复验入口
+
+从 [BEN-A03 退出联验的隔离配置](BEN-A03-EXIT-VERIFICATION.md#实验步骤与复跑入口) 开始。使用一个全新的独占 PostgreSQL 和 K3s，锁定 [DSH 镜像](../../../deploy/images/dsh/Dockerfile) 与 HostPath CSI v1.17.1。销毁轮使用 `ReadWriteOncePod`、`Immediate` 及 `Delete` 的 StorageClass，以便原 PVC 删除后由 CSI 回收原卷。保留退出回执观察器和原卷只读检查器。运行机器须能经隔离网络访问实际沙盒 Pod，且配备 `kubectl`、`psql`、`zstd` 和 Chromium。
+
+在 BEN-A03 浏览器配置的 `operationsExit` 增加 `"destruction": true`，并设置 `destructionAuditCommand` 为 `["node", "scripts/acceptance/ben-a03-kubernetes.mjs", "<退出观察配置绝对路径>", "destruction-audit"]`。使用 [销毁权限配置](../../../deploy/kubernetes/destruction/access.yaml) 提供独立的 `BENTO_A03_DELETER_KUBECONFIG`，授予专用身份在沙盒命名空间执行 PVC 删除的权限。审计观察配置的 DSN 需要只读查询退出、关闭、销毁申请、确认和操作记录。运行与退出联验相同的 Go 浏览器入口，并为每次验证使用新证据路径。
+
+浏览器从受邀账号进入实际 DSH，写入 PDF。退出账号通过原生 DSH RPC 创建会话、提交带附件的提示并写入主题设置。退出后在原 PVC 上只读验证 PDF、压缩会话记录、附件摘要和配置标记。读卷 Pod 退出后，运营账号确认并受理销毁，由持久工作器执行原卷删除。运营查询和只读审计回读关联原退出、关闭、申请、确认、销毁操作及 CSI 卷。核对目标 PVC、PV 及 HostPath 后端目录消失，旧环境和旧会话访问拒绝，对照账号仍经原 DSH 读取相同 PDF。
+
+PDF 导入和读回用已登录浏览器上下文的请求接口。遇到导入回执 `502` 时只重投一次原文件名与原字节，并核对相同摘要。
+
+成功的 CSI DeleteVolume 回执单独记录。物理容量核算和备份处置保持待确认。该轮的销毁入口从退出保留直接进入销毁，授权取回交付与核准目标拓扑由其独立场景验收。
+
+### 2026-12-11 隔离联验实测
+
+11:28:58–11:30:56（UTC+8），在 B 线独占 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17 和 Chrome Headless Shell 159.0.8154.6 上，通过上述 Go 浏览器入口完成 13 项断言。Bento 运行源码基于合入 C 线 PR #82 的 `6433f8394451e25f42cf9bb4f0807fdaf1a06fd7`，使用仓库镜像固定的原生 DSH 0.2.2-rc.5。三个测试身份经隔离签名 OIDC 登录。Bento 测试进程在该 K3s 节点的网络命名空间内直连沙盒 Pod。
+
+| 检查                     | 实测结果                                                                                                                                                                                                                |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 两成员进入环境并保存文件 | 两个原生 WebSocket 返回 `101`。通过各自已认证的 DSH 导入接口保存 329 字节 PDF，再经原生 DSH 读回并核对 SHA-256。                                                                                                        |
+| 原卷持久数据             | 退出释放后以只读方式挂载原卷，核对 PDF、原生 `session.v4.jsonl.zstd` 中的提示及附件引用、原生附件字节摘要、`cordis.patch.yml` 中的配置标记。                                                                            |
+| 退出与在线销毁           | 申请和运营确认各返回 `201`，退出与销毁受理各返回 `202`。退出后旧会话、入场票据、原环境和重新登录分别返回 `401`、`404`、`401`、`403`，原 WebSocket 在 51 ms 内关闭。销毁后原环境和旧会话仍返回 `401`。                   |
+| 原卷与处置审计           | 原 PVC、PV 和 CSI 后端目录消失。原卷成功 DeleteVolume，`onlineDeletion` 与 `storageReclamation` 分别确认为 `confirmed`。运营查询关联原退出、销毁与操作者，`lastObservedAt` 等于本轮最新持久观测 11:30:51.892（UTC+8）。 |
+| 对照账号                 | 原 Workspace、实例和 PVC/PV UID 一致，原有 WebSocket 保持可用，并从实际 DSH 读回摘要相同的 PDF。                                                                                                                        |
+
+- 退出操作 · `2dae3267-f059-4e8e-84cf-5e015e05d96c`
+- 关闭操作 · `1a638b76-0bfe-4465-9927-e5c0abb9300c`
+- 销毁申请 · `249d61ae-9bda-4d9b-a167-027b92e05bbc`
+- 运营确认 · `c5f144c7-ddcb-481a-849e-1c737767c0d6`
+- 销毁操作 · `dbf4984d-0d52-4252-81cb-35bbfefb0789`
+- 原 PVC/PV UID · `4f1b0808-47fb-46b6-a504-c0ef36731957` / `3bd77d7f-b0cf-4c35-926b-c40ffc48205d`
+- CSI 卷句柄 · `0187ac6e-f513-11f1-8967-aa4dd2a71225`
+
+BEN-10-01 开发状态为「已实现」。`capacityRecovery` 和 `backupState` 均为 `pending_confirmation`。核准目标拓扑和依赖的正式验收为「受阻」。

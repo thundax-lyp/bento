@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-import { readPdf, uploadPdf } from './ben-a02-lifecycle.mjs';
+import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from './ben-a03-destruction.mjs';
 
 const execute = promisify(execFile);
 
@@ -158,10 +158,14 @@ export async function runOperationsExit({
     config, portal, route, operationPattern, environment, login, openWorkspace,
     step, status, check, until, timeout, observeBinding,
 }) {
-    const { pdf, memberId, fenceCommand, retainedFileCommand } = config.operationsExit ?? {};
+    const { pdf, memberId, fenceCommand, retainedFileCommand, destructionAuditCommand } = config.operationsExit ?? {};
+    const destruction = config.operationsExit?.destruction &&
+        destructionFlow({ portal, status, check, timeout });
     check(config.isolated === true && typeof memberId === 'string' && memberId.trim() &&
         typeof pdf === 'string' && pdf, 'Use an isolated deployment and a dedicated exit member and PDF');
-    for (const command of [fenceCommand, retainedFileCommand]) {
+    const commands = [fenceCommand, retainedFileCommand];
+    if (destruction) commands.push(destructionAuditCommand);
+    for (const command of commands) {
         check(Array.isArray(command) && command.length > 0 && command.every(arg => typeof arg === 'string' && arg),
             'Configure the fence and retained-file commands');
     }
@@ -191,12 +195,22 @@ export async function runOperationsExit({
 
     await step('both members write and read back the test file through DSH', async () => {
         for (const [account, workspace] of [[alice, a], [bob, b]]) {
-            await uploadPdf(account.page, workspace.entry.origin, source, input, status, check);
-            await readPdf(account.page, workspace.entry.origin, source, timeout, check);
+            await writeWorkspacePdf(account, workspace.entry.origin, source, input, status, check, timeout);
+            await readWorkspacePdf(account, workspace.entry.origin, source, status, check, timeout);
         }
         const { path, bytes, sha256 } = source;
         return { path, bytes, sha256 };
     });
+
+    let dshData;
+    if (destruction) {
+        await step('native DSH stores a session, attachment and settings on the exiting Workspace', async () => {
+            dshData = await destruction.createDshData(alice, a.entry.origin);
+            return dshData;
+        });
+        await step('member submits and reads back the destruction request', () =>
+            destruction.request(alice.context, a.workspaceId));
+    }
 
     let page, operationId, operationPath, submittedAt, effectiveAt;
     let pendingTicket, ticketAt, cookie;
@@ -276,7 +290,7 @@ export async function runOperationsExit({
             reLogin: denied.callbackStatus, disconnectMs };
     });
 
-    await step('trusted runtime and CSI receipt confirms release of the original writer', async () => {
+    const release = await step('trusted runtime and CSI receipt confirms release of the original writer', async () => {
         const { workspaceId, instanceId, pvcUid, pvUid } = original;
         const receipt = await observe(fenceCommand, operationId, workspaceId, instanceId, pvcUid, pvUid);
         check(receipt.exitOperationId === operationId && typeof receipt.operationId === 'string' &&
@@ -325,19 +339,43 @@ export async function runOperationsExit({
 
     await step('original retained volume contains the identical file with a read-only mount', async () => {
         const { workspaceId, instanceId, pvcUid, pvUid } = original;
-        const proof = await observe(retainedFileCommand, workspaceId, instanceId, pvcUid, pvUid, source.name);
+        const args = dshData ? [dshData.marker, dshData.sessionId, dshData.filename, dshData.sha256] : [];
+        const proof = await observe(retainedFileCommand, workspaceId, instanceId, pvcUid, pvUid, source.name, ...args);
         check(proof.workspaceId === workspaceId && proof.instanceId === instanceId && proof.pvcUid === pvcUid &&
             proof.pvUid === pvUid && proof.readOnly === true && proof.bytes === source.bytes &&
             proof.sha256 === source.sha256, 'Retained read-only volume proof differs from the original file or binding');
-        return { workspaceId, pvcUid, pvUid, bytes: proof.bytes, sha256: proof.sha256, readOnly: true };
+        if (dshData) check(proof.dsh?.attachment === dshData.sha256 && proof.dsh?.history && proof.dsh?.config,
+            'Original volume did not contain all three native DSH artifacts');
+        return { workspaceId, pvcUid, pvUid, bytes: proof.bytes, sha256: proof.sha256, readOnly: true, dsh: proof.dsh };
     });
+
+    if (destruction) {
+        const destroyed = await step('operator confirms original Workspace and reads the completed destruction', () =>
+            destruction.destroy(page.context(), a.workspaceId, memberId));
+        await step('audit joins the original request, operator and exit to the deleted volume', async () => {
+            const { workspaceId, instanceId, pvcUid, pvUid } = original;
+            const proof = await observe(destructionAuditCommand, workspaceId, instanceId, pvcUid, pvUid,
+                release.volumeHandle, operationId, release.closeOperationId, destroyed.requestId, destroyed.confirmationId,
+                destroyed.operationId, memberId);
+            check(proof.pvcAbsent && proof.pvAbsent && proof.operatorId && proof.csi?.VolumeHandle === release.volumeHandle,
+                'Original volume deletion audit did not match the exit binding');
+            return { ...proof, lastObservedAt: await destruction.verifyDisposition(page.context(), proof) };
+        });
+        await step('original environment and portal sessions are rejected after destruction', async () => {
+            const oldEnvironment = await alice.context.request.get(a.entry.origin + '/', { maxRedirects: 0 });
+            const oldSession = await alice.context.request.get(portal + route.summary, { headers: { Cookie: cookie } });
+            status(oldEnvironment.status(), [401]);
+            status(oldSession.status(), [401]);
+            return { oldEnvironment: oldEnvironment.status(), oldSession: oldSession.status() };
+        });
+    }
 
     await step('the other member retains access to the same Workspace and file', async () => {
         check(!b.socket.closed, 'Exit closed the other member WebSocket');
         status((await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status(), [200]);
         const after = await observeBinding(config.bindingCommand, b.workspaceId, timeout);
         check(Object.keys(other).every(key => other[key] === after[key]), 'Unrelated Workspace binding changed');
-        const { bytes, sha256 } = await readPdf(bob.page, b.entry.origin, source, timeout, check);
+        const { bytes, sha256 } = await readWorkspacePdf(bob, b.entry.origin, source, status, check, timeout);
         return { ...after, bytes, sha256, webSocketStatus: b.socket.status };
     });
 }

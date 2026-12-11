@@ -72,6 +72,9 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	spaces := &workspace.Service{DB: db, Provider: provider, Template: provider.Template}
+	if operations, ok := browserConfig["operationsExit"].(map[string]any); ok && operations["destruction"] == true {
+		spaces.Destroyer = browserDestruction(t, provider)
+	}
 	server.Config.Handler, err = serverHandler(ctx, cfg, spaces)
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +86,14 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 		spaces.RunCloseOperations(ctx)
 	}()
 	defer func() { cancel(); <-done }()
+	if spaces.Destroyer != nil {
+		destroyDone := make(chan struct{})
+		go func() {
+			defer close(destroyDone)
+			spaces.RunDestructionOperations(ctx)
+		}()
+		defer func() { cancel(); <-destroyDone }()
+	}
 
 	browserConfig["portalOrigin"] = cfg.origin
 	browserConfig["idpOrigin"] = issuer.URL
