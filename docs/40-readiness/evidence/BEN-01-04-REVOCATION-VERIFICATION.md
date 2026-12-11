@@ -14,7 +14,7 @@
 
 ```sh
 BENTO_AUTH_TEST_DATABASE_URL='<独立 PostgreSQL DSN>' \
-  go -C apps/bento-server test -race . -run '^TestMemberRevocationAcrossGateways$' -count=1 -v
+  go -C apps/bento-server test -race ./internal/server -run '^TestMemberRevocationAcrossGateways$' -count=1 -v
 ```
 
 | 断言             | 2026-12-10 本地结果                                                                                                |
@@ -36,3 +36,7 @@ BENTO_AUTH_TEST_DATABASE_URL='<独立 PostgreSQL DSN>' \
 ## 未完成与恢复条件
 
 核准目标尚无联合取证。现场复验前需核准测试资源与访问配置。Readiness 开发状态为「已实现」，验收状态为「受阻」。
+
+## 历史验收记录
+
+BEN-01-04 已在本地双 Gateway、共享 PostgreSQL 和 HTTPS 入口验证运营退出。未收到回调的副本由持久授权复核关闭旧连接，另一成员连接继续可用。原 Workspace 绑定保留，运营可领取原测试文件。原生 DSH、实际 PVC 和核准目标拓扑仍待联验。

@@ -72,3 +72,7 @@ BENTO_ROLLOUT_TEST_KUBECONFIG="$scratch/kubeconfig" node scripts/acceptance/ben-
 复跑在同一独占节点重置业务命名空间、静态 PV、后端目录和数据库后重新部署。用每个 Pod 的 `server` 容器实际 imageID 回查镜像修订标签，旧版为 `sha256:2b80ef0d0621c42187e45179b5b793cebe3016a07f2525aee2bf74015cd88d9f`，新版为 `sha256:9b7752ab5233a159d148c20231affc35e4f9e7725e48f8e6e351e5e093eb4c75`。第二次中断时，EndpointSlice 中旧副本 `567b997cfb-6w8zx` 和新版副本 `f8f48b5b-w4ddn` 均就绪，被阻断的新版副本 `f8f48b5b-p4n2x` 未就绪。
 
 最终脚本于 11:59–12:01（UTC+8）复跑退出码为 `0`。同键待确认操作 `59241f16-1a3f-4893-ba79-05577b1a3f62` 在回退后完成。活动 Workspace 为 `031577d9-316f-4b10-9dc9-64d69dbe5299`，PV UID 为 `0c168eec-c0a2-4733-afad-233ee139aa16`，文件 SHA-256 为 `95f404a23c849049bfad787afaf337970c5cdd674f8103d382da33c827f66d88`。开发阶段完成，核准目标部署和指标等待验收。
+
+## 历史验收记录
+
+2026-12-11，BEN-11-03 在 C 线独立双副本 K3s 与 PostgreSQL 上完成相邻版本滚动升级和中断回退。真实 Provider 共享原绑定与 PVC，旧新副本在迁移后读取同一 Workspace 并同键重放同一未决操作。健康旧副本承接请求，回退恢复流连接，原文件 SHA-256 一致。流式后端与身份部分使用测试夹具，核准部署、入口排空与生产连续性指标仍待验。

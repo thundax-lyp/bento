@@ -11,7 +11,7 @@
 为 `BENTO_AUTH_TEST_DATABASE_URL` 和 `BENTO_WORKSPACE_TEST_DATABASE_URL` 提供专用本地 PostgreSQL 管理库连接。测试创建并删除独立数据库，通过正常登录、门户 API、Gateway 应用入口和运营 API 回读结果。
 
 ```sh
-go -C apps/bento-server test -race -count=1 -run '^TestPortalBindingMismatch$' -v .
+go -C apps/bento-server test -race -count=1 -run '^TestPortalBindingMismatch$' -v ./internal/server
 go -C apps/bento-server test -count=1 -run '^TestKubernetesBindingMismatchLeavesSameNameClaimUntouched$' -v ./internal/environment
 go -C apps/bento-server test -race -count=1 -run '^TestAdvanceCloseUsesOriginalBinding$' -v ./internal/workspace
 npm run check
@@ -29,3 +29,7 @@ npm run check
 ## A04 余项
 
 Readiness 为「已实现 / 受阻」。核准目标仍需在同一次验收中从正常 HTTPS 门户登录，用本次实验独立测试资源复验实际 Provider 的 UID、Gateway 转发、CSI 处置和对照 Workspace。[BEN-02-03 执行记录](BEN-02-03-CREATE-VERIFICATION.md)
+
+## 历史验收记录
+
+BEN-02-05 已在隔离 HTTPS 门户、Gateway 和 PostgreSQL 上验证。同名实例 UID 变化或归属不符时，原操作和原绑定进入待核对，受影响 Workspace 无应用转发和破坏性操作，另一 Workspace 正常可用。Kubernetes 命令替身另证实同名 PVC/PV 替换时适配器不会发出变更命令。A04 核准目标部署待完整验收。

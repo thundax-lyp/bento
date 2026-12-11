@@ -39,3 +39,7 @@ node --test scripts/acceptance/ben-02-02-portal.test.mjs
 - **释放，Provider 遇到 HTTP 503（44.82 秒）**。原操作 `b24707c2-3665-4a45-9362-b81b53aeebef`，原 Pod `a9d412d4-eb4c-48c2-b685-d2be59aa1c01` 仍为唯一写入端，直接写入原卷成功。恢复 API、确认旧端实际停止与 CSI 卸载后，重开操作 `ddbefd30-af10-49f9-9a6d-1d05d1e34294` 创建唯一新 Pod `888671a3-2776-4dd7-ad27-9021fbadaee7`。PVC/PV UID 为 `167a97ff-6702-4798-8b63-8e684cb8d7de/1290c09c-e020-43a5-9b01-f7ce4f4a2cca`。文件 SHA-256 为 `53595ea6a824526112823e1c93eb3759b0dfd89cac674d0481b668e48d714a20`。
 - **连接**。两个场景均观察到 Gateway 原有 HTTP 代理连接因关停受理而取消。旧会话返回 401，未兑换入口和新入口返回 404。重开后可再次申请入口。
 - **回归**。`npm run check` 和 13 项门户测试通过。UTC DSN 下启用 PostgreSQL 的全量 race 测试遇到已在 `9ce2467` 复现的 `TestAdmissionHTTP/WorkspaceDisposition` Provider 调用计数断言失败。同一 replacement Workspace 和分配键到达 Provider 两次，仍只观察到同一替换分配身份。跳过该子场景后全量 race 通过。
+
+## 历史验收记录
+
+BEN-04-02 的门户可在回执丢失或刷新后回读原关停操作。关停待确认时拒绝访问与重开，可信写入权回收后才允许使用原卷重开。核准目标仍待完整联合验收。

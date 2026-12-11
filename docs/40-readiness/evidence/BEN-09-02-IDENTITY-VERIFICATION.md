@@ -28,3 +28,7 @@ BENTO_AUTH_TEST_DATABASE_URL='<isolated PostgreSQL DSN>' \
 测试中的 Provider 隔离了沙盒实例和存储，返回每个 Workspace 独立的实例与卷标识。真实 Provider、目标环境和生产 P03 的备份恢复范围应按 [Kubernetes 生产上线验收](../KUBERNETES-PRODUCTION-CHECKLIST.md) 取证。
 
 现有安装应按 [Server 设计](../../30-designs/BENTO-SERVER-DESIGN.md#成员身份绑定) 的顺序升级并切换发行方。
+
+## 历史验收记录
+
+BEN-09-02 已在本机隔离 PostgreSQL 17 上复验。Bento Server 的真实 HTTPS 路由使用两个测试 OIDC 发行方完成运营准入、签名令牌登录、默认 Workspace 打开和访问票据签发。对照会话、成员映射和 Workspace 绑定记录，核实同发行方不同主体独立分配，未准入身份不产生会话或分配，切换发行方后相同主体仍需独立准入。预置成员 ID 冲突导致启动失败。测试使用可记录分配请求的 Provider 替身。目标环境 P03 的真实卷和恢复演练仍待取证。

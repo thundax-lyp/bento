@@ -17,10 +17,10 @@
     node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_A03_BROWSER_CONFIG" "$BENTO_A03_EVIDENCE"
     ```
 
-5. 本机可通过下列命令使用签名测试 OIDC 和 HTTPS 浏览器入口。它启动实际 Bento handler、Gateway、Kubernetes Provider 和关闭工作器。设置 `BENTO_A03_BROWSER_CONFIG`、`BENTO_A03_EVIDENCE`、`BENTO_AUTH_TEST_DATABASE_URL`、`BENTO_KUBECONFIG`、`BENTO_KUBE_CONTEXT`、`BENTO_STORAGE_CLASS`、`BENTO_DSH_IMAGE` 和浏览器配置引用的只读 DSN。测试身份按[浏览器入口的测试约定](../../../apps/bento-server/exit_browser_test.go)配置。该进程应运行在能够直接访问沙盒 Pod IP 的私网中。
+5. 本机可通过下列命令使用签名测试 OIDC 和 HTTPS 浏览器入口。它启动实际 Bento handler、Gateway、Kubernetes Provider 和关闭工作器。设置 `BENTO_A03_BROWSER_CONFIG`、`BENTO_A03_EVIDENCE`、`BENTO_AUTH_TEST_DATABASE_URL`、`BENTO_KUBECONFIG`、`BENTO_KUBE_CONTEXT`、`BENTO_STORAGE_CLASS`、`BENTO_DSH_IMAGE` 和浏览器配置引用的只读 DSN。测试身份按[浏览器入口的测试约定](../../../apps/bento-server/internal/server/exit_browser_test.go)配置。该进程应运行在能够直接访问沙盒 Pod IP 的私网中。
 
     ```sh
-    go -C apps/bento-server test -run '^TestWorkspaceExitKubernetesBrowser$' -count=1 -v .
+    go -C apps/bento-server test -run '^TestWorkspaceExitKubernetesBrowser$' -count=1 -v ./internal/server
     ```
 
 ### 容器化 K3s 的 CSI 挂载
@@ -65,3 +65,7 @@ HostPath 容器的 `pods` 和 `plugins` 路径需要双向传播。如果 CSI Po
 2026-12-09，在实际 Bento Server、Keycloak 26.8.2、PostgreSQL 17、隔离 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1 上，普通成员和跨来源退出请求被拒且无状态变化。运营人员受理后，被退出成员的两个会话、旧入口票据和重新登录均被拒，另一账号仍可使用 Workspace。相同请求复用同一退出操作，缺少停止回执时保持待确认。`7e5dea0` 的回归还覆盖准入名单变化后重投原退出操作。重新加入的生产场景待 P03 取证。
 
 节点观察器确认原写入端停止及原卷卸载后，运营查询显示保留，原 PVC/PV 和测试文件仍在。45 秒测试保留期到期后隐藏取回渠道，身份继续保持撤销。PostgreSQL 竞态测试和 Gateway WebSocket 测试还覆盖在途重开保持关闭、同进程连接取消及隔离。目标环境的跨副本断连、授权取回交付与销毁仍待验收。 [退出测试](../../../apps/bento-server/internal/workspace/exit_test.go) · [Gateway 测试](../../../apps/bento-server/internal/gateway/gateway_test.go)
+
+## 历史验收记录
+
+- **BEN-A03 退出和取回**。撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。 隔离浏览器和 K3s 已联合验证正常退出、原卷保留、运营授权受理和隔离领取。超期拒绝另有隔离证据。目标环境、运营对外交付和相关联合验收仍待完成。

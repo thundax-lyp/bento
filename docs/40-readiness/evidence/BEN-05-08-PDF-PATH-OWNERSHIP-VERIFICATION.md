@@ -28,10 +28,14 @@ node --test deploy/images/dsh/pdf-import/host.test.mjs
 npm run check
 ```
 
-运行器为每次验收构建当前 checkout 的 DSH 镜像，使用随机的 `bento-l2-ben0103-` 前缀建立两个 DSH 容器和一个 PostgreSQL 17 实例，结束时按本轮名称清理容器和镜像标签。Go 验收以竞态检测启动实际 Server 和 HTTPS Gateway。浏览器在独立上下文通过原生界面导入，使用当前 DSH 会话读回。另用容器文件系统快照和按账号记录的上游请求计数验证副作用与转发结果。 [验收运行器](../../../scripts/acceptance/ben-01-03.mjs) · [浏览器用例](../../../scripts/acceptance/ben-01-03-browser.mjs) · [Gateway 验收](../../../apps/bento-server/pdf_isolation_browser_test.go)
+运行器为每次验收构建当前 checkout 的 DSH 镜像，使用随机的 `bento-l2-ben0103-` 前缀建立两个 DSH 容器和一个 PostgreSQL 17 实例，结束时按本轮名称清理容器和镜像标签。Go 验收以竞态检测启动实际 Server 和 HTTPS Gateway。浏览器在独立上下文通过原生界面导入，使用当前 DSH 会话读回。另用容器文件系统快照和按账号记录的上游请求计数验证副作用与转发结果。 [验收运行器](../../../scripts/acceptance/ben-01-03.mjs) · [浏览器用例](../../../scripts/acceptance/ben-01-03-browser.mjs) · [Gateway 验收](../../../apps/bento-server/internal/server/pdf_isolation_browser_test.go)
 
 ## 已有证据与目标缺口
 
 - PR #75 在两个原生 DSH 实例上验证跨账号元数据和原生二进制读回均由 Gateway 拒绝。 [隔离证据](BEN-01-03-SAVED-PDF-ISOLATION-VERIFICATION.md) · [PR #75](https://github.com/thundax-lyp/bento/pull/75)
 - PR #79 验证扩展的单文件限额、Workspace 容量和在途限制，包括 Workspace 只剩 1 字节时拒绝写入且容量、清单和摘要保持原状。 [配额证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) · [PR #79](https://github.com/thundax-lyp/bento/pull/79)
 - 核准目标仍须用组织 OIDC 双账号、HTTPS Ingress 和环境通配域、实际 Workspace PVC 与相应 CSI、以及平台到沙盒的私网连通复验同样的入口和边界，并核对目标卷计量。
+
+## 历史验收记录
+
+- BEN-A04 文件异常 · [卷写入失败](BEN-05-03-WRITE-FAILURE-VERIFICATION.md)、[导入中断与回执丢失](BEN-05-07-PDF-IMPORT-INTERRUPTION-VERIFICATION.md)。路径与归属限制已通过隔离双账号验证。核准部署的真实 HTTPS 入口、组织 OIDC、实际 Workspace PVC 和目标卷计量待联验。

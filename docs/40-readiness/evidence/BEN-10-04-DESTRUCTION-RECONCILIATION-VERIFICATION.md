@@ -7,11 +7,11 @@
 3. 将 `BENTO_BEN1004_KUBECONFIG` 指向该节点的可信回环 HTTPS kubeconfig，context 为 `default`。将 `BENTO_BEN1004_DATABASE_URL` 指向临时 PostgreSQL。执行：
 
     ```sh
-    go -C apps/bento-server test . -run '^TestDestructionReconciliationKubernetesHTTPS$' -count=1 -v
+    go -C apps/bento-server test ./internal/server -run '^TestDestructionReconciliationKubernetesHTTPS$' -count=1 -v
     npm run check
     ```
 
-4. [联合入口](../../../apps/bento-server/destruction_binding_kubernetes_test.go)在签名测试 OIDC、实际 Bento Server HTTPS 路由与持久工作器上运行。它为每轮创建独立的数据库 schema 和 Kubernetes 命名空间，正常分配两位成员的 RWOP 卷。节点观察器关联原 Pod、CRI 停止及 CSI 卸载。工作器使用仅限本轮目标 PVC 的删除身份。TLS 代理验证原 UID 与资源版本前置条件，控制两次删除提交。测试用 PVC finalizer 暂停对象移除，用观察入口的闸门分次交付实际目录检查和 CSI 回执。闸门期间不写入伪造回执。
+4. [联合入口](../../../apps/bento-server/internal/server/destruction_binding_kubernetes_test.go)在签名测试 OIDC、实际 Bento Server HTTPS 路由与持久工作器上运行。它为每轮创建独立的数据库 schema 和 Kubernetes 命名空间，正常分配两位成员的 RWOP 卷。节点观察器关联原 Pod、CRI 停止及 CSI 卸载。工作器使用仅限本轮目标 PVC 的删除身份。TLS 代理验证原 UID 与资源版本前置条件，控制两次删除提交。测试用 PVC finalizer 暂停对象移除，用观察入口的闸门分次交付实际目录检查和 CSI 回执。闸门期间不写入伪造回执。
 
 ## 检查结果
 
@@ -31,3 +31,13 @@
 ## P03 剩余条件
 
 BEN-10-04 保持「部分实现／受阻」。整行要求实际回收后更新在线容量，并单独记录备份保留和到期结果。现有持久操作仅记录在线删除时间与 CSI 回收回执。核准的容量计量来源、容量入账及重投去重、备份保留与到期回执、生产 CSI 和目标部署均缺少本场景证据。若要独立推进销毁对账，需由产品或 MASTER 决定是否拆分验收项。
+
+## 历史验收记录
+
+历史 Provider 对账使用[销毁 Provider 回归入口](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#历史验收记录)。
+
+2026-12-09，基于 `8338168` 的 [删除对账测试](../../../apps/bento-server/internal/environment/destruction_integration_test.go)在隔离 K3s v1.34.1 与 CSI HostPath v1.17.1 通过。TLS 代理分别在请求转发前和收到真实 Kubernetes DELETE 成功响应后断开，重试保持原操作和 UID，删除中及对象消失后未再发起 DELETE。原 PVC/PV 消失但后端观测超时时保持待确认。原数据目录缺失和 CSI DeleteVolume 成功分别确认在线删除和存储资源回收。同名新卷与第二账号文件保留。模拟计量证据验证重复对账的容量去重键一致，实际入账、容量计量、备份和目标环境待验。
+
+2026-12-09，基于 `ef319c6` 的 [原卷回收回执测试](../../../apps/bento-server/internal/environment/destruction_integration_test.go)在隔离 K3s v1.34.1 和 CSI HostPath v1.17.1 通过。按原销毁操作的证据起点、PV UID 和 CSI VolumeHandle 核对实际删除事件与成功的 DeleteVolume 响应。缺失、迟到或错卷的回执保持待确认，同一真实回执重投得到相同去重键。在线目录移除与 CSI 资源回收已分别确认。HostPath 的 GetCapacity 提供配置上限或按存储类型汇总的模拟容量，无法测定原卷释放的实际容量，平台容量继续待确认。目标驱动、账务入账和备份待验。[HostPath v1.17.1 实现](https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.17.1/pkg/hostpath/controllerserver.go#L356-L385)
+
+2026-12-11，C 线在实际 Bento Server HTTPS 入口、持久工作器、PostgreSQL 与隔离 K3s／CSI 上完成 BEN-10-04 的删除异常对账联验。未转发、回执丢失和后端观测超时均继续锁定原绑定。在线处置和 CSI 回收分别推进，重投仍指向原操作，同名新卷及邻居数据保留。整行仍缺实际容量入账及备份保留和到期回执，目标 P03 保持受阻。

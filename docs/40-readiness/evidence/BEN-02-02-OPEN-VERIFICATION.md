@@ -27,3 +27,7 @@
 2026-12-10 基于实现提交 `d514984` 的正式 Provider 联验在 50.23 秒内通过，两次后端快照均符合上述断言。隔离环境使用 PostgreSQL 17.11、数据库会话及临时运行时镜像。门户脚本两项回归和带数据库的并发 HTTPS 回归通过。全量带数据库的 `go -C apps/bento-server test -race -count=1 ./...` 在两个测试 DSN 显式设置 `timezone=UTC` 后通过。Asia/Shanghai 会话下，既有 `TestAdmissionHTTP/WorkspaceDisposition` 对 `lastObservedAt` 的 UTC 字符串断言失败，在 #54 的基线入口重跑三次可复现。
 
 Readiness 记为「已实现 / 受阻」。核准目标部署的真实身份入口、门户客户端和生产模板仍需完整联验。后端创建回执未知由 BEN-02-03 跟踪。
+
+## 历史验收记录
+
+BEN-02-02 已在隔离 HTTPS 双副本、PostgreSQL 和真实 Kubernetes Provider 上验证。并发打开与跨副本重投复用原操作和绑定，控制成员持有独立资产。A04 核准目标部署待完整验收。

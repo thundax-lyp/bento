@@ -25,3 +25,7 @@
 2026-12-10 正式联验在 36.79 秒内通过。原操作为 `90e7fad0-b3df-4ac2-a174-e057148ce7b5`。PVC UID 为 `961f4715-ac0c-4d65-b661-d552e5030584`，PV UID 为 `f0825f37-a7c9-4076-a230-4c5a87289d24`，Sandbox UID 为 `3ee379c2-116a-4a9e-bc73-8a1d6e9e2a9d`，Pod UID 为 `7fb54a07-9069-4d3b-b1a8-540857b830e4`。同日，门户脚本 3 项回归、`npm run check` 和带隔离 PostgreSQL 的 `go -C apps/bento-server test -race -count=1 ./...` 均通过。
 
 隔离栈使用 PostgreSQL、预置测试成员的真实 Bento 会话、真实 HTTPS 门户路由和 Gateway，以及 Kubernetes 内的验收应用。门户脚本另用 Node 测试续查和跳转。核准目标部署的身份入口、生产模板、浏览器和原生 DSH 联验仍待完成，Readiness 记为「已实现 / 受阻」。
+
+## 历史验收记录
+
+BEN-02-03 在隔离 K3s 验证了创建请求未到达、资源已创建且回执丢失，以及持续无法观测。原操作持续可查询，绑定读回后使用同一个 PVC、Sandbox 和写入端进入环境。核准目标部署待验收。

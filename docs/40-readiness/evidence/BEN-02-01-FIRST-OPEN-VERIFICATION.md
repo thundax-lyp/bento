@@ -14,7 +14,7 @@
 BENTO_AUTH_TEST_DATABASE_URL='<专属测试库 DSN，timezone=UTC>' \
 BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
 BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
-  go -C apps/bento-server test -race -count=1 -v -run '^TestPortalOpenPreparationBrowser$' .
+  go -C apps/bento-server test -race -count=1 -v -run '^TestPortalOpenPreparationBrowser$' ./internal/server
 
 go -C apps/bento-server test -count=1 -run '^TestKubernetesInspectStopBindingWithoutDSHReadiness$' ./internal/environment
 node --test scripts/acceptance/ben-02-02-portal.test.mjs
@@ -50,3 +50,7 @@ BENTO_WORKSPACE_TEST_DATABASE_URL='<专属测试库 DSN，timezone=UTC>' \
 `npm run check`、#65 合并后门户脚本 10 项和首次分配 Chromium 联验通过。扩展 PostgreSQL 与 Chromium 全量 race 运行中，另有三项既有检查失败。将受本次实验影响的运行代码以 Go overlay 恢复为 `4464143` 后，`TestAdmissionHTTP/WorkspaceDisposition` 仍记录同一替代分配的两次 Ensure，`TestPortalLoginLogoutAcrossReplicasBrowser` 仍在 Workspace 页面等待超时，`TestWorkspaceExitBrowser` 在基线重试时遇到原测试成员绑定冲突。本次实验单独验证了首次分配 Chromium 用例。关闭浏览器 opt-in 并跳过已复现的 WorkspaceDisposition 子测试时，带专属 PostgreSQL 的全包 race 运行通过。
 
 Readiness 为「已实现 / 受阻」。核准目标的真实身份入口、Ingress、CSI 和原生 DSH 仍需在同次首次打开中联验。
+
+## 历史验收记录
+
+BEN-02-01 已从无 Workspace 的准入成员复验首次打开。HTTPS 门户可从刷新后的摘要继续查询原操作，原卷与 DSH 未确认时入口关闭，确认后经 Gateway 进入页面。

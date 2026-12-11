@@ -10,7 +10,7 @@
 
 ```sh
 BENTO_AUTH_TEST_DATABASE_URL='<isolated PostgreSQL DSN>' \
-  go -C apps/bento-server test -race -count=1 -v -run '^TestGatewayRouteIsolationAndRecoveryHTTPS$'
+  go -C apps/bento-server test -race -count=1 -v -run '^TestGatewayRouteIsolationAndRecoveryHTTPS$' ./internal/server
 npm run check
 ```
 
@@ -26,3 +26,7 @@ npm run check
 | 恢复原监听并重新取票 | 故障期间已消费的票据返回 404。门户为 Alice 的原 Workspace 签发新票，兑换后读取原资源文件。Workspace、操作 ID、分配键、卷标识、实例、版本及目标地址在故障前、故障中与恢复后相同。Provider 共收到两次分配调用，数据库共保留两条 Workspace 记录。 |
 
 核准目标仍须在组织 OIDC 双账号、实际 HTTPS Ingress 和实际 Provider 所绑定的原生 DSH 上重跑，保留真实 Sandbox、Pod 和 PVC/PV 标识，以及前后绑定和上游流量证据。
+
+## 历史验收记录
+
+BEN-03-03 已在 A 线隔离 HTTPS、签名 OIDC、PostgreSQL 双账号环境中验证。错环境凭据、非法路由与未知服务主机均未抵达上游。合法访问在上游中断时返回 502，恢复后重新取票复用原 Workspace、资源和绑定，未触发额外分配。核准目标部署的 Ingress、Provider 和原生 DSH 待联验。

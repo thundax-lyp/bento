@@ -31,3 +31,7 @@ npm run check
 真实 HTTP 和独立 PostgreSQL 17 上，停止和释放各重复 5 次并通过 Go race detector。同一数据库上的 Workspace 包全量 race 测试、仓库检查和门户脚本 14 项通过，HTTP 响应由脚本控制。测试会话身份使用替身，写入端由测试 Provider 使用同一文件的独立描述符和操作系统排他锁管理。
 
 [#68 的隔离 K3s、CRI、CSI 与 PostgreSQL 记录](BEN-04-02-CLOSE-RECEIPT-VERIFICATION.md#2026-12-10-实测记录)提供原写入端撤销、零写入端区间、同 PVC/PV 重开和文件读回的物理证据。核准目标仍须联合复跑上述并发与迟到注入，核对该部署的实际身份、Pod UID、CRI/CSI 回执、PVC/PV 和原文件摘要。
+
+## 历史验收记录
+
+BEN-04-03 已在本地 HTTP、PostgreSQL 和文件排他锁上复测关停与重开竞争、旧结果迟到及原文件保留。核准目标上的运行时和存储联合验收仍受阻。

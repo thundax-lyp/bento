@@ -13,7 +13,7 @@
 BENTO_BEN0509_KUBECONFIG=<独占 K3s kubeconfig> \
 BENTO_AUTH_TEST_DATABASE_URL=<独占 PostgreSQL DSN> \
 BENTO_TEST_PLAYWRIGHT_MODULE=<playwright-core/index.mjs 绝对路径> \
-go -C apps/bento-server test -run '^TestNativeDSHReconnectKubernetes$' -count=1 -v .
+go -C apps/bento-server test -run '^TestNativeDSHReconnectKubernetes$' -count=1 -v ./internal/server
 ```
 
 ## 验收边界
@@ -51,3 +51,7 @@ go -C apps/bento-server test -run '^TestNativeDSHReconnectKubernetes$' -count=1 
 2026-12-11，在新的工作负载和回执命名空间启动同一联验。等待独占写入节点的 `iptables -w -S OUTPUT` 出现本次唯一 `ben0509-` 标签，通过脚本名和本轮 kubeconfig 确认 Node 子进程后对该进程执行 `SIGKILL`。Go 用例收到 `signal: killed` 后，以独立超时移除并回读该规则。再次在节点执行 `iptables -w -S OUTPUT` 确认标签消失，控制面记录写入节点保持 `Ready=True`。
 
 12:49（北京时间），含父进程清理的完整联验在新 Workspace `97589d51-7251-4264-8c46-b86c54089ca2` 上通过，用时 155.48 秒。Pod UID 依次为 `7af7b325-3e0d-477c-a3f0-288cf3373829`、`b63e548e-a809-49a4-a7df-4260565aeda5`、`e63cda9a-a8a9-4298-ad62-2bd1cfbf37ec`。共同 PVC/PV UID 为 `72a78aa2-0bd3-4846-b813-2d84bb3a4536` / `b705f69e-8d81-4e52-a0f6-5b6e496b5fe1`。各 Pod 的 DSH 版本均为 `0.2.2-rc.5`，同一附件 SHA-256 为 `b401c5e1e8da802b0d8199abc41885117af339a13103670c64d7597b76d70395`。
+
+## 历史验收记录
+
+2026-12-11，BEN-05-09 通过隔离 HTTPS、Chromium 和原生 DSH 的关页、显式停止及节点恢复联验。关页重进复用原 Pod。两轮可信关停后，新 Pod 均挂载原 PVC/PV，DSH Web 读回原会话事件并加载持久主题配置，卷上附件摘要一致。A04 核准环境与目标 CSI 跨节点重挂待验收。

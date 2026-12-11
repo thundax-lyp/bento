@@ -30,3 +30,7 @@ npm run check
 仓库 `npm run check` 通过。额外带库全包竞态测试中，已有 `TestAdmissionHTTP/WorkspaceDisposition` 对恢复后 Provider 调用次数的断言失败。使用 Go overlay 回放基线 `2847f2f7bb24` 的原 Workspace 实现复现相同失败，两次 Ensure 对应同一个替换分配键。其余包通过。
 
 Readiness 维持核准目标环境验收受阻。目标双集群、组织维护权限和流程、原生 DSH 运行、现场取回以及 E2B 和 OpenShell 各自的准入留待核准验收。
+
+## 历史验收记录
+
+BEN-13-03 在隔离双 HTTPS 副本、PostgreSQL 和真实 Kubernetes Provider 验证暂停及恢复新分配。暂停期间未登记新 Workspace 或调用 Provider，原启用环境仍可授权访问并读取同卷数据，未决操作及取回回执可查询。核准目标环境的维护流程、组织权限与后端准入仍待 P05 联验。
