@@ -218,10 +218,92 @@ try {
     })).text(), "exit-browser-member");
     assert.equal(await member.evaluate(async () => (await fetch("/stream")).status), 401);
     assert.equal((await post(operator, retrievalPath, retrievalInput, "pending")).status(), 409);
-    const destroyPath = `/api/v1/ops/workspaces/${workspace}/destroy`;
-    assert.equal((await post(operator, destroyPath, {
-        confirmationId, reason: "write release unknown",
-    }, "pending")).status(), 409);
+    // Keep the retrieval member independent of the irreversible destruction lock.
+    const writer = await signIn("destruction");
+    await writer.getByRole("button", { name: "打开 Workspace" }).click();
+    await writer.getByRole("heading", { name: "Test Workspace" }).waitFor();
+    const writerWorkspace = new URL(writer.url()).hostname.split(".")[0];
+    const writerPath = `/api/v1/ops/workspaces/${writerWorkspace}`;
+    const writerRequest = await post(writer,
+        `/api/v1/workspaces/${writerWorkspace}/destruction-requests`,
+        { reason: "验证等待写入权回收" }, "writer-request");
+    assert.equal(writerRequest.status(), 201);
+    const writerConfirmation = await post(operator, writerPath + "/destruction-confirmations", {
+        requestId: (await writerRequest.json()).requestId,
+        memberId: "exit-browser-destruction",
+        scope: "workspace_and_dsh",
+        backupPolicy: "retain_separately",
+    });
+    assert.equal(writerConfirmation.status(), 201, await writerConfirmation.text());
+    const writerInput = {
+        confirmationId: (await writerConfirmation.json()).confirmationId,
+        reason: "验证写入权未知时的销毁锁",
+    };
+    const readJSON = async (path) => {
+        const response = await operator.request.get(portal + path);
+        assert.equal(response.status(), 200, await response.text());
+        return response.json();
+    };
+    const destroyPath = writerPath + "/destroy";
+    assert.equal((await post(writer, destroyPath, writerInput, "member-denied")).status(), 403);
+    assert.equal((await readJSON(writerPath + "/disposition")).destruction, undefined);
+
+    const writerExit = await post(operator, "/api/v1/ops/members/exit-browser-destruction/exit",
+        { reason: "验证销毁保护" }, "writer-exit");
+    assert.equal(writerExit.status(), 202);
+    const writerExitID = (await writerExit.json()).operationId;
+    const setBindingMismatch = async (mismatch) => {
+        const result = await fetch(upstream + `/destruction-binding?mismatch=${mismatch}`,
+            { method: "POST", signal: AbortSignal.timeout(10000) });
+        assert.equal(result.status, 204);
+    };
+    await setBindingMismatch(true);
+    assert.equal((await post(operator, destroyPath, writerInput, "wrong-binding")).status(), 409);
+    assert.equal((await readJSON(writerPath + "/disposition")).destruction, undefined);
+    await setBindingMismatch(false);
+
+    const assertWaitingForRelease = (result, operationId) => {
+        assert.equal(result.operationId, operationId);
+        assert.equal(result.workspaceState, "destruction_locked");
+        assert.equal(result.onlineDeletion, "pending_confirmation");
+        assert.deepEqual(result.pendingChecks, ["write_release"]);
+    };
+    const destruction = await post(operator, destroyPath, writerInput, "writer-destroy");
+    assert.equal(destruction.status(), 202, await destruction.text());
+    const destructionReceipt = await destruction.json();
+    const destructionID = destructionReceipt.operationId;
+    const destructionLocation = `/api/v1/operations/${destructionID}`;
+    assert.ok(destructionID);
+    assert.equal(destruction.headers().location, destructionLocation);
+    assertWaitingForRelease(destructionReceipt, destructionID);
+    const replay = await post(operator, destroyPath, writerInput, "writer-destroy");
+    assert.equal(replay.status(), 202, await replay.text());
+    assert.equal(replay.headers().location, destructionLocation);
+    assertWaitingForRelease(await replay.json(), destructionID);
+    assertWaitingForRelease(await readJSON(destructionLocation), destructionID);
+    assertWaitingForRelease((await readJSON(writerPath + "/disposition")).destruction, destructionID);
+    const waitingExit = await readJSON(`/api/v1/operations/${writerExitID}`);
+    assert.equal(waitingExit.status, "pending_confirmation");
+    assert.equal(waitingExit.writeReleased, false);
+    assert.equal((await post(operator, writerPath + "/retrievals", retrievalInput, "locked")).status(), 409);
+
+    for (let i = 0; ; i++) {
+        const attempt = await fetch(upstream + "/destruction-attempt", {
+            signal: AbortSignal.timeout(10000),
+        });
+        if (attempt.status === 204) break;
+        assert.equal(attempt.status, 202, await attempt.text());
+        assert.ok(i < 20, "destruction worker did not retry");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    assert.equal((await post(operator, `/api/v1/ops/member-exits/${writerExitID}/restore`, {
+        issuer, subject: "destruction", reason: "验证销毁锁仍阻止重开",
+    })).status(), 200);
+    const restoredWriter = await signIn("destruction");
+    assert.equal((await post(restoredWriter, "/api/v1/workspaces/default/open",
+        undefined, "locked-reopen")).status(), 409);
+    assertWaitingForRelease(await readJSON(destructionLocation), destructionID);
+    console.log("destruction " + destructionID);
 
     assert.equal(
         (await fetch(upstream + "/release", { method: "POST" })).status,

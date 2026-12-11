@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,11 +15,13 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
 
 const lateExitMember = "exit-browser-late"
+const destructionExitMember = "exit-browser-destruction"
 
 type browserExitProvider struct {
 	admissionProvider
@@ -77,6 +78,9 @@ func (p *browserExitProvider) Stop(_ context.Context, target environment.StopTar
 		}
 		return environment.StopReleased, fmt.Errorf("stop outcome unknown")
 	}
+	if target.MemberID == destructionExitMember {
+		return environment.StopPending, fmt.Errorf("fixture write release remains unknown")
+	}
 	if !p.release.Load() {
 		select {
 		case p.stopUnknown <- target:
@@ -89,6 +93,25 @@ func (p *browserExitProvider) Stop(_ context.Context, target environment.StopTar
 	default:
 	}
 	return environment.StopReleased, nil
+}
+
+type browserDestructionProvider struct {
+	bindingMismatch atomic.Bool
+	deletionCalls   atomic.Int32
+}
+
+func (p *browserDestructionProvider) PrepareDestruction(_ context.Context, stop environment.StopTarget, id string) (environment.DestructionTarget, error) {
+	if p.bindingMismatch.Load() {
+		return environment.DestructionTarget{}, fmt.Errorf("fixture volume binding changed")
+	}
+	return environment.DestructionTarget{Released: stop, OperationID: id, VolumeHandle: "browser-fixture"}, nil
+}
+
+func (p *browserDestructionProvider) Destroy(_ context.Context, target environment.DestructionTarget) (environment.DestructionResult, error) {
+	if target.Released.MemberID == destructionExitMember {
+		p.deletionCalls.Add(1)
+	}
+	return environment.DestructionResult{}, fmt.Errorf("fixture does not delete storage")
 }
 
 type browserRetrievalRunner struct{}
@@ -129,12 +152,34 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 		stopUnknown: make(chan environment.StopTarget, 1), lateUnknown: make(chan environment.StopTarget, 1),
 		lateUnavailable: make(chan struct{}, 1),
 	}
+	destroyer := &browserDestructionProvider{}
+	destructionCtx, stopDestruction := context.WithCancel(context.Background())
+	defer stopDestruction()
 	lateOpenReply := make(chan struct{})
 	lateOpenAccepted := make(chan struct{})
 	disconnected := make(chan struct{}, 1)
 	extract := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/destruction-binding" && r.Method == http.MethodPost:
+			destroyer.bindingMismatch.Store(r.URL.Query().Get("mismatch") == "true")
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/destruction-attempt":
+			var retried, pinned bool
+			err := db.QueryRowContext(r.Context(), `SELECT o.next_attempt_at > clock_timestamp(), o.target IS NOT NULL
+ FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
+ WHERE w.member_id = $1`, destructionExitMember).Scan(&retried, &pinned)
+			if err != nil || pinned || destroyer.deletionCalls.Load() != 0 {
+				http.Error(w, fmt.Sprintf("unexpected destruction state: pinned=%t calls=%d err=%v",
+					pinned, destroyer.deletionCalls.Load(), err), http.StatusInternalServerError)
+				return
+			}
+			if !retried {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			stopDestruction()
+			w.WriteHeader(http.StatusNoContent)
 		case r.URL.Path == "/late-open-accepted":
 			select {
 			case <-lateOpenAccepted:
@@ -203,9 +248,10 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 	cfg := config.Config{
 		Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
 		Members: map[auth.Identity]string{
-			{Issuer: idp.URL, Subject: "operator"}: "exit-browser-operator",
-			{Issuer: idp.URL, Subject: "member"}:   "exit-browser-member",
-			{Issuer: idp.URL, Subject: "late"}:     lateExitMember,
+			{Issuer: idp.URL, Subject: "operator"}:    "exit-browser-operator",
+			{Issuer: idp.URL, Subject: "member"}:      "exit-browser-member",
+			{Issuer: idp.URL, Subject: "destruction"}: destructionExitMember,
+			{Issuer: idp.URL, Subject: "late"}:        lateExitMember,
 		},
 		Operators: map[string]bool{"exit-browser-operator": true}, Retention: time.Hour,
 		Kubernetes: config.Kubernetes{AppDomain: "env.test"},
@@ -213,6 +259,7 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	spaces := &workspace.Service{DB: db, Provider: provider, Template: "test"}
+	spaces.Destroyer = destroyer
 	spaces.Retrier = browserRetrievalRunner{}
 	spaces.VerifyRetained = func(_ context.Context, target environment.StopTarget) error {
 		if target.MemberID != "exit-browser-member" || target.Volume != "test-volume" || !provider.release.Load() {
@@ -283,6 +330,11 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 		defer close(done)
 		spaces.RunCloseOperations(ctx)
 	}()
+	destructionDone := make(chan struct{})
+	go func() {
+		defer close(destructionDone)
+		spaces.RunDestructionOperations(destructionCtx)
+	}()
 	retrievalDone := make(chan struct{})
 	go func() {
 		defer close(retrievalDone)
@@ -294,7 +346,9 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 	}()
 	defer func() {
 		cancel()
+		stopDestruction()
 		<-retrievalDone
+		<-destructionDone
 		<-done
 	}()
 
@@ -341,6 +395,13 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 	if err != nil || accepted != 1 || claims != 2 {
 		t.Fatalf("unexpected replay counts: accepted=%d claims=%d (%v)", accepted, claims, err)
 	}
+	var destructionID string
+	err = db.QueryRowContext(ctx, `SELECT o.operation_id
+ FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
+ WHERE w.member_id = $1 AND o.target IS NULL AND o.online_deleted_at IS NULL`, destructionExitMember).Scan(&destructionID)
+	if err != nil || !strings.Contains(string(output), "destruction "+destructionID+"\n") || destroyer.deletionCalls.Load() != 0 {
+		t.Fatalf("unexpected durable destruction state (operation=%q calls=%d): %v", destructionID, destroyer.deletionCalls.Load(), err)
+	}
 	select {
 	case target := <-provider.lateStopped:
 		var original environment.Allocation
@@ -355,8 +416,8 @@ func TestWorkspaceExitBrowser(t *testing.T) {
 			t.Fatalf("late stop did not use original exit binding: target=%+v allocation=%+v err=%v", target, original, err)
 		}
 		allocations := provider.snapshot()
-		if len(allocations) != 2 || allocations[1] != original {
-			t.Fatalf("expected one initial allocation per member: %+v", allocations)
+		if len(allocations) != 3 || allocations[2] != original {
+			t.Fatalf("expected one initial allocation per fixture member: %+v", allocations)
 		}
 	default:
 		t.Fatal("close worker never confirmed the late binding")
