@@ -135,7 +135,7 @@ BEN-04-04 已接入门户释放，复用 #44 隔离双集群的实际计算释�
 | BEN-05-05  | 浏览器导入并复用   | A02                                 | 已实现   | 受阻     |
 | BEN-05-06  | 超限与重名         | A02（基本限额与重名） / A04（其余） | 已实现   | 受阻     |
 | BEN-05-07  | 导入中断或回执丢失 | A04                                 | 已实现   | 受阻     |
-| BEN-05-08  | 路径与归属限制     | A04                                 | 待实现   | 受阻     |
+| BEN-05-08  | 路径与归属限制     | A04                                 | 已实现   | 受阻     |
 | BEN-05-09  | DSH 数据挂载与重连 | A04                                 | 待实现   | 受阻     |
 
 2026-12-09，基于 `89f47e3` 的 Kubernetes 重开候选改动通过[隔离验收](../../apps/bento-server/internal/environment/stop_integration_test.go)。K3s v1.34.1、Agent Sandbox v1.0.10 与 CSI HostPath v1.17.1 上，先确认旧写入端停止，再用同一预留重开，获得新 Pod UID 和绑定版本，原 PVC/PV 与原路径的测试文件 SHA-256 不变。重试复用新绑定；缺卷、同名替换卷和旧证据不匹配均保持关闭。测试文件由容器内写入，目标 CSI、HTTP 生命周期装配和原生 DSH 浏览器 PDF 路径仍待验证。
@@ -271,7 +271,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 - BEN-A01 · [双集群登录、首次分配与原生 DSH](evidence/BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md)。
 - BEN-A02 · [PDF 与生命周期联验](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)、[原路径复用](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)和[小规模导入边界](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md)。
 - BEN-A03 · [运营退出与原卷保留](evidence/BEN-A03-EXIT-VERIFICATION.md)、[授权取回与领取](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)和[销毁分阶段证据](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)。
-- BEN-A04 文件异常 · [卷写入失败](evidence/BEN-05-03-WRITE-FAILURE-VERIFICATION.md)和[导入中断与回执丢失](evidence/BEN-05-07-PDF-IMPORT-INTERRUPTION-VERIFICATION.md)。
+- BEN-A04 文件异常 · [卷写入失败](evidence/BEN-05-03-WRITE-FAILURE-VERIFICATION.md)、[导入中断与回执丢失](evidence/BEN-05-07-PDF-IMPORT-INTERRUPTION-VERIFICATION.md)和[PDF 路径与归属限制](evidence/BEN-05-08-PDF-PATH-OWNERSHIP-VERIFICATION.md)。路径与归属限制已通过隔离双账号验证。核准部署的真实 HTTPS 入口、组织 OIDC、实际 Workspace PVC 和目标卷计量待联验。
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **0/3 通过**。上表六行用于定位缺口。
 

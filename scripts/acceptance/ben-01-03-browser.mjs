@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:https";
 import { pathToFileURL } from "node:url";
@@ -6,7 +7,8 @@ import { readPdf, uploadPdf } from "./ben-a02-lifecycle.mjs";
 
 const [portal, issuer] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(process.env.BENTO_TEST_PLAYWRIGHT_MODULE).href);
-const endpoint = "/api/bento/workspace-pdf/file";
+const importEndpoint = "/api/bento/workspace-pdf";
+const endpoint = importEndpoint + "/file";
 const readMethod = "workspaceFiles/readBytes";
 const browser = await chromium.launch({
     executablePath: process.env.BENTO_TEST_CHROMIUM,
@@ -43,8 +45,11 @@ async function enter(member) {
     callback.catch(() => {});
     assert.equal((await page.goto(portal)).status(), 200);
     assert.equal((await callback).status(), 303);
-    const grant = page.waitForResponse(res => res.request().method() === "POST" && res.url().endsWith("/access"));
-    const entry = page.waitForResponse(res => new URL(res.url()).pathname === "/_bento/entry");
+    // Provisioning can span multiple portal polls when DSH starts on a cold container.
+    const grant = page.waitForResponse(
+        res => res.request().method() === "POST" && res.url().endsWith("/access"), { timeout: 75_000 },
+    );
+    const entry = page.waitForResponse(res => new URL(res.url()).pathname === "/_bento/entry", { timeout: 75_000 });
     const [, access, ticket] = await Promise.all([
         page.getByRole("button", { name: "打开 Workspace", exact: true }).click(), grant, entry,
     ]);
@@ -62,13 +67,18 @@ async function enter(member) {
     if (!await importButton.isVisible()) await workspace.click();
     await importButton.waitFor();
 
-    const name = member + "-isolation.pdf";
+    const account = { member, page, context, origin };
+    const source = await importOwnPdf(account, member + "-isolation.pdf");
+    console.log(member, "OIDC callback and Gateway exchange 303; PDF import 201");
+    return { ...account, source };
+}
+
+async function importOwnPdf({ member, page, origin }, name) {
     const input = pdfFixture(member);
     const source = { name, path: "/workspace/" + name, bytes: input.length,
         sha256: createHash("sha256").update(input).digest("hex") };
     await uploadPdf(page, origin, source, input, code => assert.equal(code, 201), check);
-    console.log(member, "OIDC callback and Gateway exchange 303; PDF import 201");
-    return { member, page, context, origin, source };
+    return source;
 }
 
 const lookup = (path, sha256) => endpoint + "?" + new URLSearchParams(sha256 ? { path, sha256 } : { path });
@@ -93,7 +103,7 @@ async function ownFile({ page, origin, source, member }) {
 
 // Use raw HTTPS for the denial assertions so CORS or a browser-side failure
 // cannot mask the status, headers or payload actually returned by Gateway.
-function rawHTTPS(origin, path, { method = "GET", cookies, body } = {}) {
+function rawHTTPS(origin, path, { method = "GET", cookies, body, contentType = "application/json" } = {}) {
     const url = new URL(origin);
     return new Promise((resolve, reject) => {
         const req = request({
@@ -101,7 +111,7 @@ function rawHTTPS(origin, path, { method = "GET", cookies, body } = {}) {
             headers: {
                 Host: url.host, Origin: origin,
                 ...(cookies && { Cookie: cookies }),
-                ...(body && { "Content-Type": "application/json" }),
+                ...(body && { "Content-Type": contentType, "Content-Length": Buffer.byteLength(body) }),
             },
         }, res => {
             const chunks = [];
@@ -115,10 +125,17 @@ function rawHTTPS(origin, path, { method = "GET", cookies, body } = {}) {
     });
 }
 
+async function gatewayCookies(account) {
+    const jar = await account.context.cookies(account.origin);
+    assert.ok(jar.some(cookie => cookie.name === "__Host-bento-env"), "Missing active Gateway cookie");
+    return jar.map(({ name, value }) => name + "=" + value).join("; ");
+}
+
+const uploadPath = name => importEndpoint + "?" + new URLSearchParams({ name });
+const pdfPost = body => ({ method: "POST", contentType: "application/pdf", body });
+
 async function rejectNeighbor(alice, bob, bobRead) {
-    const jar = await alice.context.cookies(alice.origin);
-    assert.ok(jar.some(cookie => cookie.name === "__Host-bento-env"), "Alice lacks an active Gateway cookie");
-    const cookies = jar.map(({ name, value }) => name + "=" + value).join("; ");
+    const cookies = await gatewayCookies(alice);
     const read = {
         method: "POST",
         body: JSON.stringify({
@@ -131,6 +148,7 @@ async function rejectNeighbor(alice, bob, bobRead) {
         [lookup(bob.source.path), {}],
         [lookup(bob.source.name, bob.source.sha256), {}],
         ["/api/" + readMethod, read],
+        [uploadPath("neighbor-upload.pdf"), pdfPost(pdfFixture("neighbor"))],
     ];
     for (const [path, options] of requests) {
         for (const credential of [undefined, cookies]) {
@@ -146,7 +164,89 @@ async function rejectNeighbor(alice, bob, bobRead) {
     const local = await rawHTTPS(alice.origin, lookup(bob.source.name), { cookies });
     assert.equal(local.status, 404, "Alice's DSH saw Bob's file in her own Workspace");
     assert.deepEqual(JSON.parse(local.body), { error: "Workspace 中未找到该 PDF。" });
-    console.log("Bob's metadata and binary routes: 8 empty 401 denials; Alice local lookup: 404");
+    console.log("Bob's PDF import, metadata and binary routes: 10 empty 401 denials; Alice local lookup: 404");
+}
+
+// Inspect the disposable container directories independently of the HTTP handlers.
+function containerFiles(account, operation, input = "") {
+    return execFileSync("docker", [
+        "exec", "--interactive", process.env.BENTO_PDF_ISOLATION_PREFIX + "-" + account.member,
+        "node", "--input-type=module", "-e", operation,
+    ], { input, encoding: "utf8", timeout: 10_000 });
+}
+
+function seedDirectoryBoundary(account) {
+    containerFiles(account, `
+        import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+        const bytes = readFileSync(0);
+        mkdirSync("/tmp/ben-05-08");
+        mkdirSync("/workspace/nested");
+        writeFileSync("/tmp/ben-05-08/outside.pdf", bytes, { flag: "wx" });
+        writeFileSync("/workspace/nested/inside.pdf", bytes, { flag: "wx" });
+        symlinkSync("/tmp/ben-05-08/outside.pdf", "/workspace/linked.pdf");
+    `, pdfFixture(account.member + "-boundary"));
+}
+
+function directorySnapshot(account) {
+    return JSON.parse(containerFiles(account, `
+        import { createHash } from "node:crypto";
+        import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+        function list(path) {
+            const stat = lstatSync(path);
+            if (stat.isDirectory()) {
+                return { inode: stat.ino, mtime: stat.mtimeMs, entries: Object.fromEntries(
+                    readdirSync(path).sort().map(name => [name, list(path + "/" + name)]),
+                ) };
+            }
+            if (stat.isSymbolicLink()) return { target: readlinkSync(path), inode: stat.ino };
+            if (!stat.isFile()) throw new Error("Unexpected fixture entry type");
+            return { inode: stat.ino, mtime: stat.mtimeMs, bytes: stat.size,
+                sha256: createHash("sha256").update(readFileSync(path)).digest("hex") };
+        }
+        console.log(JSON.stringify({ workspace: list("/workspace"), outside: list("/tmp/ben-05-08") }));
+    `));
+}
+
+function countedBytes(entry) {
+    if (entry.entries) return Object.values(entry.entries).reduce((sum, child) => sum + countedBytes(child), 0);
+    return entry.bytes ?? 0;
+}
+
+async function limits(account) {
+    const response = await rawHTTPS(account.origin, importEndpoint + "/limits",
+        { cookies: await gatewayCookies(account) });
+    assert.equal(response.status, 200);
+    const value = JSON.parse(response.body);
+    assert.equal(value.inFlight, false);
+    return value;
+}
+
+async function rejectUnsupportedPaths(account) {
+    const cookies = await gatewayCookies(account);
+    const body = pdfFixture("denied");
+    const unsupported = [
+        "/tmp/ben-05-08/outside.pdf",
+        "../tmp/ben-05-08/outside.pdf",
+        "nested/inside.pdf",
+        "nested\\inside.pdf",
+        "/workspace/nested/inside.pdf",
+    ];
+    for (const path of unsupported) {
+        const upload = await rawHTTPS(account.origin, uploadPath(path), { ...pdfPost(body), cookies });
+        assert.equal(upload.status, 400);
+        assert.deepEqual(JSON.parse(upload.body), { error: "文件名必须是单个 PDF 文件名。" });
+        const found = await rawHTTPS(account.origin, lookup(path), { cookies });
+        assert.equal(found.status, 400);
+        assert.deepEqual(JSON.parse(found.body), { error: "请输入 PDF 文件名或 Workspace 内的完整保存路径。" });
+    }
+    assert.equal((await rawHTTPS(account.origin, uploadPath(account.source.path),
+        { ...pdfPost(body), cookies })).status, 400, "Import only accepts a filename");
+    assert.equal((await rawHTTPS(account.origin, uploadPath("linked.pdf"),
+        { ...pdfPost(body), cookies })).status, 409);
+    for (const path of ["linked.pdf", "/workspace/linked.pdf"]) {
+        assert.equal((await rawHTTPS(account.origin, lookup(path), { cookies })).status, 404);
+    }
+    console.log("Workspace boundary: 6 upload 400s, 5 lookup 400s, symlink upload 409 and 2 lookup 404s");
 }
 
 try {
@@ -155,9 +255,27 @@ try {
     assert.notEqual(alice.origin, bob.origin);
     await ownFile(alice);
     const bobRead = await ownFile(bob);
+    const accounts = [alice, bob];
+    for (const account of accounts) seedDirectoryBoundary(account);
+    const before = accounts.map(directorySnapshot);
+    const limitsBefore = await Promise.all(accounts.map(limits));
+    await rejectUnsupportedPaths(alice);
     await rejectNeighbor(alice, bob, bobRead);
+    assert.deepEqual(accounts.map(directorySnapshot), before);
+    assert.deepEqual(await Promise.all(accounts.map(limits)), limitsBefore);
+    const usage = before.map(({ workspace }) => countedBytes(workspace));
+    console.log("Both Workspaces and outside fixture directories unchanged; Workspace bytes:", usage.join(", "),
+        "; limits unchanged and no upload in flight");
     await ownFile(bob);
     await ownFile(alice);
+    for (const account of accounts) {
+        const source = await importOwnPdf(account, "after-denial.pdf");
+        const saved = directorySnapshot(account).workspace.entries[source.name];
+        assert.equal(saved?.bytes, source.bytes);
+        assert.equal(saved?.sha256, source.sha256);
+        await readPdf(account.page, account.origin, source, 15_000, check);
+    }
+    console.log("Both members imported and read a new PDF in native DSH after denials; on-disk SHA-256 matched");
 } catch (error) {
     // Navigation failures may contain ticket-bearing URLs.
     console.error(error.name, error.stack?.split("\n").filter(line => /^\s+at /.test(line)).join("\n"));

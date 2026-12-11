@@ -21,7 +21,7 @@ import (
 )
 
 type pdfRequests struct {
-	lookup, read atomic.Int32
+	upload, lookup, read atomic.Int32
 }
 
 type pdfIsolationProvider struct {
@@ -68,6 +68,10 @@ func (p *pdfIsolationProvider) Ensure(ctx context.Context, a environment.Allocat
 			counts := p.requests[a.MemberID]
 			observer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/api/bento/workspace-pdf":
+					if r.Method == http.MethodPost {
+						counts.upload.Add(1)
+					}
 				case "/api/bento/workspace-pdf/file":
 					counts.lookup.Add(1)
 				case "/api/workspaceFiles/readBytes":
@@ -137,14 +141,17 @@ func TestSavedPDFIsolationBrowser(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	for member, wantLookups := range map[string]int32{"alice": 5, "bob": 4} {
+	expected := map[string]struct{ uploads, lookups, reads int32 }{
+		"alice": {uploads: 9, lookups: 12, reads: 3},
+		"bob":   {uploads: 2, lookups: 4, reads: 3},
+	}
+	for member, want := range expected {
 		counts := provider.requests[member]
-		if got := counts.lookup.Load(); got != wantLookups {
-			t.Errorf("%s backend received %d lookups, want %d", member, got, wantLookups)
-		}
-		if got := counts.read.Load(); got != 2 {
-			t.Errorf("%s backend received %d binary reads, want 2", member, got)
+		uploads, lookups, reads := counts.upload.Load(), counts.lookup.Load(), counts.read.Load()
+		t.Logf("%s upstream: %d uploads, %d lookups, %d binary reads", member, uploads, lookups, reads)
+		if uploads != want.uploads || lookups != want.lookups || reads != want.reads {
+			t.Errorf("%s upstream expected %d uploads, %d lookups, %d binary reads",
+				member, want.uploads, want.lookups, want.reads)
 		}
 	}
-	t.Log("Upstream counts match own-Workspace requests only")
 }
