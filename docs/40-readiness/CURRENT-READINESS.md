@@ -235,6 +235,8 @@ BEN-09-02 已在本机隔离 PostgreSQL 17 上复验。Bento Server 的真实 HT
 
 2026-12-11，BEN-10-02 在 B 线独立服务器上通过签名 OIDC、Bento HTTPS、PostgreSQL 与 K3s／CSI 联验。普通成员和过期确认无权锁定。受理前换卷返回 `409` 且无锁，工作器固定原卷后再次遇到同名替换时仍保持原操作待确认。审计无工作器 PVC DELETE，原卷、替换卷及邻居数据均可读。核准目标拓扑仍待验证。 [BEN-10-02 联验证据](evidence/BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md)
 
+2026-12-11，C 线在实际 Bento Server HTTPS 入口、持久工作器、PostgreSQL 与隔离 K3s／CSI 上完成 BEN-10-04 的删除异常对账联验。未转发、回执丢失和后端观测超时均继续锁定原绑定。在线处置和 CSI 回收分别推进，重投仍指向原操作，同名新卷及邻居数据保留。整行仍缺实际容量入账及备份保留和到期回执，目标 P03 保持受阻。 [联合验证与复跑步骤](evidence/BEN-10-04-DESTRUCTION-RECONCILIATION-VERIFICATION.md)
+
 ### BEN-11 生产运行与恢复
 
 | 子场景编号 | 验收场景       | 对应批次 | 开发状态 | 验收状态 |

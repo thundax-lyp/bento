@@ -20,21 +20,23 @@ import (
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
 
-// The barrier lets the durable worker commit its target before the fixture
-// swaps the PVC. Once released, all reconciliation calls reach Kubernetes.
+// The barrier holds the worker after it commits the target, and pauses
+// destructive retries while the test reads each fault checkpoint.
 type destructionBindingBarrier struct {
 	environment.KubernetesDestroyer
 	ready             atomic.Bool
+	pause             func() bool
 	attempts          atomic.Int32
 	bindingRejections atomic.Int32
 }
 
 func (b *destructionBindingBarrier) Destroy(ctx context.Context, target environment.DestructionTarget) (environment.DestructionResult, error) {
-	if !b.ready.Load() {
-		return environment.DestructionResult{}, errors.New("waiting for isolated PVC replacement")
+	if !b.ready.Load() || (b.pause != nil && b.pause()) {
+		return environment.DestructionResult{}, errors.New("waiting for isolated destruction fixture")
 	}
 	result, err := b.KubernetesDestroyer.Destroy(ctx, target)
 	if err != nil && err.Error() == "original PVC identity changed" {
@@ -50,21 +52,31 @@ func TestDestructionBindingKubernetesHTTPS(t *testing.T) {
 		t.Skip("set BENTO_BEN1002_KUBECONFIG for the disposable BEN-10-02 stack")
 	}
 	for _, stage := range []string{"before-admission", "after-pin"} {
-		t.Run(stage, func(t *testing.T) { testDestructionBindingKubernetesHTTPS(t, configPath, stage) })
+		t.Run(stage, func(t *testing.T) {
+			testDestructionKubernetesHTTPS(t, configPath, "bento-l3-ben1002", os.Getenv("BENTO_BEN1002_DATABASE_URL"), "ben1002", stage)
+		})
 	}
 }
 
-func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage string) {
-	const node = "bento-l3-ben1002"
-	dsn := os.Getenv("BENTO_BEN1002_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("set BENTO_BEN1002_DATABASE_URL for the disposable BEN-10-02 database")
+func TestDestructionReconciliationKubernetesHTTPS(t *testing.T) {
+	kubeconfig := os.Getenv("BENTO_BEN1004_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("set BENTO_BEN1004_KUBECONFIG for the disposable BEN-10-04 stack")
 	}
+	testDestructionKubernetesHTTPS(t, kubeconfig, "bento-c-ben1004", os.Getenv("BENTO_BEN1004_DATABASE_URL"), "ben1004", "reconciliation")
+}
+
+func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture, stage string) {
+	t.Helper()
+	if dsn == "" {
+		t.Fatal("configure the disposable destruction database")
+	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	namespace := node + "-" + stage + "-" + strings.ToLower(rand.Text()[:8])
 	kube := environment.Kubernetes{Kubeconfig: kubeconfig, Context: "default", Namespace: namespace,
-		Template: node, Image: node + "-fixture:1", StorageClass: node, Capacity: "1Gi", Port: 3080, AppDomain: "apps.ben1002.test"}
+		Template: node, Image: node + "-fixture:1", StorageClass: node, Capacity: "1Gi", Port: 3080, AppDomain: "apps." + fixture + ".test"}
 	run := func(input string, args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, "kubectl", append([]string{"--kubeconfig", kubeconfig, "--context", "default", "-n", namespace}, args...)...)
@@ -80,7 +92,7 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 		return strings.TrimSpace(string(out))
 	}
 	if run("", "get", "nodes", "-o", "name") != "node/"+node {
-		t.Fatal("explicit disposable BEN-10-02 node required")
+		t.Fatal("explicit disposable node required")
 	}
 	run("", "create", "namespace", namespace)
 	const deleterName = "destruction-worker"
@@ -111,7 +123,7 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 		cmd := exec.CommandContext(ctx, "docker", "exec", "-i",
 			"-e", "BENTO_KUBECONFIG=/etc/rancher/k3s/k3s.yaml", "-e", "BENTO_KUBE_CONTEXT=default",
 			"-e", "BENTO_KUBE_NAMESPACE="+namespace, "-e", "BENTO_FENCE_EVIDENCE_NAMESPACE="+namespace,
-			node, "/tmp/ben1002-fence")
+			node, "/tmp/"+fixture+"-fence")
 		cmd.Stdin = bytes.NewReader(raw)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return environment.FenceEvidence{}, fmt.Errorf("fence observer: %w: %s", err, out)
@@ -145,8 +157,16 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 	portal.Config.Handler = handler
 	portal.StartTLS()
 	closeDone, destroyDone := make(chan struct{}), make(chan struct{})
+	startDestroyWorker := make(chan struct{})
 	go func() { defer close(closeDone); spaces.RunCloseOperations(ctx) }()
-	go func() { defer close(destroyDone); spaces.RunDestructionOperations(ctx) }()
+	go func() {
+		defer close(destroyDone)
+		select {
+		case <-ctx.Done():
+		case <-startDestroyWorker:
+			spaces.RunDestructionOperations(ctx)
+		}
+	}()
 	defer func() { cancel(); <-closeDone; <-destroyDone }()
 
 	alice := isolationLogin(t, portal, issuer.URL, "alice", "", 200)
@@ -287,6 +307,7 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 	var operation string
 	var pinned []byte
 	if stage == "after-pin" {
+		close(startDestroyWorker)
 		operation = destroy(ops, "fresh", fresh, 202)["operationId"].(string)
 		wait("durably pinned original CSI target", func() bool {
 			if err := db.QueryRowContext(ctx, "SELECT target FROM workspace_destruction_operation WHERE operation_id=$1 AND confirmation_id=$2", operation, fresh).Scan(&pinned); err != nil {
@@ -301,22 +322,211 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 		}
 	}
 	owner := run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.labels.bento-owner}")
-	// The injection, using the cluster fixture identity, detaches the original
-	// claim while retaining its backend. The audit log distinguishes this
-	// request from any DELETE attempted by the restricted worker identity.
-	run("", "patch", "pv", original.pv, "--type=merge", "-p", `{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}`)
-	run("", "delete", "pvc", original.claim, "--timeout=25s")
-	run(fmt.Sprintf(`{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":%q,"labels":{"bento-owner":%q}},"spec":{"storageClassName":%q,"accessModes":["ReadWriteOncePod"],"resources":{"requests":{"storage":"1Gi"}}}}`, original.claim, owner, kube.StorageClass), "create", "-f", "-")
-	run("", "wait", "--for=jsonpath={.status.phase}=Bound", "pvc/"+original.claim, "--timeout=30s")
-	replacement := getVolume(original.claim)
-	if replacement.uid == original.uid || replacement.pvUID == original.pvUID || replacement.handle == original.handle {
-		t.Fatal("fixture did not replace the original binding")
-	}
 	disk := func(args ...string) string {
 		t.Helper()
 		return run("", append([]string{"-n", "default", "exec", "csi-hostpathplugin-0", "-c", "hostpath", "--"}, args...)...)
 	}
-	disk("sh", "-ec", `printf replacement-proof > "/csi-data-dir/$1/proof"`, "sh", replacement.handle)
+	createReplacement := func() volume {
+		t.Helper()
+		run(fmt.Sprintf(`{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":%q,"labels":{"bento-owner":%q}},"spec":{"storageClassName":%q,"accessModes":["ReadWriteOncePod"],"resources":{"requests":{"storage":"1Gi"}}}}`, original.claim, owner, kube.StorageClass), "create", "-f", "-")
+		run("", "wait", "--for=jsonpath={.status.phase}=Bound", "pvc/"+original.claim, "--timeout=30s")
+		replacement := getVolume(original.claim)
+		if replacement.uid == original.uid || replacement.pvUID == original.pvUID || replacement.handle == original.handle {
+			t.Fatal("fixture did not replace the original binding")
+		}
+		disk("sh", "-ec", `printf replacement-proof > "/csi-data-dir/$1/proof"`, "sh", replacement.handle)
+		return replacement
+	}
+	assertAudit := func(actor string) {
+		t.Helper()
+		audit, err := exec.CommandContext(ctx, "docker", "exec", node, "cat", "/tmp/"+fixture+"-audit.jsonl").Output()
+		if err != nil {
+			t.Fatalf("read kube-apiserver audit: %v", err)
+		}
+		deletes := 0
+		for _, line := range bytes.Split(bytes.TrimSpace(audit), []byte("\n")) {
+			var event struct {
+				Verb           string
+				User           struct{ Username string }
+				ObjectRef      struct{ Namespace, Name string }
+				ResponseStatus struct{ Code int }
+			}
+			if err := json.Unmarshal(line, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.ObjectRef.Namespace != namespace {
+				continue
+			}
+			deletes++
+			worker := "system:serviceaccount:" + namespace + ":" + deleterName
+			if (event.User.Username == worker) != (actor == deleterName) || event.Verb != "delete" ||
+				event.ObjectRef.Name != original.claim || event.ResponseStatus.Code != http.StatusOK && event.ResponseStatus.Code != http.StatusAccepted {
+				t.Fatalf("unexpected PVC DELETE audit event: %s", line)
+			}
+		}
+		if deletes != 1 {
+			t.Fatalf("expected exactly one PVC DELETE by %s, found %d", actor, deletes)
+		}
+	}
+	if stage == "reconciliation" {
+		// The worker cannot reach the fixture until ready is published. Pin the
+		// test scope and install the transport and evidence gates before admission.
+		scoped, submissions := testfixture.DeleteFaultProxy(t, deleter.Kubeconfig, namespace, original.claim, original.uid+"/"+original.pvUID)
+		var allowSecond atomic.Bool
+		var evidenceStage atomic.Int32
+		barrier.pause = func() bool { return submissions.Load() == 1 && !allowSecond.Load() }
+		barrier.Deleter.Kubeconfig = scoped
+		barrier.Probe = func(ctx context.Context, request environment.DestructionObservation) (environment.DestructionEvidence, error) {
+			if request.Target.Driver != "hostpath.csi.k8s.io" || request.Target.VolumeHandle != original.handle {
+				return environment.DestructionEvidence{}, errors.New("unexpected original CSI target")
+			}
+			observations.Add(1)
+			stage := evidenceStage.Load()
+			if stage == 0 {
+				return environment.DestructionEvidence{}, context.DeadlineExceeded
+			}
+			cmd := exec.CommandContext(ctx, "kubectl", "--kubeconfig", kubeconfig, "--context", kube.Context,
+				"-n", "default", "exec", "csi-hostpathplugin-0", "-c", "hostpath", "--", "sh", "-ec",
+				`test -d /csi-data-dir && test ! -e "/csi-data-dir/$1"`, "sh", request.Target.VolumeHandle)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return environment.DestructionEvidence{}, fmt.Errorf("original online data not confirmed: %w (%s)", err, out)
+			}
+			evidence := environment.DestructionEvidence{Target: request.Target, OnlineDeleted: true}
+			if stage == 2 {
+				receipt, err := kube.ObserveHostPathReclamation(ctx, request)
+				if err != nil {
+					return environment.DestructionEvidence{}, err
+				}
+				evidence.StorageReceipt = receipt
+			}
+			evidence.ObservedAt = time.Now()
+			return evidence, nil
+		}
+		run("", "patch", "pvc", original.claim, "--type=json", "-p",
+			`[{"op":"add","path":"/metadata/finalizers/-","value":"bento.so/test-delay"}]`)
+		if got := disk("cat", "/csi-data-dir/"+original.handle+"/proof"); got != "original-proof" {
+			t.Fatal("original CSI proof missing before deletion")
+		}
+		close(startDestroyWorker)
+		operation = destroy(ops, "fresh", fresh, 202)["operationId"].(string)
+		assertDisposition := func(wantState, online, storage string) {
+			t.Helper()
+			disposition := send(ops, "GET", opsPath+"/disposition", "", nil, 200)
+			status := send(ops, "GET", "/api/v1/operations/"+operation, "", nil, 200)
+			reported := disposition["destruction"].(map[string]any)
+			binding := disposition["binding"].(map[string]any)
+			operations := disposition["operations"].([]any)
+			if disposition["workspaceState"] != wantState || binding["volume"] != original.uid+"/"+original.pvUID ||
+				disposition["workspaceId"] != workspaceID || len(operations) != 2 {
+				t.Fatalf("wrong disposition or original binding: %v", disposition)
+			}
+			op := operations[1].(map[string]any)
+			if op["kind"] != "destroy" || op["operationId"] != operation || op["actorId"] != "operator" {
+				t.Fatalf("wrong operation index: %v", operations)
+			}
+			operationStatus := "accepted"
+			if online == "confirmed" {
+				operationStatus = "succeeded"
+			}
+			for field, want := range map[string]string{
+				"operationId": operation, "workspaceState": wantState, "onlineDeletion": online, "storageReclamation": storage,
+				"status": operationStatus, "capacityRecovery": "pending_confirmation", "backupState": "pending_confirmation",
+			} {
+				if status[field] != want || reported[field] != want {
+					t.Fatalf("%s: operation=%v disposition=%v want=%q", field, status[field], reported[field], want)
+				}
+			}
+			if replay := destroy(ops, "fresh", fresh, 202); replay["operationId"] != operation {
+				t.Fatalf("idempotent admission did not return original operation: %v", replay)
+			}
+		}
+		const pending = "pending_confirmation"
+		const locked = "destruction_locked"
+		send(bob, "GET", opsPath+"/disposition", "", nil, 403)
+		send(bob, "GET", "/api/v1/operations/"+operation, "", nil, 404)
+		assertDisposition(locked, pending, pending)
+		barrier.ready.Store(true)
+		wait("DELETE dropped before forwarding", func() bool { return submissions.Load() == 1 && barrier.attempts.Load() >= 1 })
+		if run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.deletionTimestamp}") != "" || getVolume(original.claim) != original {
+			t.Fatal("unforwarded request changed the original PVC")
+		}
+		assertDisposition(locked, pending, pending)
+		send(ops, "POST", "/api/v1/ops/member-exits/"+exit["operationId"].(string)+"/restore", "",
+			map[string]string{"issuer": issuer.URL, "subject": "alice", "reason": "check destruction lock"}, 200)
+		restored := isolationLogin(t, portal, issuer.URL, "alice", "", 200)
+		send(restored, "POST", "/api/v1/workspaces/default/open", "open-while-locked", nil, 409)
+		t.Log("unforwarded DELETE left original PVC bound; HTTPS reopen refused after restoring login eligibility")
+		allowSecond.Store(true)
+		wait("real DELETE accepted with response lost", func() bool { return submissions.Load() == 2 && barrier.attempts.Load() >= 2 })
+		if run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.deletionTimestamp}") == "" || getVolume(original.claim) != original {
+			t.Fatal("original PVC is not terminating after the accepted DELETE")
+		}
+		assertAudit(deleterName)
+		assertDisposition(locked, pending, pending)
+		wait("durable retry while original PVC is terminating", func() bool { return barrier.attempts.Load() >= 3 })
+		if observations.Load() != 0 {
+			t.Fatal("attempted to confirm online deletion while the original PVC was terminating")
+		}
+		t.Log("Kubernetes accepted exactly one DELETE; lost response and terminating PVC left both receipts pending")
+		finalizers := strings.Fields(run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.finalizers[*]}"))
+		for i, finalizer := range finalizers {
+			if finalizer == "bento.so/test-delay" {
+				path := fmt.Sprintf("/metadata/finalizers/%d", i)
+				run("", "patch", "pvc", original.claim, "--type=json", "-p", fmt.Sprintf(
+					`[{"op":"test","path":%q,"value":"bento.so/test-delay"},{"op":"remove","path":%q}]`, path, path))
+			}
+		}
+		wait("missing PVC/PV with observation timeout", func() bool { return observations.Load() > 0 })
+		assertDisposition(locked, pending, pending)
+		t.Log("observation timeout after PVC and PV disappeared left online deletion pending")
+		evidenceStage.Store(1)
+		wait("online deletion confirmed by original backend path", func() bool {
+			return send(ops, "GET", "/api/v1/operations/"+operation, "", nil, 200)["onlineDeletion"] == "confirmed"
+		})
+		assertDisposition("destroyed", "confirmed", pending)
+		var onlineDeletedAt time.Time
+		if err := db.QueryRowContext(ctx, "SELECT online_deleted_at FROM workspace_destruction_operation WHERE operation_id=$1",
+			operation).Scan(&onlineDeletedAt); err != nil {
+			t.Fatal(err)
+		}
+		evidenceStage.Store(2)
+		wait("separate original CSI receipt recorded", func() bool {
+			return send(ops, "GET", "/api/v1/operations/"+operation, "", nil, 200)["storageReclamation"] == "confirmed"
+		})
+		assertDisposition("destroyed", "confirmed", "confirmed")
+		var pinnedTarget, storageReceipt []byte
+		var stable bool
+		if err := db.QueryRowContext(ctx, `SELECT target, storage_receipt, online_deleted_at = $2
+   AND (SELECT count(*) FROM default_workspace) = 2
+   AND (SELECT count(*) FROM workspace_initial_open_key) = 2
+   AND NOT EXISTS (SELECT FROM workspace_reopen_operation)
+   AND (SELECT count(*) FROM workspace_destruction_operation) = 1
+   FROM workspace_destruction_operation WHERE operation_id=$1`, operation, onlineDeletedAt).Scan(&pinnedTarget, &storageReceipt, &stable); err != nil || !stable {
+			t.Fatalf("operation or allocation was duplicated: %v (%v)", stable, err)
+		}
+		var target environment.DestructionTarget
+		var receipt environment.CSIReclamationReceipt
+		if json.Unmarshal(pinnedTarget, &target) != nil || json.Unmarshal(storageReceipt, &receipt) != nil ||
+			target.OperationID != operation || target.Released.Volume != original.uid+"/"+original.pvUID ||
+			target.VolumeHandle != original.handle || receipt.VolumeHandle != original.handle || receipt.PVUID != original.pvUID {
+			t.Fatal("persisted target or receipt did not identify original CSI volume")
+		}
+		replacement := createReplacement()
+		assertDisposition("destroyed", "confirmed", "confirmed")
+		if submissions.Load() != 2 || getVolume(original.claim) != replacement || getVolume(neighbor.claim) != neighbor ||
+			disk("cat", "/csi-data-dir/"+replacement.handle+"/proof") != "replacement-proof" ||
+			disk("cat", "/csi-data-dir/"+neighbor.handle+"/proof") != "neighbor-proof" {
+			t.Fatal("replay submitted another DELETE or damaged the replacement or neighbor")
+		}
+		assertAudit(deleterName)
+		t.Logf("Workspace %s, operation %s, original %s/%s, replacement %s/%s; 2 submissions, 1 API DELETE; online and CSI confirmed separately, capacity and backup pending",
+			workspaceID, operation, original.uid, original.pvUID, replacement.uid, replacement.pvUID)
+		return
+	}
+	// Rebind the fixture's original claim without removing its retained backend.
+	run("", "patch", "pv", original.pv, "--type=merge", "-p", `{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}`)
+	run("", "delete", "pvc", original.claim, "--timeout=25s")
+	replacement := createReplacement()
 
 	if stage == "before-admission" {
 		destroy(ops, "fresh", fresh, 409)
@@ -348,32 +558,7 @@ func testDestructionBindingKubernetesHTTPS(t *testing.T, kubeconfig, stage strin
 			t.Fatalf("CSI %s: got %q, want %q", v.handle, got, proof)
 		}
 	}
-	audit, err := exec.CommandContext(ctx, "docker", "exec", node, "cat", "/tmp/ben1002-audit.jsonl").Output()
-	if err != nil {
-		t.Fatalf("read kube-apiserver audit: %v", err)
-	}
-	deletes := 0
-	for _, line := range bytes.Split(bytes.TrimSpace(audit), []byte("\n")) {
-		var event struct {
-			User           struct{ Username string }
-			ObjectRef      struct{ Namespace, Name string }
-			ResponseStatus struct{ Code int }
-		}
-		if err := json.Unmarshal(line, &event); err != nil {
-			t.Fatal(err)
-		}
-		if event.ObjectRef.Namespace != namespace {
-			continue
-		}
-		deletes++
-		if event.User.Username == "system:serviceaccount:"+namespace+":"+deleterName ||
-			event.ObjectRef.Name != original.claim || event.ResponseStatus.Code != http.StatusOK && event.ResponseStatus.Code != http.StatusAccepted {
-			t.Fatalf("unexpected PVC DELETE audit event: %s", line)
-		}
-	}
-	if deletes != 1 {
-		t.Fatalf("expected exactly one fixture DELETE, found %d", deletes)
-	}
+	assertAudit("fixture administrator")
 	t.Logf("Workspace %s, operation %q, original %s/%s, replacement %s/%s, neighbor %s/%s, bytes intact, worker attempts %d, worker DELETE requests 0",
 		workspaceID, operation, original.uid, original.pvUID, replacement.uid, replacement.pvUID, neighbor.uid, neighbor.pvUID, barrier.attempts.Load())
 }

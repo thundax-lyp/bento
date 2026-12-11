@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 )
 
 func TestKubernetesDestroyWithLocalCSI(t *testing.T) {
@@ -153,7 +155,7 @@ done`)
 	}
 	kubeconfig := run("config", "view", "--minify", "--flatten", "--raw", "-o", "json")
 	d.Deleter.Kubeconfig = isolatedTokenConfig(t, kubeconfig, strings.TrimSpace(string(token)))
-	faults, submissions := deleteFaultProxy(t, d.Deleter.Kubeconfig, k.Namespace, claim, o.Volume)
+	faults, submissions := testfixture.DeleteFaultProxy(t, d.Deleter.Kubeconfig, k.Namespace, claim, o.Volume)
 	d.Deleter.Kubeconfig = faults
 	run("patch", "pvc", claim, "--type=json", "-p",
 		`[{"op":"add","path":"/metadata/finalizers/-","value":"bento.so/test-delay"}]`)
