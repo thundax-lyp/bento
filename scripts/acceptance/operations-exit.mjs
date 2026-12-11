@@ -390,8 +390,11 @@ try {
     await claimButton.click();
     await operator.getByText("领取结果待确认，可核对原领取请求").waitFor();
     const downloaded = operator.waitForEvent("download");
+    const successfulClaim = operator.waitForResponse(claimPath);
     await operator.getByRole("button", { name: "核对原领取请求" }).click();
     const download = await downloaded;
+    const downloadedAudit = (await successfulClaim).headers().location;
+    assert.ok(downloadedAudit);
     assert.equal(claimKeys.length, 2);
     assert.ok(claimKeys[0]);
     assert.equal(claimKeys[0], claimKeys[1]);
@@ -427,6 +430,7 @@ try {
     await operator.getByText("服务端传输完成", { exact: true }).waitFor();
     await operator.locator("#claim-details").getByText("未确认", { exact: true }).waitFor();
 
+    await operator.locator(`#operations a[href="${downloadedAudit}"]`).click();
     const handoff = operator.locator("#handoff");
     await handoff.getByLabel("原组织工单").fill(retrievalInput.ticketId);
     await handoff.getByLabel("交接证据引用").fill("synthetic-browser-receipt");
@@ -446,6 +450,13 @@ try {
     assert.equal(await submitRetrieval.isVisible(), false);
     assert.equal(await claimButton.isVisible(), false);
     assert.equal((await post(operator, retrievalPath, retrievalInput, "expired")).status(), 409);
+    await operator.locator(`#operations a[href="${droppedAudit}"]`).click();
+    await handoff.getByLabel("原组织工单").fill(retrievalInput.ticketId);
+    await handoff.getByLabel("交接证据引用").fill("synthetic-browser-expiry");
+    await handoff.getByLabel("交接结果").selectOption("rejected");
+    await handoff.getByLabel("拒绝原因").selectOption("retention_expired");
+    await handoff.getByRole("button", { name: "记录外部交接结果" }).click();
+    await operator.locator("#claim-details").getByText("已拒绝", { exact: true }).waitFor();
 
     const locked = await post(operator, `/api/v1/ops/workspaces/${workspace}/destroy`, {
         confirmationId, reason: "lock verification fixture",
