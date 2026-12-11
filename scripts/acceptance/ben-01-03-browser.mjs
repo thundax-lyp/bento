@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { request } from "node:https";
 import { pathToFileURL } from "node:url";
 import { readPdf, uploadPdf } from "./ben-a02-lifecycle.mjs";
@@ -14,6 +15,7 @@ const browser = await chromium.launch({
     executablePath: process.env.BENTO_TEST_CHROMIUM,
     args: ["--no-proxy-server", "--ignore-certificate-errors", "--host-resolver-rules=MAP *.ben0103.localhost 127.0.0.1"],
 });
+console.log("Chromium", browser.version());
 
 function check(condition, message) {
     assert.ok(condition, message);
@@ -37,8 +39,8 @@ function pdfFixture(member) {
     return Buffer.from(pdf + `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
 }
 
-async function enter(member) {
-    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+async function enter(member, saved) {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: "en-US" });
     await context.addCookies([{ name: "test_subject", value: member, url: issuer }]);
     const page = await context.newPage();
     const callback = page.waitForResponse(res => res.url().startsWith(portal + "/auth/callback?"));
@@ -51,7 +53,7 @@ async function enter(member) {
     );
     const entry = page.waitForResponse(res => new URL(res.url()).pathname === "/_bento/entry", { timeout: 75_000 });
     const [, access, ticket] = await Promise.all([
-        page.getByRole("button", { name: "打开 Workspace", exact: true }).click(), grant, entry,
+        page.getByRole("button", { name: saved ? "进入 DSH" : "打开 Workspace", exact: true }).click(), grant, entry,
     ]);
     assert.equal(access.status(), 200);
     assert.equal(ticket.status(), 303);
@@ -61,16 +63,36 @@ async function enter(member) {
     await preview.click({ timeout: 3000 }).catch(error => {
         if (error.name !== "TimeoutError") throw error;
     });
+    const account = { member, page, context, origin };
+    if (saved) {
+        assert.equal(origin, saved.origin);
+        await selectWorkspaceRoot(page);
+        return { ...account, source: saved.source };
+    }
+    await prepareComposer(page);
+    const source = await importOwnPdf(account, member + "-isolation.pdf");
+    console.log(member, "OIDC callback and Gateway exchange 303; PDF import 201");
+    return { ...account, source };
+}
+
+async function prepareComposer(page) {
     const workspace = page.getByText("Default workspace", { exact: true }).first();
     const importButton = page.getByRole("button", { name: "导入 PDF", exact: true });
     await importButton.or(workspace).first().waitFor();
     if (!await importButton.isVisible()) await workspace.click();
     await importButton.waitFor();
+}
 
-    const account = { member, page, context, origin };
-    const source = await importOwnPdf(account, member + "-isolation.pdf");
-    console.log(member, "OIDC callback and Gateway exchange 303; PDF import 201");
-    return { ...account, source };
+async function selectWorkspaceRoot(page) {
+    await page.getByRole("button", { name: "Add workspace", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Select Workspace Directory" });
+    await picker.getByRole("button", { name: "Edit path", exact: true }).click();
+    const path = picker.getByRole("textbox", { name: "Edit path", exact: true });
+    await path.fill("/workspace");
+    await path.press("Enter");
+    await picker.getByRole("button", { name: "Open", exact: true }).click();
+    await picker.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "导入 PDF", exact: true }).waitFor();
 }
 
 async function importOwnPdf({ member, page, origin }, name) {
@@ -83,7 +105,7 @@ async function importOwnPdf({ member, page, origin }, name) {
 
 const lookup = (path, sha256) => endpoint + "?" + new URLSearchParams(sha256 ? { path, sha256 } : { path });
 
-async function ownFile({ page, origin, source, member }) {
+async function locateOwnPdf({ page, origin, source }) {
     const field = page.getByLabel("PDF 文件名或保存路径");
     const button = page.getByRole("button", { name: "查找 PDF", exact: true });
     for (const value of [source.name, source.path]) {
@@ -96,9 +118,36 @@ async function ownFile({ page, origin, source, member }) {
         await page.locator("[data-bento-pdf-find]")
             .filter({ hasText: `已找到 ${source.path}（${source.bytes} 字节）` }).waitFor();
     }
+}
+
+async function readOwnPdf({ page, origin, source, member }) {
     const result = await readPdf(page, origin, source, 15_000, check);
-    console.log(member, "lookup filename/path 200; native RPC readback SHA-256 matched");
+    console.log(member, "new DSH session RPC readback SHA-256", result.sha256);
     return result;
+}
+
+async function downloadSavedPdf(account, neighborSource) {
+    const { page, source, member } = account;
+    await page.getByText(/256 KiB.*1 MiB.*1 个/).waitFor();
+    await locateOwnPdf(account);
+    await page.locator("[data-sidebar-right-expand]").click();
+    await page.locator('[data-sidebar-right-guide-entry="files"]').click();
+    const row = page.locator(`[data-files-entry="file"][data-files-path="${source.path}"]`)
+        .getByRole("button", { name: source.name, exact: true });
+    await row.waitFor();
+    assert.equal(await page.locator('[data-files-entry="file"]').getByRole("button",
+        { name: neighborSource.name, exact: true }).count(), 0);
+    await row.click({ button: "right" });
+    const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("menuitem", { name: /^(Download|下载)$/ }).click(),
+    ]);
+    assert.equal(download.suggestedFilename(), source.name);
+    const bytes = await readFile(await download.path());
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    assert.equal(bytes.length, source.bytes);
+    assert.equal(sha256, source.sha256);
+    console.log(member, "native browser download", source.path, bytes.length, "bytes; SHA-256", sha256);
 }
 
 // Use raw HTTPS for the denial assertions so CORS or a browser-side failure
@@ -190,7 +239,7 @@ function seedDirectoryBoundary(account) {
 function directorySnapshot(account) {
     return JSON.parse(containerFiles(account, `
         import { createHash } from "node:crypto";
-        import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+        import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
         function list(path) {
             const stat = lstatSync(path);
             if (stat.isDirectory()) {
@@ -203,7 +252,7 @@ function directorySnapshot(account) {
             return { inode: stat.ino, mtime: stat.mtimeMs, bytes: stat.size,
                 sha256: createHash("sha256").update(readFileSync(path)).digest("hex") };
         }
-        console.log(JSON.stringify({ workspace: list("/workspace"), outside: list("/tmp/ben-05-08") }));
+        console.log(JSON.stringify({ workspace: list("/workspace"), outside: existsSync("/tmp/ben-05-08") ? list("/tmp/ben-05-08") : null }));
     `));
 }
 
@@ -250,12 +299,27 @@ async function rejectUnsupportedPaths(account) {
 }
 
 try {
-    const alice = await enter("alice");
-    const bob = await enter("bob");
+    const firstAlice = await enter("alice");
+    const firstBob = await enter("bob");
+    const saved = [firstAlice, firstBob];
+    const original = saved.map(account => directorySnapshot(account).workspace);
+    const originalLimits = await Promise.all(saved.map(limits));
+    for (const [index, { source }] of saved.entries()) {
+        const entry = original[index].entries[source.name];
+        assert.equal(entry?.bytes, source.bytes);
+        assert.equal(entry?.sha256, source.sha256);
+    }
+    await Promise.all(saved.map(account => account.context.close()));
+    const alice = await enter("alice", firstAlice);
+    const bob = await enter("bob", firstBob);
     assert.notEqual(alice.origin, bob.origin);
-    await ownFile(alice);
-    const bobRead = await ownFile(bob);
+    await readOwnPdf(alice);
+    const bobRead = await readOwnPdf(bob);
+    await downloadSavedPdf(alice, bob.source);
+    await downloadSavedPdf(bob, alice.source);
     const accounts = [alice, bob];
+    assert.deepEqual(accounts.map(account => directorySnapshot(account).workspace), original);
+    assert.deepEqual(await Promise.all(accounts.map(limits)), originalLimits);
     for (const account of accounts) seedDirectoryBoundary(account);
     const before = accounts.map(directorySnapshot);
     const limitsBefore = await Promise.all(accounts.map(limits));
@@ -266,8 +330,10 @@ try {
     const usage = before.map(({ workspace }) => countedBytes(workspace));
     console.log("Both Workspaces and outside fixture directories unchanged; Workspace bytes:", usage.join(", "),
         "; limits unchanged and no upload in flight");
-    await ownFile(bob);
-    await ownFile(alice);
+    for (const account of accounts) {
+        await locateOwnPdf(account);
+        await readOwnPdf(account);
+    }
     for (const account of accounts) {
         const source = await importOwnPdf(account, "after-denial.pdf");
         const saved = directorySnapshot(account).workspace.entries[source.name];
