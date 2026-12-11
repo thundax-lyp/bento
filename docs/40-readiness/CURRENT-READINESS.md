@@ -145,7 +145,7 @@
 | BEN-09-01  | 准入和首次使用             | A01 / A03（准入作为前置） / P03         | 已实现   | 受阻     | 隔离 HTTPS 验证准入、重投、首次分配触发与退出后拒绝    | 目标发行方、真实浏览器和 Kubernetes/PVC 绑定 | [证据](evidence/BEN-09-01-ADMISSION-VERIFICATION.md)            |
 | BEN-09-02  | 同邮箱不同身份             | P03                                     | 已实现   | 受阻     | 隔离 HTTPS 验证同邮箱的不同发行方身份隔离              | 核准发行方与真实组织身份                     | [证据](evidence/BEN-09-02-IDENTITY-VERIFICATION.md)             |
 | BEN-09-03  | 正常退出                   | A03（正常退出） / P03（全量）           | 已实现   | 受阻     | 核准 MVP 正常退出通过，实测断连、保留原卷与审计取回    | 核准生产保留期限与运营策略后在生产环境联验   | [证据](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)       |
-| BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 已实现   | 受阻     | 隔离浏览器验证活动连接、迟到分配、写入权未知及等待销毁 | 真实后端及目标多副本退出联验                 | [证据](evidence/BEN-09-04-EXIT-VERIFICATION.md)                 |
+| BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 已实现   | 受阻     | 隔离双集群已验证活动断连、迟到绑定、销毁等待和回执恢复 | 未挂载关停的可信释放、生产后端与多副本       | [证据](evidence/BEN-09-04-EXIT-VERIFICATION.md)                 |
 | BEN-09-05  | 重投与重新加入             | P03                                     | 已实现   | 受阻     | 隔离 HTTPS 验证重投与运营显式恢复入口                  | 目标组织 OIDC、运营授权及恢复链路            | [证据](evidence/BEN-09-05-REJOIN-VERIFICATION.md)               |
 | BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 已实现   | 受阻     | 分轮隔离验证原卷取回、HTTPS 领取、合成交接记录和拒绝   | 核准组织渠道、真实外部回执和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
 
