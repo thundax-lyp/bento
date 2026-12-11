@@ -12,6 +12,11 @@
   <button id="refresh" hidden disabled>刷新状态</button>
   {{if .Maintainer}}<p>新 Workspace 分配状态：{{if .AllocationEnabled}}开放{{else}}维护暂停{{end}}</p>{{end}}
   {{if .Operator}}<p><a href="/ops/disposition">Workspace 处置查询</a></p>{{end}}
+  <details>
+    <summary>长期待确认记录</summary>
+    <p id="confirmation-status" role="status"></p>
+    <ul id="confirmations"></ul>
+  </details>
   <form action="/logout" method="post"><button>登出</button></form>
 </main>
 <script type="module">
@@ -86,6 +91,31 @@ async function readClose(kind, id) {
   }
   return result.status;
 }
+const confirmationList = document.querySelector("#confirmations");
+const confirmationStatus = document.querySelector("#confirmation-status");
+confirmationList.closest("details").addEventListener("toggle", async event => {
+  if (!event.currentTarget.open) return;
+  try {
+    const response = await request("/api/v1/workspaces/confirmation-cases");
+    const entries = await response.json();
+    const names = {
+      initial_open: "首次分配", reopen: "重开", stop: "停止", release: "释放", exit: "成员退出", destroy: "销毁",
+    };
+    const conclusions = {
+      initial_open: "首次绑定已确认", reopen: "重开绑定已确认", stop: "写入权已释放", release: "写入权已释放",
+      exit: "退出保护核对已完成", destroy: "在线删除与存储回收已确认",
+    };
+    confirmationList.replaceChildren(...entries.map(entry => {
+      const item = document.createElement("li");
+      const conclusion = entry.closedAt ? conclusions[entry.kind] : "后端结果待核对，保持保护";
+      item.textContent = `${entry.workspaceId} · ${names[entry.kind]} · ${conclusion}`;
+      return item;
+    }));
+    confirmationStatus.textContent = entries.length ? "" : "暂无长期待确认记录";
+  } catch {
+    confirmationStatus.textContent = "记录读取失败，请重新展开";
+  }
+});
 async function refresh() {
   show(await (await request(path)).json());
   if (workspace.environmentState === "closing" && workspace.closeOperationId) {

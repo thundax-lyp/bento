@@ -41,7 +41,7 @@
 | BEN-09-03、BEN-09-06 退出保留和取回                     | `BENTO_WORKSPACE_RETENTION` 默认 720h。退出生效时计算并持久化保留截止点；已有[正常退出与取回](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)和[取回资格回归](../../apps/bento-server/internal/workspace/retrieval_test.go)      | 核准生产保留时限、组织对外交付期限和到期处置；在目标环境联验                                                                    |
 | BEN-01、BEN-02、BEN-03、BEN-04、BEN-10 的授权与操作时限 | 本地候选接入 OIDC、门户会话、Gateway、Workspace Provider 与工作器、旧写入端证据、取回和销毁确认时限。配置、默认回退及 Gateway 回归通过；隔离 PostgreSQL 登录／关闭／分配／取回／销毁 HTTP 回归通过，销毁确认实测持久化 45s 截止点。 | 尚未合入主干；用隔离测试覆盖值补跨副本、Kubernetes Job 和截止点联验。生产目标、摘流排空、长期待确认告警及备份留存缺口另行取证。 |
 | BEN-A02、BEN-12 文件尺寸及配额                          | 主干已有小规模边界证据。本地候选接入 PDF 单文件上限、Workspace 导入配额和 A02 独立预期值；扩展回归验证自定义边界、超限和额度拒绝。                                                                                                  | 尚未用非默认档位复跑浏览器联验。生产样本分布、下载限制以及目标入口、CSI 待核准或验证。                                          |
-| BEN-11-04 长期待确认                                    | 主干暂无统一告警配置。B 线的 `BENTO_CLOSE_REMINDER_AFTER` 属本地候选，60s 边界结果仅覆盖关停及退出                                                                                                                                  | 补首次分配、重开、销毁的持久起算点、提醒去重和结案语义                                                                          |
+| BEN-11-04 长期待确认                                    | [隔离 PostgreSQL 证据](evidence/BEN-11-04-CONFIRMATION-CASES-VERIFICATION.md)覆盖首次分配、停止、释放、重开、退出和销毁的阈值、去重、保护与结案。                                                                                   | 目标环境通知投递、升级时限和处置演练。                                                                                          |
 | BEN-06、BEN-11-02 与生产 P02–P09                        | 冒烟按测试设计及测试参数取证。短阈值、构造记录及隔离故障复验按实际覆盖入账                                                                                                                                                          | 预执行使用核准的目标环境和生产参数。持续负载、恢复时限、RTO/RPO 按各自核准的生产口径取证                                        |
 
 本地 YAML 候选已验证业务分组加载、默认值、Secret 注入、旧 ENV-only 路径及重复或未知字段拒绝。文件挂载和两个配置在目标 Kubernetes 环境中的生效情况仍待实测。见[配置示例和注入方式](../../ENVIRONMENTS-GUIDE.md#运行配置)。
@@ -166,7 +166,7 @@
 | BEN-11-01  | 单用户资源耗尽 | P02      | 已实现   | 受阻     | 隔离双 Gateway 横跨 SSE 和 WebSocket 验证成员配额 | 生产峰值、各类额度和到达上限时的用户隔离   | [证据](evidence/BEN-11-01-CONNECTION-QUOTA-VERIFICATION.md)                                                                           |
 | BEN-11-02  | 备份与还原     | P03      | 待实现   | 受阻     | 尚无备份与恢复演练证据                            | 配对恢复点、撤权／销毁重放与生产 RTO/RPO   | [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p08-备份配对还原和防止旧授权复活)                                                   |
 | BEN-11-03  | 滚动升级与中断 | P02      | 已实现   | 受阻     | 隔离双副本完成相邻版本滚动升级和中断恢复          | 生产版本、真实长连接和在途操作接手         | [证据](evidence/BEN-11-03-ROLLING-UPGRADE-VERIFICATION.md)                                                                            |
-| BEN-11-04  | 长期待确认     | P01      | 待实现   | 受阻     | 本地候选仅验证关停及退出的 60s 提醒边界           | 首次分配、重开、销毁的持久起算、去重与结案 | [候选核对](../30-designs/TIMEOUT-AND-TIMING.md) · [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p05-生命周期重投冲突与不明确结果) |
+| BEN-11-04  | 长期待确认     | P01      | 已实现   | 受阻     | 隔离 PostgreSQL 验证提醒、保护、结案审计          | 目标环境的通知投递、升级时限和运营处置演练 | [候选核对](../30-designs/TIMEOUT-AND-TIMING.md) · [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p05-生命周期重投冲突与不明确结果) |
 
 ### BEN-12 生产文件管理与传输
 
