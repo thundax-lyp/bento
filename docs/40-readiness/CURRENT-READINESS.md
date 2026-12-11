@@ -60,12 +60,14 @@
 | ---------- | -------------- | ----------------------------- | -------- | -------- |
 | BEN-01-01  | 正常登录与登出 | A01                           | 已实现   | 受阻     |
 | BEN-01-02  | 登录失败       | A01（准入拒绝） / A04（其余） | 已实现   | 受阻     |
-| BEN-01-03  | 跨用户访问     | A01                           | 部分实现 | 受阻     |
+| BEN-01-03  | 跨用户访问     | A01                           | 已实现   | 受阻     |
 | BEN-01-04  | 活跃期间撤权   | A04                           | 已实现   | 受阻     |
 
 BEN-01-01 已在隔离 HTTPS 门户、两个独立 Bento Server 进程、签名 OIDC 和 PostgreSQL 上完成 Chromium 复测。登录与回调落在不同副本，登出后旧门户与 Gateway 会话均被拒绝，独立登录继续有效，重登找回原 Workspace 并读回原测试文件。Workspace 使用测试后端，核准目标的组织 OIDC、Ingress、原生 DSH 与 PVC 仍待验收。 [执行命令与结果](evidence/BEN-01-01-LOGIN-LOGOUT-VERIFICATION.md)
 
 BEN-01-02 已通过隔离 PostgreSQL 和真实 Bento HTTPS 路由验证。四类登录失败均未新增会话、绑定或 Provider 分配，身份服务恢复后已准入成员可重新登录并访问原 Workspace。A01 和 A04 仍需目标环境取证。 [执行命令与结果](evidence/BEN-01-02-LOGIN-FAILURE-VERIFICATION.md)
+
+BEN-01-03 已在隔离 HTTPS Gateway 与两个原生 DSH 实例完成已保存 PDF 的双账号回归。两人均可查找和读回自己的文件，跨账号元数据和正文请求被拒且无资源信息泄露，合法访问继续有效。已有隔离证据覆盖跨账号门户入口、操作查询和原生长连接。核准部署的组织账号、实际 Ingress、原生长连接与 PVC 上的 PDF 文件仍待同场复验。 [执行命令与结果](evidence/BEN-01-03-SAVED-PDF-ISOLATION-VERIFICATION.md)
 
 BEN-01-04 已在本地双 Gateway、共享 PostgreSQL 和 HTTPS 入口验证运营退出。未收到回调的副本由持久授权复核关闭旧连接，另一成员连接继续可用。原 Workspace 绑定保留，运营可领取原测试文件。原生 DSH、实际 PVC 和核准目标拓扑仍待联验。[执行记录与验收步骤](evidence/BEN-01-04-REVOCATION-VERIFICATION.md)
 
