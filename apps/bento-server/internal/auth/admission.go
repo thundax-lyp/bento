@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -19,8 +18,7 @@ var ErrRestoreConflict = errors.New("member exit cannot be restored")
 var errAdmissionConflict = errors.New("member identity binding conflict")
 var errAdmissionSession = errors.New("operator session expired or revoked")
 
-func (a *Auth) RegisterAdmission(mux *http.ServeMux, operators map[string]bool, restore func(context.Context, *sql.Tx, Session, string, string, string) error) {
-	operators = maps.Clone(operators)
+func (a *Auth) RegisterAdmission(mux *http.ServeMux, roles RoleReader, requireOperator func(context.Context, *sql.Tx, string) error, restore func(context.Context, *sql.Tx, Session, string, string, string) error) {
 	handler := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		actor, ok := a.FromRequest(r)
@@ -28,7 +26,7 @@ func (a *Auth) RegisterAdmission(mux *http.ServeMux, operators map[string]bool, 
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if !operators[actor.MemberID] {
+		if !roles.Operator(r.Context(), actor.MemberID) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -52,11 +50,13 @@ func (a *Auth) RegisterAdmission(mux *http.ServeMux, operators map[string]bool, 
 		var member string
 		var err error
 		if exitID == "" {
-			member, err = a.admit(ctx, actor, input.Identity, reason)
+			member, err = a.admit(ctx, actor, input.Identity, reason, requireOperator)
 		} else {
-			member, err = a.restore(ctx, actor, input.Identity, exitID, reason, restore)
+			member, err = a.restore(ctx, actor, input.Identity, exitID, reason, requireOperator, restore)
 		}
 		switch {
+		case errors.Is(err, ErrRoleForbidden):
+			w.WriteHeader(http.StatusForbidden)
 		case errors.Is(err, errAdmissionSession):
 			w.WriteHeader(http.StatusUnauthorized)
 		case errors.Is(err, ErrMemberRevoked), errors.Is(err, errAdmissionConflict), errors.Is(err, ErrRestoreConflict):
@@ -79,7 +79,7 @@ func (a *Auth) RegisterAdmission(mux *http.ServeMux, operators map[string]bool, 
 	}
 }
 
-func (a *Auth) admit(ctx context.Context, actor Session, identity Identity, reason string) (string, error) {
+func (a *Auth) admit(ctx context.Context, actor Session, identity Identity, reason string, requireOperator func(context.Context, *sql.Tx, string) error) (string, error) {
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -102,6 +102,9 @@ func (a *Auth) admit(ctx context.Context, actor Session, identity Identity, reas
 	}
 
 	if err := lockOperatorAndMember(ctx, tx, actor, member); err != nil {
+		return "", err
+	}
+	if err := requireOperator(ctx, tx, actor.MemberID); err != nil {
 		return "", err
 	}
 	if err := RequireActiveMember(ctx, tx, member); err != nil {
@@ -161,6 +164,7 @@ func lockOperatorAndMember(ctx context.Context, tx *sql.Tx, actor Session, membe
 }
 
 func (a *Auth) restore(ctx context.Context, actor Session, identity Identity, exitID, reason string,
+	requireOperator func(context.Context, *sql.Tx, string) error,
 	restore func(context.Context, *sql.Tx, Session, string, string, string) error) (string, error) {
 	if len(exitID) > 255 || strings.ContainsRune(exitID, 0) {
 		return "", ErrRestoreConflict
@@ -178,6 +182,9 @@ func (a *Auth) restore(ctx context.Context, actor Session, identity Identity, ex
 		return "", ErrRestoreConflict
 	}
 	if err := lockOperatorAndMember(ctx, tx, actor, member); err != nil {
+		return "", err
+	}
+	if err := requireOperator(ctx, tx, actor.MemberID); err != nil {
 		return "", err
 	}
 	if err := restore(ctx, tx, actor, member, exitID, reason); err != nil {

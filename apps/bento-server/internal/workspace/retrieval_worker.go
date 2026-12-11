@@ -138,7 +138,15 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 	if activeErr != nil && !errors.Is(activeErr, auth.ErrMemberRevoked) {
 		return activeErr
 	}
-	if !eligible || activeErr != nil || !s.Operators[item.actor] {
+	operator := s.Operators[item.actor]
+	if s.SharedRoles {
+		role, err := auth.ReadRole(ctx, tx, item.actor)
+		if err != nil {
+			return err
+		}
+		operator = role == auth.Operator
+	}
+	if !eligible || activeErr != nil || !operator {
 		return finishRetrieval(ctx, tx, item.id, "ineligible", "confirmed", jobUID, nil)
 	}
 
@@ -184,6 +192,12 @@ func (s Service) executeRetrieval(ctx context.Context, item queuedRetrieval) err
 	}
 	if err := auth.CheckActiveMember(ctx, tx, item.actor); err != nil {
 		if errors.Is(err, auth.ErrMemberRevoked) {
+			return finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
+		}
+		return err
+	}
+	if err := s.RequireOperator(ctx, tx, item.actor); err != nil {
+		if errors.Is(err, auth.ErrRoleForbidden) {
 			return finishRetrieval(ctx, tx, item.id, "ineligible", result.Cleanup, jobUID, nil)
 		}
 		return err

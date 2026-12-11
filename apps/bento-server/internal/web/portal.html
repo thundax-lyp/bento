@@ -10,7 +10,8 @@
   <button id="stop" hidden disabled>停止 Workspace</button>
   <button id="release" hidden disabled>释放计算资源</button>
   <button id="refresh" hidden disabled>刷新状态</button>
-  {{if .}}<p><a href="/ops/disposition">Workspace 处置查询</a></p>{{end}}
+  {{if .Maintainer}}<p>新 Workspace 分配状态：{{if .AllocationEnabled}}开放{{else}}维护暂停{{end}}</p>{{end}}
+  {{if .Operator}}<p><a href="/ops/disposition">Workspace 处置查询</a></p>{{end}}
   <form action="/logout" method="post"><button>登出</button></form>
 </main>
 <script type="module">

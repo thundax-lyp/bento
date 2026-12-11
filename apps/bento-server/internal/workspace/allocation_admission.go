@@ -44,3 +44,8 @@ func (s Service) allocationEnabled(ctx context.Context) (bool, error) {
  (SELECT enabled FROM workspace_allocation_admission WHERE backend = 'kubernetes'), false)`).Scan(&enabled)
 	return enabled, err
 }
+
+// AllocationEnabled reports the current shared maintenance state.
+func (s Service) AllocationEnabled(ctx context.Context) (bool, error) {
+	return s.allocationEnabled(ctx)
+}

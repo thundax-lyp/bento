@@ -41,6 +41,9 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 		}
 	}
 	exec(Schema + `
+ INSERT INTO bento_member_admissions (issuer, subject, member_id, reason, actor_id)
+ VALUES ('issuer','operator','operator','test fixture','');
+ SELECT bento_set_member_role('operator','operator','test grant');
  INSERT INTO default_workspace
  (member_id, workspace_id, operation_id, allocation_key, template, volume, instance, version, released)
  VALUES ('exited','workspace','open','alloc','dsh','pvc/pv','instance','version',true);
@@ -77,7 +80,7 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	var blocked atomic.Bool
 	var checks atomic.Int32
 	service := Service{
-		DB: db, ExitSession: identity.FromRequest, Operators: map[string]bool{"operator": true},
+		DB: db, ExitSession: identity.FromRequest, SharedRoles: true,
 		VerifyRetained: func(_ context.Context, got environment.StopTarget) error {
 			checks.Add(1)
 			want := environment.StopTarget{

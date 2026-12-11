@@ -80,6 +80,10 @@ func (s Service) acceptRetrieval(ctx context.Context, actor auth.Session, worksp
 	if err := auth.RequireActiveMember(ctx, tx, actor.MemberID); err != nil {
 		return result, err
 	}
+
+	if err := s.RequireOperator(ctx, tx, actor.MemberID); err != nil {
+		return result, err
+	}
 	var sessionExpiresAt time.Time
 	err = tx.QueryRowContext(ctx, `SELECT expires_at FROM bento_login_sessions
  WHERE session_id = $1 AND member_id = $2 AND expires_at > clock_timestamp() FOR SHARE`,
@@ -222,7 +226,7 @@ func (s Service) retrievalHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if !s.Operators[actor.MemberID] {
+	if !s.isOperator(r.Context(), actor.MemberID) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -239,6 +243,8 @@ func (s Service) retrievalHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := s.acceptRetrieval(ctx, actor, r.PathValue("workspaceId"), key, input)
 	switch {
+	case errors.Is(err, auth.ErrRoleForbidden):
+		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, auth.ErrMemberRevoked):
 		w.WriteHeader(http.StatusUnauthorized)
 	case errors.Is(err, errRetrievalConflict):

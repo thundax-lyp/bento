@@ -132,7 +132,7 @@ func (s Service) dispositionHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if !s.Operators[actor.MemberID] {
+	if !s.isOperator(r.Context(), actor.MemberID) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

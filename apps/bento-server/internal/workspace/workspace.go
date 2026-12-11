@@ -108,6 +108,7 @@ type Service struct {
 	CloseMember    func(string)
 	ExitSession    func(*http.Request) (auth.Session, bool)
 	KnownMember    func(context.Context, *sql.Tx, string) (bool, error)
+	SharedRoles    bool
 	Operators      map[string]bool
 	Retention      time.Duration
 	Retrier        retrievalRunner

@@ -49,7 +49,7 @@ func (s Service) claimOperator(w http.ResponseWriter, r *http.Request) (auth.Ses
 	switch {
 	case !ok:
 		w.WriteHeader(http.StatusUnauthorized)
-	case !s.Operators[actor.MemberID]:
+	case !s.isOperator(r.Context(), actor.MemberID):
 		w.WriteHeader(http.StatusForbidden)
 	default:
 		return actor, true
@@ -83,16 +83,11 @@ func (s Service) claimRetrievalHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	// Reserve the key durably before any bytes can leave the server. If the
 	// process dies, this attempt stays unconfirmed and cannot replay the file.
-	var claim string
-	err := s.DB.QueryRowContext(ctx, `INSERT INTO workspace_retrieval_claim (operation_id, actor_id, idempotency_key)
- SELECT operation_id, $2, $3 FROM workspace_retrieval_operation WHERE operation_id = $1
- ON CONFLICT DO NOTHING RETURNING claim_id`, op, actor.MemberID, key).Scan(&claim)
-	replay := missing(err)
-	if replay {
-		err = s.DB.QueryRowContext(ctx, `SELECT claim_id FROM workspace_retrieval_claim
- WHERE operation_id = $1 AND actor_id = $2 AND idempotency_key = $3`, op, actor.MemberID, key).Scan(&claim)
-	}
+	claim, replay, err := s.reserveRetrievalClaim(ctx, actor, op, key)
 	switch {
+	case errors.Is(err, auth.ErrRoleForbidden):
+		w.WriteHeader(http.StatusForbidden)
+		return
 	case missing(err):
 		http.NotFound(w, r)
 		return
@@ -108,6 +103,8 @@ func (s Service) claimRetrievalHandler(w http.ResponseWriter, r *http.Request) {
 
 	err = s.sendRetrievalClaim(ctx, w, actor, op, claim, input)
 	switch {
+	case errors.Is(err, auth.ErrRoleForbidden):
+		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, auth.ErrMemberRevoked):
 		w.WriteHeader(http.StatusUnauthorized)
 	case errors.Is(err, errRetrievalConflict):
@@ -115,6 +112,40 @@ func (s Service) claimRetrievalHandler(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
+}
+
+func (s Service) reserveRetrievalClaim(ctx context.Context, actor auth.Session, op, key string) (string, bool, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback()
+	if s.SharedRoles {
+		// A file write may already hold the member lock. The grant row protects
+		// this reservation without delaying a replay behind that write.
+		var role auth.Role
+		err := tx.QueryRowContext(ctx, `SELECT role FROM bento_member_roles WHERE member_id = $1 FOR SHARE`,
+			actor.MemberID).Scan(&role)
+		if missing(err) || (err == nil && role != auth.Operator) {
+			return "", false, auth.ErrRoleForbidden
+		}
+		if err != nil {
+			return "", false, err
+		}
+	}
+	var claim string
+	err = tx.QueryRowContext(ctx, `INSERT INTO workspace_retrieval_claim (operation_id, actor_id, idempotency_key)
+ SELECT operation_id, $2, $3 FROM workspace_retrieval_operation WHERE operation_id = $1
+ ON CONFLICT DO NOTHING RETURNING claim_id`, op, actor.MemberID, key).Scan(&claim)
+	replay := missing(err)
+	if replay {
+		err = tx.QueryRowContext(ctx, `SELECT claim_id FROM workspace_retrieval_claim
+ WHERE operation_id = $1 AND actor_id = $2 AND idempotency_key = $3`, op, actor.MemberID, key).Scan(&claim)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return claim, replay, tx.Commit()
 }
 
 func (s Service) sendRetrievalClaim(ctx context.Context, w http.ResponseWriter, actor auth.Session, op, claim string, input retrievalClaimInput) error {
@@ -125,6 +156,10 @@ func (s Service) sendRetrievalClaim(ctx context.Context, w http.ResponseWriter, 
 	}
 	defer tx.Rollback()
 	if err := auth.RequireActiveMember(ctx, tx, actor.MemberID); err != nil {
+		return err
+	}
+
+	if err := s.RequireOperator(ctx, tx, actor.MemberID); err != nil {
 		return err
 	}
 	var sessionUntil time.Time
