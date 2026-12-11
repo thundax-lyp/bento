@@ -153,6 +153,10 @@ try {
         evidence.checks.push({ status, code });
     }
     async function choosePdf(name, bytes) {
+        await page
+            .getByRole("button", { name: "导入 PDF", exact: true })
+            .and(page.locator("button:enabled"))
+            .waitFor();
         await page.getByLabel("选择要导入 Workspace 的 PDF").setInputFiles({
             name,
             mimeType: "application/pdf",
@@ -408,22 +412,20 @@ try {
         JSON.stringify(directories) === JSON.stringify(baseline),
         "Unexpected directories or staging remain",
     );
-    const entries = afterQuota
-        .filter(({ directory }) => !directory)
-        .map(({ name }) => name)
-        .sort();
+    const files = afterQuota.filter(({ directory }) => !directory);
+    const entries = files.map(({ name }) => name).sort();
     check(
         JSON.stringify(entries) === JSON.stringify([...written.keys()].sort()),
         "Unexpected files or staging remain",
     );
     let used = 0;
-    for (const [name, source] of written) {
-        const saved = await readFile(join(workspace, name));
+    for (const { name, bytes, sha256 } of files) {
+        const source = written.get(name);
         check(
-            digest(saved) === digest(source),
+            bytes === source.length && sha256 === digest(source),
             "An original or accepted file changed",
         );
-        used += saved.length;
+        used += bytes;
     }
     check(
         limits.workspaceQuotaBytes - used === 1,

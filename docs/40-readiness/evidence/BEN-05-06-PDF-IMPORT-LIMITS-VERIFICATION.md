@@ -36,6 +36,7 @@
 1. 使用本线空白 Workspace 和独立 DSH Home。由 Dockerfile 构建 DSH 镜像，设置容器自身的具体 IP 为 `BENTO_DSH_HOST`，将原生端口经独立 HTTPS 入口暴露给浏览器。记录镜像索引、清单、运行配置以及实际容器内扩展文件的 SHA-256。
 2. 从容器内的 `/run/bento/launch-token` 读取本轮启动令牌，经 `BENTO_A02_DSH_URL` 注入原生 HTTPS 启动地址。自建测试证书经 `NODE_EXTRA_CA_CERTS` 和 `BENTO_A02_CHROMIUM_SPKI` 分别提供给 Node 和 Chromium，避免在证据中记录令牌。
 3. 执行 `node scripts/acceptance/ben-a02-limits.mjs <workspace-mount> <new-evidence.json> <playwright-module>`。浏览器在实际 DSH 页面向文件控件注入选中的 PDF，检查界面文本和网络响应。第二次选择使用相同字节和新的文件名，模拟本地改名后重新选择。脚本从独立挂载读回数据并比较请求前后的文件清单。可用 `BENTO_A02_CHROMIUM_PATH` 指定浏览器。省略 Playwright 模块时运行认证接口模式。两次运行各使用干净 Workspace。 [取证脚本](../../../scripts/acceptance/ben-a02-limits.mjs)
-4. 执行 `node --test deploy/images/dsh/pdf-import/host.test.mjs` 和 `npm run check`。前者覆盖发布、重名保护、大小限额、在途状态与失败清理。 [扩展回归](../../../deploy/images/dsh/pdf-import/host.test.mjs)
+4. 验证 HTTPS 单在途时，使用与目标调用一致的入口，并确认测试路由逐段转发请求体。脚本会停住首笔请求体并通过同一入口查询 `inFlight`，再提交第二笔。使用卷挂载复核拒绝前后目录、文件大小和摘要，并确认在途归零。 [server-007 现场证据](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-server-007-隔离预跑与复跑)
+5. 执行 `node --test deploy/images/dsh/pdf-import/host.test.mjs` 和 `npm run check`。前者覆盖发布、重名保护、大小限额、在途状态与失败清理。 [扩展回归](../../../deploy/images/dsh/pdf-import/host.test.mjs)
 
 2026-12-09 的首次验证覆盖相同大小、容量、在途和重名限制。该次缺少可核对的扩展构建提交和镜像摘要。上面的新验证保留完整的构建和浏览器证据。目标 CSI、核准部署及生产配额配置仍待联合验收。
