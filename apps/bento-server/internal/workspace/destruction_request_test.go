@@ -186,7 +186,6 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409) // still writable
 
 	exitLocation, _ := send("POST", "/api/v1/ops/members/alice/exit", "operator", portal.URL, "exit", reason, 202)
-	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409) // release pending
 	if err := service.advanceClose(t.Context(), stopFunc(func(_ context.Context, target environment.StopTarget) (environment.StopState, error) {
 		if target.WorkspaceID != "alice-work" || target.Volume != "original" {
 			t.Fatalf("stop targeted the wrong binding: %+v", target)

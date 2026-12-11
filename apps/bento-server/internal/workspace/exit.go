@@ -184,7 +184,11 @@ func readExit(ctx context.Context, db operationReader, id string) (exitResult, e
 	case destroyed:
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "destroyed", retained
 	case destructionLocked:
-		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "destruction_locked", retained
+		result.WorkspaceState = "destruction_locked"
+		result.WriteReleased = retained
+		if retained {
+			result.Status = "succeeded"
+		}
 	case resumed:
 		result.Status, result.WorkspaceState, result.WriteReleased = "succeeded", "reopen_reserved", true
 	case retained:
@@ -194,7 +198,8 @@ func readExit(ctx context.Context, db operationReader, id string) (exitResult, e
 		} else {
 			result.RetrievalChannel = "organization_ticket"
 		}
-	default:
+	}
+	if result.Status == "pending_confirmation" {
 		if !bindingConfirmed {
 			result.PendingChecks = append(result.PendingChecks, "workspace_binding")
 		}
