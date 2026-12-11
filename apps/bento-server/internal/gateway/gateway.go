@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
 )
 
 const sessionCookie = "__Host-bento-env"
+const entryPath = "/_bento/entry"
 
 type Identity struct{ MemberID, SessionID string }
 
@@ -106,14 +108,26 @@ func (g *Gateway) Access(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	entry := url.URL{Scheme: "https", Host: binding.Host, Path: "/_bento/entry", RawQuery: "ticket=" + ticket}
+	entry := url.URL{Scheme: "https", Host: binding.Host, Path: entryPath, RawQuery: "ticket=" + ticket}
 	json.NewEncoder(w).Encode(map[string]string{"entryUrl": entry.String()})
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/_bento/entry" {
+	if r.Method == http.MethodConnect || r.URL.IsAbs() || r.URL.Host != "" ||
+		!strings.HasPrefix(r.URL.Path, "/") || strings.HasPrefix(r.URL.Path, "//") {
+		http.NotFound(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == entryPath {
 		g.exchange(w, r)
 		return
+	}
+	// Only the ticket exchange is exposed in Bento's reserved namespace.
+	for _, route := range []string{r.URL.Path, path.Clean(r.URL.Path)} {
+		if route == "/_bento" || strings.HasPrefix(route, "/_bento/") {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
@@ -154,7 +168,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	proxy := httputil.ReverseProxy{Transport: g.Transport, Rewrite: func(p *httputil.ProxyRequest) {
+	proxy := httputil.ReverseProxy{Transport: g.Transport, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		writeUpstreamUnavailable(w)
+	}, Rewrite: func(p *httputil.ProxyRequest) {
 		p.SetURL(backend)
 		p.Out.Host = r.Host
 		p.Out.Header.Del("Cookie")
@@ -165,6 +181,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}}
 	proxy.ServeHTTP(w, r)
+}
+
+func writeUpstreamUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "Workspace application temporarily unavailable", http.StatusBadGateway)
 }
 
 func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +223,7 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 	client := http.Client{Transport: g.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		w.WriteHeader(http.StatusBadGateway)
+		writeUpstreamUnavailable(w)
 		return
 	}
 	defer res.Body.Close()

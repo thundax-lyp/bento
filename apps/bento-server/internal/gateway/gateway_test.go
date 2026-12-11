@@ -147,7 +147,12 @@ func testGateway(t *testing.T, firstStore, secondStore grantStore) {
 	mux.Handle("/", g)
 	sendTo := func(handler http.Handler, method, target, origin, user string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
-		r := httptest.NewRequest(method, target, nil)
+		u, err := url.Parse(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(method, u.RequestURI(), nil)
+		r.Host = u.Host
 		r.Header.Set("Origin", origin)
 		r.Header.Set("X-Fixture-User", user)
 		for _, c := range cookies {
@@ -328,7 +333,9 @@ func TestNativeDSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	g.ServeHTTP(w, httptest.NewRequest("GET", "https://"+binding.Host+"/_bento/entry?ticket="+key, nil))
+	r := httptest.NewRequest("GET", "/_bento/entry?ticket="+key, nil)
+	r.Host = binding.Host
+	g.ServeHTTP(w, r)
 	if w.Code != 303 {
 		t.Fatalf("exchange status %d", w.Code)
 	}
