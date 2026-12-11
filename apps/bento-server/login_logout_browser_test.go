@@ -211,6 +211,12 @@ func startLoginReplica(t *testing.T, ctx context.Context, cfg loginReplicaConfig
 
 func startBrowserProcess(t *testing.T, ctx context.Context, test, marker string, cfg any) (string, *os.Process) {
 	t.Helper()
+	address, cmd := startBrowserCommand(t, ctx, test, marker, cfg)
+	return address, cmd.Process
+}
+
+func startBrowserCommand(t *testing.T, ctx context.Context, test, marker string, cfg any) (string, *exec.Cmd) {
+	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +248,7 @@ func startBrowserProcess(t *testing.T, ctx context.Context, test, marker string,
 	if !ok {
 		t.Fatal("Bento replica failed to start")
 	}
-	return address, cmd.Process
+	return address, cmd
 }
 
 func TestPortalLoginReplicaProcess(t *testing.T) {
