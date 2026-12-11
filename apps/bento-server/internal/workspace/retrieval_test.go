@@ -52,7 +52,8 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
  (operation_id, member_id, actor_id, reason, idempotency_key, workspace_id, close_operation_id, retain_until)
  VALUES ('exit','exited','operator','departed','exit','workspace','close',now() + interval '1 hour');
  INSERT INTO workspace_destruction_request (request_id, workspace_id, applicant_id, reason, idempotency_key)
- VALUES ('workspace-destruction-request','workspace','exited','previous application','destroy');`)
+ VALUES ('workspace-destruction-request','workspace','exited','previous application','destroy');
+ UPDATE workspace_allocation_admission SET enabled = false WHERE backend = 'kubernetes';`)
 	for _, member := range []string{"operator", "member", "exited"} {
 		if _, err := db.Exec(`INSERT INTO bento_login_sessions VALUES ($1,$2,now() + interval '1 hour')`,
 			fmt.Sprintf("%x", sha256.Sum256([]byte(member+"-token"))), member); err != nil {

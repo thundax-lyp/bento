@@ -461,6 +461,26 @@ MVP 使用 Kubernetes 双集群，按 [MVP 验收](../10-requirements/BENTO-REQU
 | E2B        | 在选定部署配置中验证释放实例后可取得原 Workspace 和 DSH 持久数据，并由新实例加载。单独验证托管管理入口、应用连接和创建超时对账。 |
 | OpenShell  | 验证删除沙盒后原数据可供新沙盒挂载。验证 OpenShell Gateway 及其状态存储的故障切换、私有转发重建和撤权后的连接关闭。              |
 
+### Kubernetes 新分配维护控制
+
+当前 Server 通过既有 Kubernetes Provider 配置接入唯一部署后端，启动需要模板、镜像、存储类、容量和 Kubernetes 连接配置。成员门户使用该部署的默认 Workspace 入口。
+
+共享 PostgreSQL 中的 `workspace_allocation_admission` 是新 Workspace 登记许可的唯一来源。数据库首次迁移沿用当前配置的 Kubernetes 正常分配许可。后续启动保留运维设置。真正插入新 Workspace 时，数据库触发器在事务内锁定许可行并校验，切换命令的提交与新登记有明确先后。旧副本沿用同一插入路径，已存在 Workspace 的冲突重投不触发门禁。迁移部署到共享状态库后即可切换，应用版本回退时保留数据库触发器和许可行。
+
+由持有状态库维护权限的运维人员，在确认数据库属于目标 Bento 部署后执行以下命令。核对命令返回的唯一行及设置值，并确认事务已提交。暂停后，从成员门户验证未初始化状态及已有 Workspace 访问。恢复前先核对部署已有 Kubernetes 配置与准入记录。
+
+```sql
+-- 进入维护
+UPDATE workspace_allocation_admission SET enabled = false
+WHERE backend = 'kubernetes' RETURNING backend, enabled;
+
+-- 恢复新分配
+UPDATE workspace_allocation_admission SET enabled = true
+WHERE backend = 'kubernetes' RETURNING backend, enabled;
+```
+
+进入维护前已登记的分配可按原操作和分配键继续对账。已开放环境沿用原访问授权，已保留数据沿用原取回授权和绑定。门户只显示当前默认入口和维护状态。组织的运维权限分工、生产准入证据及其他后端的接入由对应场景验收。
+
 ## 待确认事项
 
 - Kubernetes 验证环境、Agent Sandbox 版本、最小 RBAC、入口和持久卷配置。
