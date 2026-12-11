@@ -147,7 +147,7 @@
 | BEN-09-03  | 正常退出                   | A03（正常退出） / P03                   | 已实现   | 受阻     | 隔离浏览器及 K3s 验证断连、保留原卷与授权取回          | 目标保留期限、到期处置及对外交付联合证据     | [证据](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)       |
 | BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 已实现   | 受阻     | 隔离浏览器验证活动连接、迟到分配、写入权未知及等待销毁 | 真实后端及目标多副本退出联验                 | [证据](evidence/BEN-09-04-EXIT-VERIFICATION.md)                 |
 | BEN-09-05  | 重投与重新加入             | P03                                     | 已实现   | 受阻     | 隔离 HTTPS 验证重投与运营显式恢复入口                  | 目标组织 OIDC、运营授权及恢复链路            | [证据](evidence/BEN-09-05-REJOIN-VERIFICATION.md)               |
-| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 部分实现 | 受阻     | 独立隔离通过原卷取回、HTTPS 领取和销毁锁拒绝           | 核准组织渠道、真实外部回执和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
+| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 已实现   | 受阻     | 分轮隔离验证原卷取回、HTTPS 领取、合成交接记录和拒绝   | 核准组织渠道、真实外部回执和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
 
 ### BEN-10 Workspace 销毁
 

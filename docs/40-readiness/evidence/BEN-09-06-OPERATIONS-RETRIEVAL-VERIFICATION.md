@@ -2,6 +2,34 @@
 
 HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实际使用的 Provider、凭证与数据范围保留。记录尚未将每轮运行绑定至精确源码提交。
 
+## BEN-A03 / BEN-09-06 组织渠道交接记录
+
+2026-12-11，在 Bento A 的 `/Volumes/storage/workspace/bento-a` 执行。起始提交为 `fa6acc74df15bb50886e032a48587a76d0f565d9`，实现提交为 `6a50fb84a40effddb043285f40f51e797099aa8c`，浏览器验收提交为 `35e19716f111d9cfec2262bf892a992f0fb53519`。测试使用本线专用的本机 PostgreSQL 17.12（UTC、独立 Unix socket）、Go 1.25.3、Node.js 22.23.2 和 Playwright 1.66.0 的 Chromium。Bento 应用通过真实 HTTPS 入口访问，Provider 使用替身，组织工单和证据引用均为合成值。真实 PVC 的证据见后续分轮记录。
+
+### 复跑
+
+准备独占 PostgreSQL，令 `test_dsn` 指向工作区验收库，`browser_dsn` 指向全新库。浏览器测试会登记固定 ID，重跑须用新库。令 `playwright_module` 指向配套 Chromium 已安装的 Playwright 模块入口。
+
+```sh
+BENTO_WORKSPACE_TEST_DATABASE_URL="$test_dsn" \
+  go -C apps/bento-server test -race ./internal/workspace -run '^TestRetrievalAcceptanceHTTP$' -count=3 -v
+BENTO_AUTH_TEST_DATABASE_URL="$browser_dsn" BENTO_TEST_PLAYWRIGHT_MODULE="$playwright_module" \
+  go -C apps/bento-server test ./internal/server -run '^TestWorkspaceExitBrowser$' -count=1 -v
+BENTO_WORKSPACE_TEST_DATABASE_URL="$test_dsn" npm run check
+```
+
+### 判据与结果
+
+| 断言             | 实测结果                                                                                                                                                                                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 原授权与交接关联 | 取回只读取原卷绑定的 `docs/report.pdf`。HTTPS 领取的 35 字节（含 NUL 和非 UTF-8 字节）与源文件一致。SHA-256 为 `c49da5dc47eeac95a4e0a5b68eeeaf2030dd1bce685d04860209c805a5b49f05`。数据库以组织工单与交接引用追溯到同一领取、取回、授权路径及摘要。 |
+| 交付和重投       | 成功领取后交接仍为 `unconfirmed`。授权运营关联同一工单记录交付后收到 `204`，审计回读 `delivered`、记录人和时间。原内容重投稳定，改证据、错原工单或原卷保留证据不符返回 `409`。                                                                      |
+| 拒绝             | 错领取人、超期及实际销毁接口返回 `202` 后，HTTPS 领取都返回 `409`，无文件。操作截止和销毁锁也拒绝为先前领取新增交付。在原领取审计登记组织拒绝后回读对应原因，包括身份不符、超期、销毁受理与其他原因。历史交付及其重投在销毁锁定后仍稳定。           |
+| 权限及脱敏       | 普通成员不能 GET 读取或 PUT 写入，已退出会话及跨来源写入被拒。审计不返回文件内容或路径、工单、身份核验引用、组织证据引用。                                                                                                                          |
+| 门户路径         | Chromium 下载原授权附件，核对文件名和内容。通过原操作里的领取审计登记合成交付，刷新回读。对另一条原领取审计登记超期拒绝，回读已拒绝。                                                                                                               |
+
+三次 HTTPS 竞态回归、Chromium 和仓库检查均通过。浏览器首次复验沿用前次数据库时，固定测试成员 ID 已绑定旧 issuer，换为专用新库后复验通过。BEN-09-06 开发状态为已实现。正式组织核准渠道、外部接收回执和目标环境联合取证仍待完成，生产验收保持受阻。
+
 ## BEN-A03 原卷取回后销毁
 
 独立隔离通过。Bento B 在同一浏览器运行中确认退出释放、原 PVC 单文件授权、HTTPS 领取字节与摘要、取回 Job 清理、销毁锁后的新取回、原请求重投和再次领取拒绝。运营查询保留成功及拒绝的领取结果，随后实测删除同一 PVC、PV 和 CSI 后端在线数据。冒领与超期拒绝由下列独立测试覆盖。正式目标环境、核准组织渠道和真实外部交接仍受阻。 [联合实测](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#ben-a03-原卷取回后销毁联验)
