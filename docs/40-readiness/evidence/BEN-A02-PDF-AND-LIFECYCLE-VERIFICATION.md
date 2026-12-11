@@ -2,6 +2,26 @@
 
 本页记录浏览器 PDF、原卷复用和停止及释放的多轮历史实验。各轮按实际部署、版本和已知缺口保留。
 
+## BEN-A02 核准 MVP 验收
+
+2026-12-11 17:08–17:11（北京时间），Bento A 在 `server-007` 的独占 `bento-l2-a02-c80e403` 运行中用 Chromium `160.0.8195.19` 通过 `--normal-path` 的 18 项检查。部署基线和浏览器验收源码均为 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1`。A02 使用独立 Keycloak realm、成员、数据库和 Workspace。平台与沙盒均为 Docker 隔离 K3s `v1.34.1+k3s1`。平台集群运行 Bento Server 和 NGINX 1.27.5，专用 Docker 网络内运行 Keycloak 26.8.2 和 PostgreSQL 17.11。沙盒集群运行 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和原生 DSH `0.2.2-rc.5`。模型使用固定测试替身。本次文件验证使用原生 DSH 文件 RPC。
+
+HTTPS 门户与登录使用 `127.0.0.1:18082`，环境通配域通过同一平台入口的内网 443 路由。Chromium 与 Node 信任本轮 CA。平台 Server 以专用 Provider 身份通过 TLS 访问沙盒 API，经私网访问 DSH。NGINX 使用 HTTP/1.1、保留 Upgrade 和 Connection 升级头，并设 `proxy_request_buffering off`、`proxy_buffering off`。浏览器建立真实应用 WebSocket，暂停请求体的实测确认请求按段转发。 [配额与流式入口证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#ben-a02-核准-mvp-限额)
+
+| 绑定与文件                         | 实测值                                                                                                                                                                                                           |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace ID                       | `c10628be-63dd-412a-9d6e-0684a82738bc`                                                                                                                                                                           |
+| 同一 RWOP PVC UID / PV UID         | `e32e90c6-3037-4aa9-a695-aa1fdcba9a8f` / `a799375c-b941-42e3-8ce7-6e0d101163c6`                                                                                                                                  |
+| 初次、停止重开、释放重开的 Pod UID | `b6f2fff5-5f22-4f6e-8e2a-7f874377cfd1` → `630733ad-1475-480f-8538-37b8fc8d6bbb` → `caee06fb-4286-4151-8fec-f2ee4d564e1c`                                                                                         |
+| 持久挂载                           | 三次 Pod 均挂载原卷到 `/workspace`，`DSH_HOME=/workspace/.dsh`                                                                                                                                                   |
+| 保存与读回                         | 原生控件保存 `/workspace/bento-a02-957d85c7-e0d9-4c7b-b256-c48e032de2fe.pdf`，329 字节。保存回执及三个不同 DSH 会话的原路径读回均为 SHA-256 `0d509281e91d6d7cbfbcb4d16f5a205578e65765a11c59187b07b585d555b00d`。 |
+
+停止操作 `9ab2196d-a86c-4ce6-8720-988a3c09f462` 与释放操作 `6572d7dc-3702-48ac-8421-00518e7da721` 均返回 202。每次旧未兑换票据返回 404，旧会话返回 401，活动 WebSocket 关闭。节点观察器分别核对旧 Pod 的 CRI 停止与同一 CSI 卷句柄的成功解绑。Server 读到回执后确认 `released` 且无应用地址，浏览器在只读复核回执和原卷无写入 Pod 后才重开。对照成员两次关闭及重开前后保持同一绑定、HTTP 200 和原 WebSocket。
+
+17:11–17:15 补跑 `--stop-reopen` 和 `--release-reopen`，各 12 项通过。两条路径从门户按钮确认关停并核对界面状态。新 DSH 会话在原卷上按文件名和保存路径分别查找成功，读回摘要一致。平台数据库保存关停成功、写入权确认及重开操作。只读观察者可以读绑定与回执，修改回执、读 Secret、执行 Pod 命令均被拒。
+
+按下文[双集群正常路径](#ben-a02-双集群-https-正常路径复测)复跑。部署与取证归档位于 `server-007:~/bento-dev/bento-l2/a02-c80e403/evidence/final/`，包含命令、NGINX 配置、数据库读回、CRI/CSI 回执与 `SHA256SUMS`。浏览器记录为 `normal-20261211-170825.json`、`normal-stop-reopen-20261211-171157.json` 与 `normal-release-reopen-20261211-171340.json`。生产 CSI 与跨节点恢复、跨副本撤权时限，以及生产容量和故障场景另行验收。
+
 ## BEN-A02 原生 PDF 上传取证
 
 2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。原生附件路径的 Workspace 导入受阻。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)
