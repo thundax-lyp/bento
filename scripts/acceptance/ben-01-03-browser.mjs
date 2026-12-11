@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { request } from "node:https";
 import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { readPdf, uploadPdf } from "./ben-a02-lifecycle.mjs";
 
 const [portal, issuer] = process.argv.slice(2);
@@ -110,9 +111,10 @@ async function locateOwnPdf({ page, origin, source }) {
     const button = page.getByRole("button", { name: "查找 PDF", exact: true });
     for (const value of [source.name, source.path]) {
         await field.fill(value);
-        const response = page.waitForResponse(res => res.url() === origin + lookup(value));
-        await button.click();
-        const found = await response;
+        const [found] = await Promise.all([
+            page.waitForResponse(res => res.url() === origin + lookup(value)),
+            button.click(),
+        ]);
         assert.equal(found.status(), 200);
         assert.deepEqual(await found.json(), { path: source.path, bytes: source.bytes });
         await page.locator("[data-bento-pdf-find]")
@@ -152,7 +154,7 @@ async function downloadSavedPdf(account, neighborSource) {
 
 // Use raw HTTPS for the denial assertions so CORS or a browser-side failure
 // cannot mask the status, headers or payload actually returned by Gateway.
-function rawHTTPS(origin, path, { method = "GET", cookies, body, contentType = "application/json" } = {}) {
+function rawHTTPS(origin, path, { method = "GET", cookies, body, contentType = "application/json", hold } = {}) {
     const url = new URL(origin);
     return new Promise((resolve, reject) => {
         const req = request({
@@ -170,7 +172,12 @@ function rawHTTPS(origin, path, { method = "GET", cookies, body, contentType = "
         });
         req.on("error", reject);
         req.setTimeout(10_000, () => req.destroy(new Error("Gateway HTTPS request timed out")));
-        req.end(body);
+        if (hold) {
+            req.write(body.subarray(0, 5));
+            hold.then(() => req.end(body.subarray(5)));
+        } else {
+            req.end(body);
+        }
     });
 }
 
@@ -298,6 +305,155 @@ async function rejectUnsupportedPaths(account) {
     console.log("Workspace boundary: 6 upload 400s, 5 lookup 400s, symlink upload 409 and 2 lookup 404s");
 }
 
+const mutation = query => importEndpoint + "/mutation?" + new URLSearchParams(query);
+
+async function observePdf(account, path) {
+    const { page, origin } = account;
+    const dialog = page.getByRole("dialog", { name: "管理 Workspace PDF" });
+    if (!await dialog.isVisible()) await page.getByRole("button", { name: "管理 PDF", exact: true }).click();
+    await dialog.getByLabel("要操作的 PDF 文件名或路径").fill(path);
+    const [found] = await Promise.all([
+        page.waitForResponse(res => res.url() === origin + mutation({ path })),
+        dialog.getByRole("button", { name: "核对文件", exact: true }).click(),
+    ]);
+    assert.equal(found.status(), 200);
+    const { source } = await found.json();
+    await page.getByRole("button", { name: "删除 PDF", exact: true }).waitFor();
+    return source;
+}
+
+function mutationStatus(page, label) {
+    return page.locator("[data-bento-pdf-mutation]").filter({ hasText: label }).waitFor();
+}
+
+async function renamePdf(page, to) {
+    await page.getByLabel("新 PDF 文件名").fill(to);
+    await page.getByRole("button", { name: "改名 PDF", exact: true }).click();
+}
+
+async function deletePdf(page) {
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "删除 PDF", exact: true }).click();
+}
+
+async function dropMutationReceipt(page, action, outcome, readBack) {
+    const route = "**/api/bento/workspace-pdf/mutation?*";
+    let upstream;
+    await page.route(route, async intercepted => {
+        if (intercepted.request().method() !== "POST") return intercepted.continue();
+        upstream = await intercepted.fetch({ maxRetries: 0 });
+        await intercepted.abort("connectionreset");
+    });
+    try {
+        await action();
+        await mutationStatus(page, "文件操作结果待确认");
+        assert.equal(upstream?.status(), 200);
+        assert.equal((await upstream.json()).outcome, outcome);
+        await page.getByRole("button", { name: "回读文件状态", exact: true }).click();
+        await mutationStatus(page, readBack);
+    } finally {
+        await page.unroute(route);
+    }
+}
+
+async function verifyPdfMutations(alice, bob) {
+    const { page, origin, source } = alice;
+    const cookies = await gatewayCookies(alice);
+    const bobBefore = directorySnapshot(bob);
+    const bobVersion = await observePdf(bob, bob.source.name);
+    for (const to of [undefined, "neighbor-renamed.pdf"]) {
+        const query = { path: bob.source.path, version: bobVersion.version, ...(to ? { to } : {}) };
+        const denied = await rawHTTPS(bob.origin, mutation(query), { method: "POST", cookies });
+        assert.equal(denied.status, 401);
+        assert.equal(denied.body.length, 0);
+    }
+
+    const selected = await observePdf(alice, source.name);
+    assert.equal(selected.sha256, source.sha256);
+    const target = "race-target.pdf";
+    const body = pdfFixture("race-target");
+    const { promise, resolve } = Promise.withResolvers();
+    const upload = rawHTTPS(origin, uploadPath(target), { ...pdfPost(body), cookies, hold: promise });
+    upload.catch(() => {});
+    try {
+        let inFlight = false;
+        for (let attempt = 0; attempt < 50 && !inFlight; attempt++) {
+            const result = await rawHTTPS(origin, importEndpoint + "/limits", { cookies });
+            inFlight = JSON.parse(result.body).inFlight;
+            if (!inFlight) await delay(50);
+        }
+        assert.equal(inFlight, true, "Import must be admitted before competing for the destination");
+        await renamePdf(page, target);
+        await mutationStatus(page, "已有文件操作在途");
+        await readOwnPdf(bob);
+    } finally {
+        resolve();
+    }
+    assert.equal((await upload).status, 201);
+    await observePdf(alice, source.name);
+    await renamePdf(page, "../outside.pdf");
+    await mutationStatus(page, "请选择有效的源文件、版本和目标 PDF 文件名");
+    await observePdf(alice, source.name);
+    await renamePdf(page, target);
+    await mutationStatus(page, "同名文件已存在");
+    const beforeRename = directorySnapshot(alice).workspace;
+    const renamed = "renamed.pdf";
+    await observePdf(alice, source.name);
+    await dropMutationReceipt(page, () => renamePdf(page, renamed), "renamed", "原文件现位于 /workspace/" + renamed);
+    const afterRename = directorySnapshot(alice).workspace;
+    assert.deepEqual(afterRename.entries, {
+        ...Object.fromEntries(Object.entries(beforeRename.entries).filter(([name]) => name !== source.name)),
+        [renamed]: beforeRename.entries[source.name],
+    });
+    assert.equal(countedBytes(afterRename), countedBytes(beforeRename));
+    await readOwnPdf({ ...alice, source: { ...source, name: renamed, path: "/workspace/" + renamed } });
+    console.log("PDF rename lost receipt: original SHA-256 and inode at new path, bytes unchanged");
+
+    const remaining = (await limits(alice)).workspaceQuotaBytes - countedBytes(afterRename);
+    const cap = (await limits(alice)).maxBytes;
+    for (let filled = 0, index = 0; filled < remaining; index++) {
+        const size = Math.min(remaining - filled, cap);
+        const fixture = pdfFixture("quota");
+        assert.ok(size >= fixture.length);
+        const padded = Buffer.alloc(size, 0x20);
+        fixture.copy(padded);
+        const added = await rawHTTPS(origin, uploadPath("quota-" + index + ".pdf"), { ...pdfPost(padded), cookies });
+        assert.equal(added.status, 201);
+        filled += size;
+    }
+    const full = directorySnapshot(alice).workspace;
+    assert.equal(countedBytes(full), 1024 ** 2);
+    const overQuota = await rawHTTPS(origin, uploadPath("reuse.pdf"), { ...pdfPost(body), cookies });
+    assert.equal(overQuota.status, 507);
+    assert.equal(JSON.parse(overQuota.body).code, "workspace_quota_exceeded");
+
+    const deletion = await observePdf(alice, target);
+    await dropMutationReceipt(page, () => deletePdf(page), "deleted", "回读确认：/workspace/" + target + " 当前不存在");
+    const afterDelete = directorySnapshot(alice).workspace;
+    assert.deepEqual(afterDelete.entries, Object.fromEntries(Object.entries(full.entries).filter(([name]) => name !== target)));
+    assert.equal(countedBytes(afterDelete), countedBytes(full) - body.length);
+    assert.equal((await rawHTTPS(origin, uploadPath(target), { ...pdfPost(body), cookies })).status, 201);
+    const stale = await rawHTTPS(origin, mutation({ path: target, version: deletion.version }), { method: "POST", cookies });
+    assert.equal(stale.status, 409);
+    assert.equal(JSON.parse(stale.body).code, "version_mismatch");
+    const replacement = directorySnapshot(alice).workspace;
+    assert.equal(replacement.entries[target].sha256, deletion.sha256);
+    assert.equal(countedBytes(replacement), countedBytes(full));
+    assert.deepEqual(Object.keys(replacement.entries), Object.keys(full.entries));
+    await observePdf(alice, target);
+    await renamePdf(page, "confirmed.pdf");
+    await mutationStatus(page, "已改名为 /workspace/confirmed.pdf");
+    await observePdf(alice, "confirmed.pdf");
+    await deletePdf(page);
+    await mutationStatus(page, "已删除 /workspace/confirmed.pdf");
+    const final = directorySnapshot(alice).workspace;
+    assert.deepEqual(final.entries, afterDelete.entries);
+    assert.equal(Object.keys(final.entries).some(name => name.startsWith(".bento-pdf-")), false);
+    assert.deepEqual(directorySnapshot(bob), bobBefore);
+    await limits(alice);
+    console.log("PDF delete lost receipt: released", body.length, "bytes; same-byte reimport preserved after stale delete; no staging");
+}
+
 try {
     const firstAlice = await enter("alice");
     const firstBob = await enter("bob");
@@ -342,6 +498,7 @@ try {
         await readPdf(account.page, account.origin, source, 15_000, check);
     }
     console.log("Both members imported and read a new PDF in native DSH after denials; on-disk SHA-256 matched");
+    await verifyPdfMutations(alice, bob);
 } catch (error) {
     // Navigation failures may contain ticket-bearing URLs.
     console.error(error.name, error.stack?.split("\n").filter(line => /^\s+at /.test(line)).join("\n"));

@@ -142,8 +142,8 @@ func TestSavedPDFIsolationBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string]struct{ uploads, lookups, reads int32 }{
-		"alice": {uploads: 9, lookups: 12, reads: 4},
-		"bob":   {uploads: 2, lookups: 4, reads: 4},
+		"alice": {uploads: 16, lookups: 12, reads: 5},
+		"bob":   {uploads: 2, lookups: 4, reads: 5},
 	}
 	for member, want := range expected {
 		counts := provider.requests[member]

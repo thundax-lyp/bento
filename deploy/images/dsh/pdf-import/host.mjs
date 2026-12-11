@@ -7,11 +7,14 @@ import {
     open,
     readdir,
     realpath,
+    rename,
     rm,
+    unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
 
 const endpoint = "/api/bento/workspace-pdf";
+const mutationEndpoint = endpoint + "/mutation";
 const limits = {
     maxBytes: 256 * 1024,
     workspaceQuotaBytes: 1024 * 1024,
@@ -25,24 +28,28 @@ function sha256(bytes) {
     return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function readVersion(path) {
+async function readVersion(path, withIdentity = false) {
     const entry = await lstat(path);
     if (!entry.isFile() || entry.size > limits.maxBytes) return null;
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-        const info = await file.stat();
+        const info = await file.stat({ bigint: true });
         if (!info.isFile() || info.size > limits.maxBytes) return null;
-        const buffer = Buffer.alloc(info.size + 1);
+        const buffer = Buffer.alloc(Number(info.size) + 1);
         let size = 0;
         while (size < buffer.length) {
             const { bytesRead } = await file.read(buffer, size, buffer.length - size, size);
             if (bytesRead === 0) break;
             size += bytesRead;
         }
-        const after = await file.stat();
-        if (size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs)
+        const after = await file.stat({ bigint: true });
+        if (size !== Number(info.size) || after.mtimeNs !== info.mtimeNs || after.ctimeNs !== info.ctimeNs)
             return null;
-        return { path, bytes: size, sha256: sha256(buffer.subarray(0, size)) };
+        const result = { path, bytes: size, sha256: sha256(buffer.subarray(0, size)) };
+        if (!withIdentity) return result;
+        if (buffer.subarray(0, 5).toString() !== "%PDF-") return null;
+        const identity = sha256(`${info.dev}:${info.ino}:${info.birthtimeNs}:${result.sha256}`);
+        return { ...result, identity, version: sha256(`${identity}:${info.ctimeNs}`) };
     } finally {
         await file.close();
     }
@@ -90,12 +97,70 @@ function validName(name) {
         Buffer.byteLength(name) <= 180 && name.trim() === name;
 }
 
+function workspaceName(root, path) {
+    const prefix = root + "/";
+    return path?.startsWith(prefix) ? path.slice(prefix.length) : path ?? "";
+}
+
+async function mutationEntry(path) {
+    try {
+        return await readVersion(path, true) ?? { kind: "other" };
+    } catch (error) {
+        if (error.code === "ENOENT") return null;
+        throw error;
+    }
+}
+
+function mutationFailed() {
+    return reply(503, { code: "mutation_failed", error: "文件操作失败，请检查 Workspace 后重试。" });
+}
+
+async function fileMutation(root, request, recoverStaging) {
+    const params = new URL(request.url).searchParams;
+    const paths = params.getAll("path");
+    const targets = params.getAll("to");
+    const versions = params.getAll("version");
+    const name = workspaceName(root, paths[0]);
+    const changing = request.method === "POST";
+    if (paths.length !== 1 || !validName(name) || targets.length > 1 ||
+        (targets.length && (!validName(targets[0]) || targets[0] === name)) ||
+        (changing && (versions.length !== 1 || !digestPattern.test(versions[0]))))
+        return reply(400, { error: "请选择有效的源文件、版本和目标 PDF 文件名。" });
+
+    const path = join(root, name);
+    const to = targets.length ? join(root, targets[0]) : undefined;
+    try {
+        await recoverStaging();
+        if ((await realpath(root)) !== root) return mutationFailed();
+        const source = await mutationEntry(path);
+        if (!changing) {
+            return reply(200, to ? { source, destination: await mutationEntry(to) } : { source });
+        }
+        if (source?.version !== versions[0])
+            return reply(409, { code: "version_mismatch", error: "源文件已变化，请重新核对。" });
+        if (to && await mutationEntry(to)) return conflict();
+    } catch {
+        return mutationFailed();
+    }
+    if (request.signal.aborted) return mutationFailed();
+    try {
+        // All operations admitted by this extension share the same gate. With
+        // an unoccupied destination, rename publishes the original inode atomically.
+        if (to) await rename(path, to);
+        else await unlink(path);
+    } catch (error) {
+        if (["EROFS", "EACCES", "EPERM", "ENOSPC"].includes(error.code))
+            return mutationFailed();
+        return reply(503, { code: "mutation_unconfirmed", error: "未能确认文件操作结果，请回读文件状态。" });
+    }
+    return reply(200, to ? { path, to, outcome: "renamed" } : { path, outcome: "deleted" });
+}
+
 async function locate(root, request) {
     const params = new URL(request.url).searchParams;
     const paths = params.getAll("path");
     const digests = params.getAll("sha256");
-    const prefix = root + "/";
-    const name = paths[0]?.startsWith(prefix) ? paths[0].slice(prefix.length) : paths[0] ?? "";
+    const name = workspaceName(root, paths[0]);
     if (paths.length !== 1 || !validName(name))
         return reply(400, { error: "请输入 PDF 文件名或 Workspace 内的完整保存路径。" });
     if (digests.length && (digests.length !== 1 || !digestPattern.test(digests[0])))
@@ -123,7 +188,7 @@ async function locate(root, request) {
 
 export function uploadTo(root) {
     // One admitted member and one DSH writer process own this Workspace.
-    let inFlight = false;
+    let active;
     let cleanup;
     function recoverStaging() {
         cleanup ??= (async () => {
@@ -139,6 +204,16 @@ export function uploadTo(root) {
         return cleanup;
     }
     return async (request) => {
+        if (new URL(request.url).pathname === mutationEndpoint) {
+            if (active)
+                return reply(409, { code: "file_operation_in_progress", error: "已有文件操作在途，请稍后重试。" });
+            active = "mutation";
+            try {
+                return await fileMutation(root, request, recoverStaging);
+            } finally {
+                active = undefined;
+            }
+        }
         if (request.method === "GET") {
             try {
                 await recoverStaging();
@@ -147,7 +222,7 @@ export function uploadTo(root) {
             }
             return new URL(request.url).pathname === endpoint + "/file"
                 ? locate(root, request)
-                : reply(200, { ...limits, inFlight });
+                : reply(200, { ...limits, inFlight: active === "import" });
         }
         const params = new URL(request.url).searchParams;
         const names = params.getAll("name");
@@ -165,12 +240,14 @@ export function uploadTo(root) {
         ) {
             return reply(415, { error: "请选择 PDF 文件。" });
         }
-        if (inFlight)
+        if (active === "mutation")
+            return reply(409, { code: "file_operation_in_progress", error: "已有文件操作在途，请稍后重试。" });
+        if (active === "import")
             return reply(409, {
                 code: "import_in_progress",
                 error: "已有 PDF 正在导入，请等候完成。",
             });
-        inFlight = true;
+        active = "import";
         let stage;
         try {
             await recoverStaging();
@@ -260,7 +337,7 @@ export function uploadTo(root) {
                 await rm(stage, { recursive: true, force: true }).catch(() => {
                     cleanup = undefined;
                 });
-            inFlight = false;
+            active = undefined;
         }
     };
 }
@@ -289,4 +366,14 @@ export function apply(ctx) {
             "Bento Workspace PDF " + resource,
         );
     }
+    ctx.effect(
+        () =>
+            ctx.connection.fetch.register({
+                path: mutationEndpoint,
+                methods: ["GET", "POST"],
+                requestBody: "buffered",
+                fetch: handler,
+            }),
+        "Bento Workspace PDF mutation",
+    );
 }
