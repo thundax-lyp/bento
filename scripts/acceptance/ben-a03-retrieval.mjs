@@ -3,7 +3,7 @@ import { buffer } from 'node:stream/consumers';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export async function verifyExitRetrieval({
-    page, member, portal, original, source, exit, release, actorId, audit, step, status, check, timeout,
+    page, member, portal, original, source, exit, release, actorId, audit, step, status, check, timeout, verifyExpiry,
 }) {
     const { workspaceId, instanceId, pvcUid, pvUid } = original;
     const endpoint = portal + '/api/v1/ops/workspaces/' + workspaceId + '/retrievals';
@@ -105,6 +105,34 @@ export async function verifyExitRetrieval({
             claimAuthorizedAt: claim.authorized_at, claimFinishedAt: claim.finished_at,
             bytes: bytes.length, sha256, externalHandoff: 'unconfirmed' };
     });
+    if (verifyExpiry) {
+        await step('short retention expires and a fresh operator authorization is rejected', async () => {
+            const wait = Date.parse(exit.retainUntil) - Date.now() + 1_000;
+            check(wait <= timeout, 'Configure a dedicated short retention sample');
+            await delay(Math.max(0, wait));
+            const exitUrl = portal + '/api/v1/operations/' + exit.operationId;
+            const response = page.waitForResponse(exitUrl);
+            void response.catch(() => {});
+            await page.getByRole('button', { name: '更新退出结果' }).click();
+            const read = await response;
+            status(read.status(), [200]);
+            const expired = await read.json();
+            check(expired.operationId === exit.operationId && expired.workspaceState === 'retention_expired' &&
+                expired.retainUntil === exit.retainUntil && !expired.retrievalChannel,
+            'Expired exit still exposes the retrieval channel or changed its deadline');
+            await page.locator('#exit-details').getByText('保留期已结束', { exact: true }).waitFor();
+            await page.getByRole('button', { name: '提交取回授权' }).waitFor({ state: 'hidden' });
+            const denied = await page.request.post(endpoint, {
+                headers: { Origin: portal, 'Idempotency-Key': randomUUID() }, data: authorization,
+            });
+            status(denied.status(), [409]);
+            const records = await audit(workspaceId);
+            check(records.length === 1 && records[0].operation_id === operation.operation_id,
+                'Expired authorization changed the persisted retrieval operations');
+            return { operationId: exit.operationId, retainUntil: expired.retainUntil,
+                observedAt: new Date().toISOString(), status: denied.status(), records: records.length };
+        });
+    }
     return { ...claimed, authorization, authorizationKey };
 }
 

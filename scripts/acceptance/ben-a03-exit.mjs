@@ -366,6 +366,7 @@ export async function runOperationsExit({
         retrieved = await verifyExitRetrieval({
             page, member: bob.context, portal, original, source, exit, release, actorId: retrieval.actorId,
             audit: workspaceId => observe(retrieval.auditCommand, workspaceId), step, status, check, timeout,
+            verifyExpiry: retrieval.verifyExpiry === true,
         });
     }
 
