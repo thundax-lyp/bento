@@ -1,38 +1,17 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { createServer } from "node:http";
-import { connect } from "node:net";
 import { pathToFileURL } from "node:url";
+import { workspaceFixtureProxy } from "./fixtures/workspace-browser-proxy.mjs";
 
 const [module, portal, issuer, fixture] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(module).href);
-// Send only synthetic Workspace hosts to the local Bento TLS listener.
-const proxy = createServer();
-const sockets = new Set();
-proxy.on("connection", socket => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-});
-proxy.on("connect", (request, client, head) => {
-    if (!/^[a-f0-9-]+\.env\.test:443$/.test(request.url)) {
-        client.destroy();
-        return;
-    }
-    const target = connect(Number(new URL(portal).port), "127.0.0.1", () => {
-        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-        if (head.length) target.write(head);
-        client.pipe(target).pipe(client);
-    });
-    target.on("error", () => client.destroy());
-    client.on("error", () => target.destroy());
-    client.on("close", () => target.destroy());
-});
-proxy.listen(0, "127.0.0.1");
-await once(proxy, "listening");
+const proxy = await workspaceFixtureProxy(portal);
 const browser = await chromium.launch({
     executablePath: process.env.BENTO_TEST_CHROMIUM,
     args: ["--ignore-certificate-errors"],
-    proxy: { server: `http://127.0.0.1:${proxy.address().port}`, bypass: "127.0.0.1" },
+    proxy: proxy.settings,
+}).catch(error => {
+    proxy.close();
+    throw error;
 });
 const base = portal + "/api/v1/workspaces/default";
 
@@ -78,14 +57,14 @@ try {
     assert.match(operationPath, /^\/api\/v1\/operations\/[^/]+$/);
     const operation = portal + operationPath;
     const id = operationPath.split("/").at(-1);
-    async function checkBlocked(phase) {
+    async function checkBindingPending() {
         const data = await (await first.request.get(base)).json();
         assert.equal(data.openOperationId, id);
         assert.equal(data.appUrl, undefined);
-        assert.equal(data.preparationPhase, phase);
+        assert.equal(data.environmentState, "binding_pending_confirmation");
         assert.deepEqual(await (await first.request.get(operation)).json(), {
             operationId: id, status: "pending_confirmation", kind: "open",
-            ...(phase ? { preparationPhase: phase } : {}),
+            preparationPhase: "checking_binding",
         });
         assert.equal((await first.request.post(
             portal + "/api/v1/workspaces/" + data.workspaceId + "/access",
@@ -93,17 +72,18 @@ try {
         )).status(), 404);
         return data.workspaceId;
     }
-    const workspaceId = await checkBlocked(undefined);
+    const workspaceId = await checkBindingPending();
     assert.equal((await control.request.get(operation)).status(), 404);
     const advance = async () => {
         assert.equal((await fetch(fixture + "/first-ready", { method: "POST" })).status, 204);
     };
+    const progress = first.getByText("Workspace 绑定待核对，暂时无法访问或处置。", { exact: true });
+    await progress.waitFor();
     await advance();
-    const progress = "正在确认 Workspace 挂载和 DSH 就绪";
-    await first.getByText(progress, { exact: true }).waitFor();
-    assert.equal(await checkBlocked("checking_runtime"), workspaceId);
-    await first.reload();
-    await first.getByText(progress, { exact: true }).waitFor();
+    // An observed mismatch stays fenced until the original binding and DSH are ready.
+    assert.equal((await first.reload()).status(), 200);
+    await progress.waitFor();
+    assert.equal(await checkBindingPending(), workspaceId);
     await advance();
     await readOriginal(first, "继续查询", "first");
     assert.equal(await first.evaluate(async () => (await fetch("/write-probe", { method: "POST" })).status), 204);
@@ -158,6 +138,5 @@ try {
     }
 } finally {
     proxy.close();
-    for (const socket of sockets) socket.destroy();
     await browser.close();
 }

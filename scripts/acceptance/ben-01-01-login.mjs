@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
+import { workspaceFixtureProxy } from "./fixtures/workspace-browser-proxy.mjs";
 
 const [module, portal, issuer] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(module).href);
+const proxy = await workspaceFixtureProxy(portal);
 const browser = await chromium.launch({
     executablePath: process.env.BENTO_TEST_CHROMIUM,
-    args: [
-        "--no-proxy-server",
-        `--host-resolver-rules=MAP *.env.test 127.0.0.1:${new URL(portal).port}`,
-    ],
+    args: ["--ignore-certificate-errors"],
+    proxy: proxy.settings,
+}).catch(error => {
+    proxy.close();
+    throw error;
 });
 const summaryPath = "/api/v1/workspaces/default";
 const sessionCookie = "__Host-bento-session";
@@ -181,5 +184,6 @@ try {
         "Refreshed and signed back into the original Workspace. Read the same on-disk test file.",
     );
 } finally {
+    proxy.close();
     await browser.close();
 }
