@@ -169,6 +169,10 @@ try {
     }
     check(config.isolated === undefined || typeof config.isolated === 'boolean', 'Invalid isolated flag');
     if (operationsExit && config.operationsExit?.dispositionAudit) evidence.scenario = 'BEN-A04 / BEN-07-01';
+    if (operationsExit && config.operationsExit?.retrieval && config.operationsExit?.destruction) {
+        evidence.scenario = 'BEN-A03 / BEN-09-06 / BEN-10-01';
+        evidence.profile = 'retrieval-then-destruction';
+    }
     evidence.mode = config.localFixture === true ? 'local-fixture' : config.isolated ? 'isolated' : 'target';
     if (normalPath) {
         check(Object.hasOwn(config, 'isolated') && config.localFixture !== true,

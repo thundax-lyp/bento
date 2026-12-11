@@ -26,6 +26,7 @@ export async function verifyExitRetrieval({
         return { workspaceId, status: denied.status(), records: records.length };
     });
 
+    let authorizationKey;
     const operation = await step('operator authorizes one file from the original exit and reads the persisted audit', async () => {
         await page.getByLabel('组织工单', { exact: true }).fill(authorization.ticketId);
         await page.getByLabel('已核验领取人引用').fill(authorization.claimantVerificationRef);
@@ -36,6 +37,7 @@ export async function verifyExitRetrieval({
         await page.getByRole('button', { name: '提交取回授权' }).click();
         const accepted = await response;
         status(accepted.status(), [202]);
+        authorizationKey = accepted.request().headers()['idempotency-key'];
         const result = await accepted.json();
         const path = accepted.headers().location;
         check(result.operationId && result.kind === 'retrieval' && result.workspaceId === workspaceId &&
@@ -60,7 +62,7 @@ export async function verifyExitRetrieval({
         return { path, ...row };
     });
 
-    await step('operator claims the exact file extracted by the read-only runner', async () => {
+    const claimed = await step('operator claims the exact file extracted by the read-only runner', async () => {
         const deadline = Date.now() + timeout;
         let current;
         while (Date.now() < deadline) {
@@ -94,9 +96,42 @@ export async function verifyExitRetrieval({
             row.staging_sha256 === sha256 && row.staging_size === bytes.length &&
             row.cleanup_status === 'confirmed' && row.claims.length === 1 &&
             claim.actor_id === actorId && claim.outcome === 'server_write_completed' &&
-            Date.parse(claim.authorized_at) >= Date.parse(row.accepted_at),
+            Date.parse(row.finished_at) >= Date.parse(row.accepted_at) &&
+            Date.parse(claim.authorized_at) >= Date.parse(row.finished_at) &&
+            Date.parse(claim.finished_at) >= Date.parse(claim.authorized_at),
         'Runner or claim audit disagrees with the authorized retrieval');
         return { operationId: row.operation_id, jobUid: row.job_uid, claimId: claim.claim_id,
-            cleanup: row.cleanup_status, bytes: bytes.length, sha256, externalHandoff: 'unconfirmed' };
+            cleanup: row.cleanup_status, acceptedAt: row.accepted_at, extractedAt: row.finished_at,
+            claimAuthorizedAt: claim.authorized_at, claimFinishedAt: claim.finished_at,
+            bytes: bytes.length, sha256, externalHandoff: 'unconfirmed' };
     });
+    return { ...claimed, authorization, authorizationKey };
+}
+
+export async function verifyLockedRetrieval({ operator, portal, workspaceId, retrieval, audit, status, check }) {
+    const create = portal + '/api/v1/ops/workspaces/' + workspaceId + '/retrievals';
+    const claim = portal + '/api/v1/ops/retrievals/' + retrieval.operationId + '/claims';
+    const { ticketId, claimantVerificationRef } = retrieval.authorization;
+    const post = async (url, key, data) => {
+        const response = await operator.request.post(url, {
+            headers: { Origin: portal, 'Idempotency-Key': key }, data,
+        });
+        status(response.status(), [409]);
+        return response;
+    };
+    check(retrieval.authorizationKey, 'Missing original retrieval idempotency key');
+    const newRetrieval = await post(create, randomUUID(), retrieval.authorization);
+    const replay = await post(create, retrieval.authorizationKey, retrieval.authorization);
+    const newClaim = await post(claim, randomUUID(), { ticketId, claimantVerificationRef });
+    check(!newClaim.headers()['content-disposition'], 'The rejected claim returned an attachment');
+    const claimId = newClaim.headers().location?.split('/').at(-1);
+    const [row, ...rest] = await audit(workspaceId);
+    check(row?.operation_id === retrieval.operationId && rest.length === 0 &&
+        row.claims.some(item => item.claim_id === retrieval.claimId && item.outcome === 'server_write_completed'),
+        'The original retrieval or completed claim changed after the lock');
+    const denial = row.claims.find(item => item.claim_id === claimId);
+    check(denial?.actor_id === row.actor_id && denial.outcome === 'eligibility_denied' && denial.authorized_at === null,
+        'The rejected claim did not persist the expected denial');
+    return { workspaceId, operationId: retrieval.operationId, newRetrieval: newRetrieval.status(), replay: replay.status(),
+        newClaim: newClaim.status(), deniedClaimId: claimId, deniedClaimFinishedAt: denial.finished_at };
 }
