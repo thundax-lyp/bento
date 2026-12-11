@@ -4,7 +4,7 @@ HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实�
 
 ## BEN-A03 原 PVC 取回与 HTTPS 领取联验
 
-2026-12-11 在 Bento C 的独占环境执行。初始基线为 `229647aebca74f2f9f8c4e3eca0f351e8d887916`，实测基线快进至含 #99 的 `0d91eebff92b08e408b4fb09d040cdc132321a5c`，加上本记录随附的验收测试差异。版本为 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Go 1.25.3 和 Node.js 22.23.2。K3s API 和数据库仅映射本机回环地址，取回使用专用 ServiceAccount。
+2026-12-11 在 Bento C 的独占环境执行。初始基线为 `229647aebca74f2f9f8c4e3eca0f351e8d887916`，实测基线快进至含 #99 的 `0d91eebff92b08e408b4fb09d040cdc132321a5c`，加上本记录随附的验收测试差异。版本为 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Go 1.25.3、Node.js 22.23.2 和 kubectl v1.36.1。K3s API 和数据库仅映射本机回环地址，取回使用专用 ServiceAccount。
 
 ### 复跑
 
@@ -35,6 +35,10 @@ HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实�
 | 保留期到期             | 退出回读 `retention_expired`，同一授权领取和新取回请求均返回 `409`。                                                                                                                                                                                                                              |
 | 销毁受理后拒绝         | 恢复有效截止后，按此前成员申请提交运营确认及销毁，回读销毁操作位置和 `destruction_locked`。原取回的领取和新取回请求均返回 `409`。                                                                                                                                                                 |
 | 拒绝审计与集群清理     | 三种领取拒绝均回读 `eligibility_denied`、同一取回操作及操作者，授权时间为空。Job UID `ba757ecd-9467-473b-899e-ed7b70875cdf` 清理确认。集群回读无取回 Job 或 Pod，数据库仅有原取回操作。                                                                                                           |
+
+在并入含 #98 的最新主干 `2637f85ee563ade4ff458042f59411434a7d0867` 后，用候选提交 `d41bf590741789c698b6baf04669a8129e334200` 重新实测，联合 HTTPS 子测试及原卷重新打开回归均通过。复验原 PVC/PV UID 为 `7549940c-8f92-4ab8-87cd-3a3bbac997ca/c1fc8ad2-670e-4719-8c33-6fd49363cb02`，取回 Job UID 为 `49391819-8fb0-4e99-9d44-200d6d925c82`，附件摘要、领取与拒绝审计结果一致。隔离 PostgreSQL 下 `npm run check` 通过。
+
+复验首次运行遇到 Docker 磁盘压力导致 CSI Pod 被驱逐，随后只在专用节点将磁盘可用空间驱逐阈值设为 2 GiB，恢复 CSI。下一次运行的源测试文件实查为 0 字节，原卷字节断言拒绝该结果。重新分配 Workspace 后通过上述复验。空文件未再次出现，写入原因尚未确认。
 
 ### 验收边界
 
