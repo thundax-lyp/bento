@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { fixtureBrowser } from './ben-a03-fixture.mjs';
-import { runOperationsExit } from './ben-a03-exit.mjs';
+import { runDispositionExit, runOperationsExit } from './ben-a03-exit.mjs';
 import { runLifecycle } from './ben-a02-lifecycle.mjs';
 
 const execute = promisify(execFile);
@@ -163,6 +163,7 @@ try {
     reserved = true;
     const config = JSON.parse(await readFile(configPath, 'utf8'));
     check(config.isolated === undefined || typeof config.isolated === 'boolean', 'Invalid isolated flag');
+    if (operationsExit && config.operationsExit?.dispositionAudit) evidence.scenario = 'BEN-A04 / BEN-07-01';
     evidence.mode = config.localFixture === true ? 'local-fixture' : config.isolated ? 'isolated' : 'target';
     if (normalPath) {
         check(Object.hasOwn(config, 'isolated') && config.localFixture !== true,
@@ -449,7 +450,8 @@ try {
     }
 
     if (operationsExit) {
-        await runOperationsExit({ config, portal, route, operationPattern, environment, login, openWorkspace,
+        const runExit = config.operationsExit?.dispositionAudit ? runDispositionExit : runOperationsExit;
+        await runExit({ config, portal, route, operationPattern, environment, login, openWorkspace,
             step, status, check, until, timeout, observeBinding });
     } else if (lifecycle) {
         await runLifecycle({ config, normalPath, browserReuse, portalCloseKind, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout });

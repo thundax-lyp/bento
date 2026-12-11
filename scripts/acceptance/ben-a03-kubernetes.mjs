@@ -16,7 +16,7 @@ async function run(command, args, options = {}) {
     return stdout;
 }
 
-async function confirmFence(config, exitOperationId, workspaceId, instanceId, pvcUid, pvUid) {
+async function readExitAudit(config, exitOperationId, workspaceId, instanceId, pvcUid, pvUid, includeResult = true) {
     assert([exitOperationId, workspaceId, instanceId, pvcUid, pvUid].every(value => id.test(value ?? '')));
     const dsn = process.env[config.databaseEnv];
     assert(dsn, 'Missing isolated read-only database DSN');
@@ -25,7 +25,8 @@ async function confirmFence(config, exitOperationId, workspaceId, instanceId, pv
     const sql = `SELECT json_build_object(
         'OperationID', c.operation_id, 'WorkspaceID', c.workspace_id, 'MemberID', c.member_id,
         'Key', c.allocation_key, 'Template', c.template, 'Instance', c.instance,
-        'BindingVersion', c.binding_version, 'Volume', c.volume)
+        'BindingVersion', c.binding_version, 'Volume', c.volume${includeResult ?
+        ", 'ActorID', e.actor_id, 'Status', c.status, 'ConfirmedAt', c.write_release_confirmed_at" : ''})
         FROM workspace_member_exit e JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id
         WHERE e.operation_id = '${exitOperationId}' AND e.workspace_id = '${workspaceId}'
           AND c.workspace_id = e.workspace_id AND c.instance = '${instanceId}'
@@ -33,7 +34,12 @@ async function confirmFence(config, exitOperationId, workspaceId, instanceId, pv
     const row = (await run('psql', ['-XAtw', '-d', dsn, '-v', 'ON_ERROR_STOP=1', '-c', sql], {
         env: { ...process.env, PGOPTIONS: '-c default_transaction_read_only=on' },
     })).trim();
-    const target = row && JSON.parse(row);
+    return row && JSON.parse(row);
+}
+
+async function confirmFence(config, ...binding) {
+    const [exitOperationId, workspaceId, instanceId, pvcUid, pvUid] = binding;
+    const target = await readExitAudit(config, ...binding, false);
     const closeOperationId = target?.OperationID;
     assert(typeof closeOperationId === 'string' && id.test(closeOperationId), 'No exact persisted close operation for this exit binding');
     const script = new URL('./ben-a02-kubernetes.mjs', import.meta.url);
@@ -142,9 +148,10 @@ async function readRetainedFile(config, workspaceId, instanceId, pvcUid, pvUid, 
 }
 
 try {
-    assert(configPath && ['fence', 'retained-file'].includes(mode), 'Use <config.json> fence|retained-file <operation and binding arguments>');
+    assert(configPath && ['fence', 'retained-file', 'exit-audit'].includes(mode), 'Use <config.json> fence|retained-file|exit-audit <operation and binding arguments>');
     const config = JSON.parse(await readFile(configPath, 'utf8'));
-    const proof = mode === 'fence' ? await confirmFence(config, ...args) : await readRetainedFile(config, ...args);
+    const observers = { fence: confirmFence, 'retained-file': readRetainedFile, 'exit-audit': readExitAudit };
+    const proof = await observers[mode](config, ...args);
     process.stdout.write(JSON.stringify(proof) + '\n');
 } catch (error) {
     process.stderr.write((error.code === 'ERR_ASSERTION' ? error.message : 'BEN-A03 Kubernetes observation failed') + '\n');

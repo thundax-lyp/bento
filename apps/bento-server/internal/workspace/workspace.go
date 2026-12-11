@@ -35,6 +35,7 @@ ALTER TABLE workspace_close_operation
  ADD COLUMN IF NOT EXISTS member_id text, ADD COLUMN IF NOT EXISTS allocation_key text,
  ADD COLUMN IF NOT EXISTS template text, ADD COLUMN IF NOT EXISTS instance text,
  ADD COLUMN IF NOT EXISTS binding_version text, ADD COLUMN IF NOT EXISTS volume text,
+ ADD COLUMN IF NOT EXISTS write_release_confirmed_at timestamptz,
  ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT now();
 UPDATE workspace_close_operation o
  SET member_id = w.member_id, allocation_key = w.allocation_key, template = w.template,

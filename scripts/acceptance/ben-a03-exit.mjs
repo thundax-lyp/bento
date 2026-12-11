@@ -8,6 +8,152 @@ import { readPdf, uploadPdf } from './ben-a02-lifecycle.mjs';
 
 const execute = promisify(execFile);
 
+export async function runDispositionExit({
+    config, portal, route, login, step, status, check, timeout, observeBinding,
+}) {
+    const { memberId, fenceCommand, dispositionAudit } = config.operationsExit;
+    const { actorId, command: auditCommand } = dispositionAudit;
+    check(config.isolated === true && typeof memberId === 'string' && memberId &&
+        typeof actorId === 'string' && actorId, 'Configure the isolated member and expected operator');
+    for (const command of [fenceCommand, auditCommand]) {
+        check(Array.isArray(command) && command.length > 0 && command.every(arg => typeof arg === 'string' && arg),
+            'Configure the fence and read-only exit audit commands');
+    }
+    async function observe([command, ...args], ...binding) {
+        const { stdout } = await execute(command, [...args, ...binding], { timeout, maxBuffer: 8192 });
+        return JSON.parse(stdout);
+    }
+
+    async function poll(read, message) {
+        const deadline = Date.now() + timeout;
+        while (Date.now() < deadline) {
+            const result = await read();
+            if (result) return result;
+            await delay(500);
+        }
+        check(false, message);
+    }
+
+    let original;
+    await step('member provisions an original Workspace and its CSI volume', async () => {
+        const { page, context } = await login('alice', true);
+        const opened = page.waitForResponse(response =>
+            response.url() === portal + route.open && response.request().method() === 'POST');
+        await page.locator(config.openSelector ?? '#open').click();
+        status((await opened).status(), [200, 202]);
+        const workspace = await poll(async () => {
+            const response = await context.request.get(portal + route.summary);
+            status(response.status(), [200]);
+            const summary = await response.json();
+            return summary.environmentState === 'ready' && summary;
+        }, 'Workspace did not become ready');
+        original = await observeBinding(config.bindingCommand, workspace.workspaceId, timeout);
+        return original;
+    });
+
+    const { workspaceId, instanceId, pvcUid, pvUid } = original;
+    const dispositionPath = '/api/v1/ops/workspaces/' + workspaceId + '/disposition';
+    const { page } = await login('operator', true);
+    const query = page.getByRole('button', { name: '查询', exact: true });
+    const details = page.locator('#details');
+    async function queryDisposition() {
+        const response = page.waitForResponse(portal + dispositionPath);
+        await query.click();
+        const read = await response;
+        status(read.status(), [200]);
+        return read.json();
+    }
+    function field(label, value) {
+        return details.locator('dt').filter({ hasText: label }).locator('+ dd')
+            .and(page.getByText(value, { exact: true })).waitFor();
+    }
+    let operationId, operationPath, effectiveAt;
+    await step('operator exits the named member through the portal and reads the original pending operation', async () => {
+        await page.getByRole('link', { name: 'Workspace 处置查询' }).click();
+        await page.getByLabel('Workspace ID').fill(workspaceId);
+        const before = await queryDisposition();
+        check(before.memberId === memberId && before.workspaceId === workspaceId &&
+            before.binding.instance === instanceId && before.binding.volume === pvcUid + '/' + pvUid,
+            'Portal lookup did not return the original member and binding');
+        await field('归属成员', memberId);
+        await page.getByLabel('退出原因', { exact: true }).fill('BEN-07-01 隔离联验');
+        await page.getByRole('button', { name: '核对并退出' }).click();
+        const dialog = page.getByRole('dialog', { name: '确认成员退出' });
+        await dialog.getByText(`Workspace ${workspaceId} · 成员 ${memberId}`, { exact: true }).waitFor();
+        const exitPath = '/api/v1/ops/members/' + encodeURIComponent(memberId) + '/exit';
+        const submit = page.waitForResponse(portal + exitPath);
+        await dialog.getByRole('button', { name: '确认退出', exact: true }).click();
+        const accepted = await submit;
+        status(accepted.status(), [202]);
+        ({ operationId, effectiveAt } = await accepted.json());
+        operationPath = accepted.headers().location;
+        check(operationPath === '/api/v1/operations/' + operationId, 'Unexpected exit operation location');
+        await page.getByText('退出清理待确认', { exact: true }).waitFor();
+        const pending = await queryDisposition();
+        check(pending.exit?.operationId === operationId && pending.exit.status === 'pending_confirmation' &&
+            pending.exit.writeReleased === false && pending.lastObservedAt === null,
+            'Pending exit projected an unconfirmed timestamp');
+        await field('最近持久后端观测', '待确认');
+        return { dispositionPath, operationPath, operationId, submitStatus: 202, queryStatus: 200,
+            lastObservedAt: pending.lastObservedAt };
+    });
+
+    let fence;
+    await step('node verifies runtime stop and CSI fencing of the original writer', async () => {
+        fence = await observe(fenceCommand, operationId, workspaceId, instanceId, pvcUid, pvUid);
+        check(fence.exitOperationId === operationId && fence.workspaceId === workspaceId &&
+            fence.instanceId === instanceId && fence.pvcUid === pvcUid && fence.pvUid === pvUid &&
+            fence.runtimeStopped === true && fence.storageFenced === true &&
+            Date.parse(fence.requestedAt) >= Date.parse(effectiveAt) &&
+            Date.parse(fence.storageObservedAt) >= Date.parse(fence.requestedAt) &&
+            Date.parse(fence.observedAt) >= Date.parse(fence.storageObservedAt),
+            'Node receipt does not confirm the original writer and volume');
+        return fence;
+    });
+
+    await step('portal result and original operation match the persisted exit audit', async () => {
+        const disposition = await poll(async () => {
+            const result = await queryDisposition();
+            return result.exit?.status === 'succeeded' && result;
+        }, 'Exit did not reach retention after the node receipt');
+        const audit = await observe(auditCommand, operationId, workspaceId, instanceId, pvcUid, pvUid);
+        const operation = disposition.operations.find(item => item.operationId === operationId);
+        check(audit?.OperationID === fence.operationId && audit.ActorID === actorId &&
+            audit.MemberID === memberId && audit.WorkspaceID === workspaceId && audit.Instance === instanceId &&
+            audit.Volume === pvcUid + '/' + pvUid && audit.Status === 'succeeded' &&
+            Date.parse(audit.ConfirmedAt) >= Date.parse(fence.observedAt) &&
+            operation?.kind === 'exit' && operation.actorId === audit.ActorID &&
+            disposition.workspaceId === workspaceId && disposition.memberId === memberId &&
+            disposition.binding.instance === instanceId && disposition.binding.volume === audit.Volume &&
+            disposition.binding.bindingVersion === audit.BindingVersion && disposition.binding.template === audit.Template &&
+            disposition.exit.operationId === operationId && disposition.exit.writeReleased === true &&
+            disposition.workspaceState === 'retained' &&
+            Date.parse(disposition.lastObservedAt) === Date.parse(audit.ConfirmedAt), 'Portal and exit audit differ');
+
+        await field('归属成员', memberId);
+        await field('Workspace ID', workspaceId);
+        await field('实例', instanceId);
+        await field('原卷', audit.Volume);
+        await field('Workspace 状态', '保留中');
+        await field('最近持久后端观测', disposition.lastObservedAt);
+        await page.getByText('退出已完成', { exact: true }).waitFor();
+
+        const link = page.getByRole('link', { name: '成员退出 · ' + operationId });
+        check(await link.getAttribute('href') === operationPath, 'Portal link lost the original operation');
+        const response = await page.request.get(portal + operationPath);
+        status(response.status(), [200]);
+        const originalExit = await response.json();
+        check(originalExit.operationId === operationId && originalExit.memberId === memberId &&
+            originalExit.status === 'succeeded' && originalExit.workspaceState === 'retained' &&
+            originalExit.writeReleased === true, 'Original exit disagrees with the disposition query');
+
+        return { dispositionPath, operationPath, queryStatus: 200, originalStatus: 200, operationId,
+            closeOperationId: audit.OperationID, actorId, memberId, workspaceId, instanceId, pvcUid, pvUid,
+            bindingVersion: audit.BindingVersion, lastObservedAt: disposition.lastObservedAt,
+            confirmedAt: audit.ConfirmedAt, state: disposition.workspaceState, writeReleased: disposition.exit.writeReleased };
+    });
+}
+
 export async function runOperationsExit({
     config, portal, route, operationPattern, environment, login, openWorkspace,
     step, status, check, until, timeout, observeBinding,

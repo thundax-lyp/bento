@@ -82,7 +82,7 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
  WHERE operation_id = (SELECT close_operation_id FROM workspace_member_exit WHERE workspace_id = $1)`, workspace)
 	exec(`UPDATE default_workspace SET closing = false, released = true WHERE workspace_id = $1`, workspace)
 	retained := check("retained")
-	if retained.Exit["writeReleased"] != true || retained.Exit["retainUntil"] == nil || len(retained.Operations) != 1 {
+	if retained.LastObservedAt != nil || retained.Exit["writeReleased"] != true || retained.Exit["retainUntil"] == nil || len(retained.Operations) != 1 {
 		t.Fatalf("保留状态错误: %+v", retained)
 	}
 	exec(`INSERT INTO workspace_retrieval_operation (workspace_id, exit_operation_id, close_operation_id, volume,

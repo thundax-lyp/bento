@@ -133,7 +133,9 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE workspace_close_operation
- SET status = $2, next_attempt_at = clock_timestamp() + interval '5 seconds' WHERE operation_id = $1`, target.OperationID, status)
+ SET status = $2,
+ write_release_confirmed_at = CASE WHEN $2 = 'succeeded' THEN clock_timestamp() END,
+ next_attempt_at = clock_timestamp() + interval '5 seconds' WHERE operation_id = $1`, target.OperationID, status)
 	if err != nil {
 		return err
 	}
