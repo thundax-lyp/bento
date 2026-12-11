@@ -1,4 +1,4 @@
-package environment
+package testfixture
 
 import (
 	"bytes"
@@ -17,9 +17,9 @@ import (
 	"testing"
 )
 
-// deleteFaultProxy drops the first request locally and drops the response to
+// DeleteFaultProxy drops the first request locally and drops the response to
 // the second after the real API accepts it using the original caller identity.
-func deleteFaultProxy(t *testing.T, scopedConfig, namespace, claim, volume string) (string, *atomic.Int32) {
+func DeleteFaultProxy(t *testing.T, scopedConfig, namespace, claim, volume string) (string, *atomic.Int32) {
 	t.Helper()
 	data, err := os.ReadFile(scopedConfig)
 	if err != nil {
@@ -28,9 +28,9 @@ func deleteFaultProxy(t *testing.T, scopedConfig, namespace, claim, volume strin
 	var config struct {
 		Clusters []struct {
 			Name    string
-			Cluster object
+			Cluster map[string]any
 		}
-		Contexts, Users []object
+		Contexts, Users []map[string]any
 		CurrentContext  string `json:"current-context"`
 	}
 	if err := json.Unmarshal(data, &config); err != nil || len(config.Clusters) != 1 {
@@ -98,10 +98,10 @@ func deleteFaultProxy(t *testing.T, scopedConfig, namespace, claim, volume strin
 	t.Cleanup(proxy.Close)
 	// Trust the fixture proxy explicitly while retaining the delete-only token.
 	proxyCA := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: proxy.Certificate().Raw}))
-	out, err := json.Marshal(object{
+	out, err := json.Marshal(map[string]any{
 		"apiVersion": "v1", "kind": "Config", "current-context": config.CurrentContext,
 		"contexts": config.Contexts, "users": config.Users,
-		"clusters": []object{{"name": config.Clusters[0].Name, "cluster": object{
+		"clusters": []map[string]any{{"name": config.Clusters[0].Name, "cluster": map[string]any{
 			"server": proxy.URL, "certificate-authority-data": proxyCA,
 		}}},
 	})

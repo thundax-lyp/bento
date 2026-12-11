@@ -1,0 +1,33 @@
+# BEN-10-04 删除异常与分项对账联合验证
+
+## 隔离环境与复跑
+
+1. 从 `74f52f1` 的 C 线 checkout 启动本轮专用 Docker K3s v1.34.1+k3s1 和 PostgreSQL 17.11。Kubernetes 节点、容器名和主机名均为 `bento-c-ben1004`，数据库容器为 `bento-c-ben1004-db`。API 和数据库只映射到回环地址。使用新节点和数据库，运行结束后删除本轮专用容器及其存储。
+2. 按 [BEN-10-02 组件安装](BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md#隔离复跑)部署 Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 `Immediate`、`Delete` 的 `bento-c-ben1004` StorageClass。导入 `bento-c-ben1004-fixture:1`，将 Linux 节点观察器复制到 `/tmp/ben1004-fence`。开启 PVC `delete` 和 `deletecollection` 的 Request 审计，输出到节点内的 `/tmp/ben1004-audit.jsonl`。
+3. 将 `BENTO_BEN1004_KUBECONFIG` 指向该节点的可信回环 HTTPS kubeconfig，context 为 `default`。将 `BENTO_BEN1004_DATABASE_URL` 指向临时 PostgreSQL。执行：
+
+    ```sh
+    go -C apps/bento-server test . -run '^TestDestructionReconciliationKubernetesHTTPS$' -count=1 -v
+    npm run check
+    ```
+
+4. [联合入口](../../../apps/bento-server/destruction_binding_kubernetes_test.go)在签名测试 OIDC、实际 Bento Server HTTPS 路由与持久工作器上运行。它为每轮创建独立的数据库 schema 和 Kubernetes 命名空间，正常分配两位成员的 RWOP 卷。节点观察器关联原 Pod、CRI 停止及 CSI 卸载。工作器使用仅限本轮目标 PVC 的删除身份。TLS 代理验证原 UID 与资源版本前置条件，控制两次删除提交。测试用 PVC finalizer 暂停对象移除，用观察入口的闸门分次交付实际目录检查和 CSI 回执。闸门期间不写入伪造回执。
+
+## 检查结果
+
+2026-12-11，C 线联合复跑通过，耗时 83.71 秒。Workspace 为 `2a331b3a-a013-4d87-84f1-08d91049cf2d`，原销毁操作为 `60af714a-fbe6-4569-af75-b2f275db6886`。原 PVC UID 为 `5c804a03-76d1-4074-89d9-7a52bf2a5888`，同名替换 PVC UID 为 `d77bd6b3-bfde-41a2-8b42-5d9e32d2339f`。同一隔离集群上的 Provider 回归通过，耗时 44.34 秒。
+
+| 时点                           | 实测断言                                                                                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 受理、首次请求未转发           | 调用返回 `202`，原操作可从运营查询找到。原 PVC 仍为同一 UID 且未开始删除。恢复登录资格后，原成员尝试打开 Workspace 返回 `409`。           |
+| DELETE 成功、响应中断          | Kubernetes 审计仅有一次受限工作器身份提交且成功的 DELETE。原 PVC 进入 Terminating。工作器再次运行，原操作保持锁定，两类回执均待确认。     |
+| 原 PVC/PV 已消失、观测超时     | 运营查询和原操作仍报告在线删除待确认，原绑定仍指向原 PVC/PV UID。                                                                         |
+| 后端目录缺失、CSI 回执暂不提供 | 在线删除确认，CSI 回收、容量及备份待确认。                                                                                                |
+| 核验原 CSI 回执                | 原卷的真实 DeleteVolume 回执持久化，CSI 回收确认，在线删除确认时间保持不变。容量与备份仍待确认。                                          |
+| DELETE 后同名重建与重投        | 重投返回原操作，无额外销毁操作、分配、重开或 PVC DELETE。同名新卷和邻居卷的绑定与标记字节保持不变。普通成员无法读取运营处置查询或原操作。 |
+
+[Provider 级回归](../../../apps/bento-server/internal/environment/destruction_integration_test.go)另验证真实 CSI 回执重投的去重键。历史提交 `a1ac4ff` 的测试曾以模拟计量信号验证容量去重键稳定。此次联合验证全程保持容量待确认，仅据此证明未提前确认容量回收。
+
+## P03 剩余条件
+
+BEN-10-04 保持「部分实现／受阻」。整行要求实际回收后更新在线容量，并单独记录备份保留和到期结果。现有持久操作仅记录在线删除时间与 CSI 回收回执。核准的容量计量来源、容量入账及重投去重、备份保留与到期回执、生产 CSI 和目标部署均缺少本场景证据。若要独立推进销毁对账，需由产品或 MASTER 决定是否拆分验收项。
