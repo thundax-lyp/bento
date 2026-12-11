@@ -28,6 +28,9 @@ func (g *Gateway) RunConnectionChecks(ctx context.Context, db *sql.DB, report fu
 			if err := g.checkConnections(ctx, db); err != nil && ctx.Err() == nil {
 				report(err)
 			}
+			if g.Quota != nil {
+				g.Quota.retryReleases(ctx)
+			}
 		}
 	}
 }

@@ -29,6 +29,7 @@ type Gateway struct {
 	Active       func(context.Context, Identity) bool
 	Ready        func(ctx context.Context, memberID, workspaceID string) (Binding, bool)
 	Transport    http.RoundTripper
+	Quota        *ConnectionQuota
 	Store        grantStore
 	connections  sync.Map
 }
@@ -168,18 +169,30 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	proxy := httputil.ReverseProxy{Transport: g.Transport, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-		writeUpstreamUnavailable(w)
-	}, Rewrite: func(p *httputil.ProxyRequest) {
-		p.SetURL(backend)
-		p.Out.Host = r.Host
-		p.Out.Header.Del("Cookie")
-		for _, cookie := range r.Cookies() {
-			if strings.HasPrefix(cookie.Name, "dsh-auth-") {
-				p.Out.AddCookie(cookie)
+	var stream streamReservation
+	if g.Quota != nil {
+		stream.quota = g.Quota
+		defer stream.finish()
+		if r.Header.Get("Upgrade") != "" || acceptsEventStream(r.Header.Values("Accept")) {
+			if err := stream.reserve(ctx, value.user.MemberID); err != nil {
+				writeProxyError(w, r, err)
+				return
 			}
 		}
-	}}
+	}
+	proxy := httputil.ReverseProxy{Transport: g.Transport, ErrorHandler: writeProxyError,
+		ModifyResponse: func(res *http.Response) error {
+			return stream.observe(ctx, value.user.MemberID, res)
+		}, Rewrite: func(p *httputil.ProxyRequest) {
+			p.SetURL(backend)
+			p.Out.Host = r.Host
+			p.Out.Header.Del("Cookie")
+			for _, cookie := range r.Cookies() {
+				if strings.HasPrefix(cookie.Name, "dsh-auth-") {
+					p.Out.AddCookie(cookie)
+				}
+			}
+		}}
 	proxy.ServeHTTP(w, r)
 }
 

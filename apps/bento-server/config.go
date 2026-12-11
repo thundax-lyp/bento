@@ -22,6 +22,7 @@ type config struct {
 	members                                 map[auth.Identity]string
 	operators                               map[string]bool
 	retention                               time.Duration
+	connectionLimit                         int
 	kubernetes                              environment.Kubernetes
 	retriever                               *environment.KubernetesRetrier
 	destroyer                               environment.DestructionProvider
@@ -77,6 +78,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, errors.New("BENTO_DSH_PORT must be between 1 and 65535")
 		}
 	}
+	connectionLimit := 6
+	if raw := getenv("BENTO_MEMBER_CONNECTION_LIMIT"); raw != "" {
+		connectionLimit, err = strconv.Atoi(raw)
+		if err != nil || connectionLimit < 1 {
+			return config{}, errors.New("BENTO_MEMBER_CONNECTION_LIMIT must be a positive integer")
+		}
+	}
 	mode := getenv("BENTO_WORKSPACE_ACCESS_MODE")
 	if mode != "" && mode != "ReadWriteOncePod" && mode != "ReadWriteOnce" {
 		return config{}, errors.New("BENTO_WORKSPACE_ACCESS_MODE must be ReadWriteOncePod or ReadWriteOnce")
@@ -114,7 +122,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
 		listen: listen, databaseURL: getenv("BENTO_DATABASE_URL"), origin: origin, portalHost: u.Host,
 		issuer: issuer, clientID: getenv("BENTO_OIDC_CLIENT_ID"), clientSecret: getenv("BENTO_OIDC_CLIENT_SECRET"), members: members,
-		operators: operators, retention: retention,
+		operators: operators, retention: retention, connectionLimit: connectionLimit,
 		kubernetes: environment.Kubernetes{
 			Kubeconfig: getenv("BENTO_KUBECONFIG"), Context: getenv("BENTO_KUBE_CONTEXT"), Namespace: getenv("BENTO_KUBE_NAMESPACE"),
 			Template: getenv("BENTO_SANDBOX_TEMPLATE"), Image: getenv("BENTO_DSH_IMAGE"), RuntimeClass: getenv("BENTO_RUNTIME_CLASS"),

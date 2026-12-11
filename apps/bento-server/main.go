@@ -98,6 +98,10 @@ func serverHandler(lifecycle context.Context, cfg config, spaces *workspace.Serv
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil // Sandbox targets are reached directly over the private network.
 	proxy := &gateway.Gateway{PortalOrigin: cfg.origin, Transport: transport, Store: gateway.PostgresStore{DB: spaces.DB}}
+	if cfg.connectionLimit > 0 {
+		proxy.Quota = gateway.NewConnectionQuota(spaces.DB, cfg.connectionLimit, log.Printf)
+		log.Printf("Gateway connection quota owner %s, member limit %d", proxy.Quota.OwnerID(), cfg.connectionLimit)
+	}
 	identity, err := auth.New(ctx, cfg.issuer, cfg.clientID, cfg.clientSecret, cfg.origin, cfg.members, spaces.DB, func(s auth.Session) {
 		proxy.CloseSession(gateway.Identity(s))
 	})

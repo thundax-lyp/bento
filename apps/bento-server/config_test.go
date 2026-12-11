@@ -32,13 +32,13 @@ func TestLoadConfig(t *testing.T) {
 	}
 	key := auth.Identity{Issuer: issuer, Subject: "alice"}
 	if cfg.members[key] != "a" || cfg.listen != "127.0.0.1:8080" || cfg.kubernetes.Port != 3000 ||
-		cfg.kubernetes.Context != "sandbox" || cfg.portalHost != "portal.example.test" || cfg.kubernetes.ProbeFence != nil {
+		cfg.connectionLimit != 6 || cfg.kubernetes.Context != "sandbox" || cfg.portalHost != "portal.example.test" || cfg.kubernetes.ProbeFence != nil {
 		t.Fatal("configured members, defaults, and sandbox context were not preserved")
 	}
 	for name, value := range map[string]string{
 		"BENTO_DATABASE_URL": "", "BENTO_PORTAL_ORIGIN": "https://b.workspace.example.test",
 		"BENTO_OIDC_ISSUER": "http://idp.example.test", "BENTO_ENV_DOMAIN": "*.example.test",
-		"BENTO_DSH_PORT": "65536", "BENTO_WORKSPACE_ACCESS_MODE": "ReadWriteMany",
+		"BENTO_DSH_PORT": "65536", "BENTO_MEMBER_CONNECTION_LIMIT": "0", "BENTO_WORKSPACE_ACCESS_MODE": "ReadWriteMany",
 		"BENTO_FENCE_EVIDENCE_NAMESPACE": "Invalid/Namespace",
 		"BENTO_OPERATOR_MEMBER_IDS":      "not-approved", "BENTO_WORKSPACE_RETENTION": "0s",
 	} {
@@ -51,10 +51,11 @@ func TestLoadConfig(t *testing.T) {
 			}
 		})
 	}
+	env["BENTO_MEMBER_CONNECTION_LIMIT"] = "3"
 	env["BENTO_OPERATOR_MEMBER_IDS"] = "a"
 	env["BENTO_WORKSPACE_RETENTION"] = "45s"
-	if configured, err := loadConfig(getenv); err != nil || !configured.operators["a"] || configured.retention != 45*time.Second {
-		t.Fatalf("exit policy not configured: %v", err)
+	if configured, err := loadConfig(getenv); err != nil || !configured.operators["a"] || configured.retention != 45*time.Second || configured.connectionLimit != 3 {
+		t.Fatalf("operator, retention or connection limit was not configured: %v", err)
 	}
 	env["BENTO_FENCE_EVIDENCE_NAMESPACE"] = "bento-fence"
 	if configured, err := loadConfig(getenv); err != nil || configured.kubernetes.ProbeFence == nil {

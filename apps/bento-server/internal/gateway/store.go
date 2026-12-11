@@ -21,6 +21,14 @@ CREATE TABLE IF NOT EXISTS gateway_grant (
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS gateway_grant_expiry ON gateway_grant (expires_at);
+CREATE TABLE IF NOT EXISTS gateway_connection_slot (
+    slot_id text PRIMARY KEY,
+    member_id text NOT NULL,
+    owner_id text NOT NULL,
+    opened_at timestamptz NOT NULL DEFAULT statement_timestamp()
+);
+CREATE INDEX IF NOT EXISTS gateway_connection_slot_member ON gateway_connection_slot (member_id);
+CREATE INDEX IF NOT EXISTS gateway_connection_slot_owner ON gateway_connection_slot (owner_id);
 `
 
 type grant struct {
