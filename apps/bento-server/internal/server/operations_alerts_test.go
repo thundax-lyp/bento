@@ -17,6 +17,7 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/operations"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
 
@@ -254,4 +255,33 @@ func TestOperationsAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	isolationRequest(t, clients["maintainer"], first, "GET", feed, nil, 403)
+}
+
+func TestOperationsAlertsKeepNewestObservation(t *testing.T) {
+	dsn := os.Getenv("BENTO_AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set BENTO_AUTH_TEST_DATABASE_URL to isolated PostgreSQL")
+	}
+	db := isolationDatabase(t, dsn)
+	if err := initSchema(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO default_workspace (member_id, workspace_id, operation_id, allocation_key, template, version)
+ VALUES ('member', 'workspace', 'operation', 'allocation', 'test', 'v1')`); err != nil {
+		t.Fatal(err)
+	}
+	monitor := operations.Monitor{DB: db}
+	start := time.Now().Truncate(time.Second)
+	monitor.Observe(t.Context(), "proxy_unavailable", "workspace", "v1", false, start)
+	monitor.Observe(t.Context(), "proxy_unavailable", "workspace", "v1", false, start.Add(2*time.Second))
+	monitor.Observe(t.Context(), "proxy_unavailable", "workspace", "v1", true, start.Add(time.Second))
+	var failing bool
+	var observed time.Time
+	if err := db.QueryRow(`SELECT failing, observed_at FROM bento_dependency_observation
+ WHERE kind = 'proxy_unavailable' AND workspace_id = 'workspace'`).Scan(&failing, &observed); err != nil {
+		t.Fatal(err)
+	}
+	if failing || !observed.Equal(start.Add(2*time.Second)) {
+		t.Fatalf("delayed failure replaced the latest healthy observation: failing=%v at %s", failing, observed)
+	}
 }

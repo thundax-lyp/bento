@@ -68,8 +68,7 @@ func (m Monitor) Observe(ctx context.Context, kind, workspace, version string, f
  WHERE workspace_id = $2 AND NOT archived AND NOT released AND NOT closing AND COALESCE(version, '') = $5
  ON CONFLICT (kind, workspace_id) DO UPDATE SET operation_id = excluded.operation_id,
  binding_version = excluded.binding_version, observed_at = excluded.observed_at, failing = excluded.failing
- WHERE bento_dependency_observation.observed_at < excluded.observed_at
- AND (excluded.failing OR bento_dependency_observation.failing)`, kind, workspace, failing, at, version)
+ WHERE bento_dependency_observation.observed_at < excluded.observed_at`, kind, workspace, failing, at, version)
 	if err != nil {
 		log.Print("could not persist Bento dependency observation")
 	}
