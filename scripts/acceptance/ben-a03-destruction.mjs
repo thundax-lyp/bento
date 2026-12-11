@@ -3,13 +3,55 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 export async function writeWorkspacePdf(account, origin, source, input, status, check, timeout) {
     const query = new URLSearchParams({ name: source.name, sha256: source.sha256 });
-    const response = await account.context.request.post(origin + '/api/bento/workspace-pdf?' + query, {
+    const upload = () => account.context.request.post(origin + '/api/bento/workspace-pdf?' + query, {
         headers: { Origin: origin, 'Content-Type': 'application/pdf' }, data: input, maxRedirects: 0, timeout,
     });
-    status(response.status(), [201]);
+    let response = await upload();
+    const ambiguous = response.status() === 502;
+    if (ambiguous) {
+        // The normal import endpoint recognizes a replay of the same bytes and name.
+        await response.dispose();
+        await delay(250);
+        response = await upload();
+    }
+    status(response.status(), ambiguous ? [200, 201] : [201]);
     const saved = await response.json();
     check(saved.path === source.path && saved.bytes === source.bytes && saved.sha256 === source.sha256,
         'Authenticated DSH PDF import receipt differs from source');
+}
+
+async function nativeRpc(account, origin, method, args, status, check, timeout) {
+    const rpcId = randomUUID();
+    const response = await account.context.request.post(origin + '/api/' + method, {
+        headers: { Origin: origin },
+        data: { type: 'client-request', rpcId, method, payload: { args } },
+        maxRedirects: 0, timeout,
+    });
+    status(response.status(), [200]);
+    const contentType = response.headers()['content-type'];
+    const parts = contentType?.startsWith('multipart/form-data')
+        ? await new Response(await response.body(), { headers: { 'Content-Type': contentType } }).formData() : null;
+    const envelope = parts ? JSON.parse(parts.get('metadata')) : await response.json();
+    check(envelope.rpcId === rpcId && envelope.result?.ok, 'Native DSH ' + method + ' failed');
+    return { value: envelope.result.value, attachments: envelope.attachments, parts };
+}
+
+export async function readWorkspacePdf(account, origin, source, status, check, timeout) {
+    const sessionId = 'session-' + randomUUID();
+    const created = await nativeRpc(account, origin, 'session/create', {
+        request: { cwd: '/workspace', sessionId },
+    }, status, check, timeout);
+    check(created.value.sessionId === sessionId, 'Native DSH did not create the requested file reader session');
+    const { value, attachments, parts } = await nativeRpc(account, origin, 'workspaceFiles/readBytes', {
+        workspaceFileScopeId: sessionId, path: source.path, options: {},
+    }, status, check, timeout);
+    const attachment = attachments?.find(item => item.codec === 'bytes' && item.path?.length === 1 && item.path[0] === 'data');
+    const blob = attachment && parts?.get(attachment.part);
+    check(blob instanceof Blob && blob.size === source.bytes && value.absolutePath === source.path &&
+        value.offset === 0 && value.eof === true, 'Native DSH returned different PDF metadata');
+    const sha256 = createHash('sha256').update(Buffer.from(await blob.arrayBuffer())).digest('hex');
+    check(sha256 === source.sha256, 'Native DSH read back different PDF bytes');
+    return { bytes: blob.size, sha256 };
 }
 
 export function destructionFlow({ portal, status, check, timeout }) {
@@ -29,22 +71,11 @@ export function destructionFlow({ portal, status, check, timeout }) {
     }
     return {
         async createDshData(account, origin) {
-            const { request } = account.context;
             const marker = 'ben1001-' + randomUUID();
             const filename = marker + '.txt';
             const attachment = Buffer.from('DSH attachment ' + marker);
             const sha256 = createHash('sha256').update(attachment).digest('hex');
-            async function rpc(method, args) {
-                const rpcId = randomUUID();
-                const response = await request.post(origin + '/api/' + method, {
-                    headers: { Origin: origin },
-                    data: { type: 'client-request', rpcId, method, payload: { args } },
-                });
-                status(response.status(), [200]);
-                const envelope = await response.json();
-                check(envelope.rpcId === rpcId && envelope.result?.ok, 'Native DSH ' + method + ' failed');
-                return envelope.result.value;
-            }
+            const rpc = async (method, args) => (await nativeRpc(account, origin, method, args, status, check, timeout)).value;
             const { sessionId } = await rpc('session/create', { request: {} });
             check(/^session-[a-f0-9-]{36}$/.test(sessionId), 'Native DSH did not create a session');
             const { receiptId, file } = await rpc('fileUploads/upload', {

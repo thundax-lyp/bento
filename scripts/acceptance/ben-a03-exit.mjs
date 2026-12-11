@@ -4,8 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-import { readPdf } from './ben-a02-lifecycle.mjs';
-import { destructionFlow, writeWorkspacePdf } from './ben-a03-destruction.mjs';
+import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from './ben-a03-destruction.mjs';
 
 const execute = promisify(execFile);
 
@@ -197,7 +196,7 @@ export async function runOperationsExit({
     await step('both members write and read back the test file through DSH', async () => {
         for (const [account, workspace] of [[alice, a], [bob, b]]) {
             await writeWorkspacePdf(account, workspace.entry.origin, source, input, status, check, timeout);
-            await readPdf(account.page, workspace.entry.origin, source, timeout, check);
+            await readWorkspacePdf(account, workspace.entry.origin, source, status, check, timeout);
         }
         const { path, bytes, sha256 } = source;
         return { path, bytes, sha256 };
@@ -376,7 +375,7 @@ export async function runOperationsExit({
         status((await bob.context.request.get(b.entry.origin + '/', { maxRedirects: 0 })).status(), [200]);
         const after = await observeBinding(config.bindingCommand, b.workspaceId, timeout);
         check(Object.keys(other).every(key => other[key] === after[key]), 'Unrelated Workspace binding changed');
-        const { bytes, sha256 } = await readPdf(bob.page, b.entry.origin, source, timeout, check);
+        const { bytes, sha256 } = await readWorkspacePdf(bob, b.entry.origin, source, status, check, timeout);
         return { ...after, bytes, sha256, webSocketStatus: b.socket.status };
     });
 }
