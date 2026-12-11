@@ -22,6 +22,20 @@
 
 - 上述检查均通过。`TestDispositionAudit` 使用持久化结果夹具验证跨记录关联、HTTPS 路由、角色拒绝、成员字段裁剪及门户点击路径。原有用例分别从实际路由发起退出、取回和领取、销毁及结案，对接真实 PostgreSQL 和测试 Provider。
 
+## HTTP 回归复核
+
+在 `/Volumes/storage/workspace/bento-a` 从 `c81be3e0b8c081838aaac80dd836e1fe8701b55e` 建任务分支，使用仅监听回环地址的独占 PostgreSQL 17.12 容器和隔离 schema。设置 `BENTO_AUTH_TEST_DATABASE_URL` 后在基线执行：
+
+```sh
+go -C apps/bento-server test ./internal/server -run '^TestAdmissionHTTP$/^WorkspaceDisposition$' -count=1 -v
+```
+
+基线在 `admission_test.go:332` 失败，输出 `处置查询披露了 "reason-private"`。PR #102 增加了运营处置摘要 `operations[].reason`，旧断言把已授权的执行原因视为敏感字段。
+
+修订后，完整 `TestAdmissionHTTP` 在相同隔离环境执行通过，三个子用例均运行。运营摘要分别核对退出、取回和销毁各自的执行原因。原操作 GET 回读对应状态与结果，工单编号、核验引用、文件路径、申请原因和原始回执继续受保护。普通成员访问摘要返回 `403`、查原操作返回 `404`，撤销及匿名会话返回 `401`。拒绝响应也检查敏感内容。产品代码未改动。
+
+沿用上面的专项命令，测试环境为 Go 1.25.3、Playwright Core 1.66.0 和配套 Chromium Headless Shell（构建 1259）。初次使用本机 Chrome 159 时，`TestDispositionAudit/browser` 在普通成员导航至预期返回 `403` 的页面时抛出 `net::ERR_HTTP_RESPONSE_CODE_FAILURE`。改用配套浏览器后原用例通过，`TestDispositionEvidenceBrowser` 三个子场景及取回、销毁申请、结案用例均通过。完整 `TestAdmissionHTTP` 同批通过，`npm run check` 通过。
+
 ## 生产联验
 
 目标环境的运营授权配置、组织工单及外部交付渠道、实际原卷与 CSI 回收、容量释放和备份保留仍须联验。开发用例的已确认存储结果来自测试回执。容量、备份和外部交接沿用独立状态。

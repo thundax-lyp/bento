@@ -40,10 +40,30 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
 		!strings.Contains(get(operator, page, 200), "Workspace 处置查询") {
 		t.Fatal("门户运营入口可见性错误")
 	}
+	// Each persisted reason is distinct so the audit index must associate it
+	// with the correct operation, without substituting the applicant's reason.
+	const (
+		exitReason      = "departed"
+		retrievalReason = "approved retrieval"
+		destroyReason   = "approved destruction"
+		requestReason   = "requested retirement"
+	)
+	checkRedacted := func(data string, values ...string) {
+		t.Helper()
+		for _, value := range values {
+			if strings.Contains(data, value) {
+				t.Fatalf("处置响应披露了 %q", value)
+			}
+		}
+	}
+	secrets := []string{"private.txt", "claimant-private", "ticket-private", "upstream.test", "receipt-private", requestReason}
+	getDenied := func(client *http.Client, path string, status int) {
+		t.Helper()
+		data := get(client, path, status)
+		checkRedacted(data, secrets...)
+		checkRedacted(data, exitReason, retrievalReason, destroyReason, `"reason"`)
+	}
 	get(member, page, 403)
-	get(member, path, 403)
-	get(revoked, path, 401)
-	get(server.Client(), path, 401)
 	get(operator, "/api/v1/ops/workspaces/unknown/disposition", 404)
 
 	type state struct {
@@ -51,16 +71,12 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
 		LastObservedAt                        *string
 		Binding                               struct{ Status, Volume, Instance, BindingVersion string }
 		Exit, Destruction                     map[string]any
-		Operations                            []struct{ OperationID, Kind, ActorID string }
+		Operations                            []struct{ OperationID, Kind, ActorID, Reason string }
 	}
 	check := func(wantState string) state {
 		t.Helper()
 		data := get(operator, path, 200)
-		for _, secret := range []string{"private.txt", "claimant-private", "ticket-private", "reason-private", "upstream.test", "receipt-private"} {
-			if strings.Contains(data, secret) {
-				t.Fatalf("处置查询披露了 %q", secret)
-			}
-		}
+		checkRedacted(data, secrets...)
 		var result state
 		if err := json.Unmarshal([]byte(data), &result); err != nil ||
 			result.WorkspaceID != workspace || result.MemberID != owner || result.WorkspaceState != wantState {
@@ -88,11 +104,11 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
 	exec(`INSERT INTO workspace_retrieval_operation (workspace_id, exit_operation_id, close_operation_id, volume,
  actor_id, idempotency_key, ticket_id, claimant_verification_ref, relative_path, reason, accepted_at)
  SELECT e.workspace_id, e.operation_id, e.close_operation_id, w.volume, $2, 'retrieval', 'ticket-private',
- 'claimant-private', 'private.txt', 'reason-private', clock_timestamp()
- FROM workspace_member_exit e JOIN default_workspace w USING (workspace_id) WHERE e.workspace_id = $1`, workspace, operatorID)
+ 'claimant-private', 'private.txt', $3, clock_timestamp()
+ FROM workspace_member_exit e JOIN default_workspace w USING (workspace_id) WHERE e.workspace_id = $1`, workspace, operatorID, retrievalReason)
 	exec(`WITH request AS (
  INSERT INTO workspace_destruction_request (workspace_id, applicant_id, reason, idempotency_key)
- SELECT workspace_id, member_id, 'reason-private', 'request' FROM default_workspace WHERE workspace_id = $1
+ SELECT workspace_id, member_id, $3, 'request' FROM default_workspace WHERE workspace_id = $1
  RETURNING request_id
 ), confirmation AS (
  INSERT INTO workspace_destruction_confirmation (request_id, workspace_id, member_id, actor_id, allocation_key,
@@ -102,7 +118,7 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
  FROM request CROSS JOIN default_workspace WHERE workspace_id = $1 RETURNING confirmation_id
 )
  INSERT INTO workspace_destruction_operation (workspace_id, confirmation_id, actor_id, idempotency_key, reason)
- SELECT $1, confirmation_id, $2, 'destroy', 'reason-private' FROM confirmation`, workspace, operatorID)
+ SELECT $1, confirmation_id, $2, 'destroy', $4 FROM confirmation`, workspace, operatorID, requestReason, destroyReason)
 
 	checkDestruction := func(wantState, online, csi string, observed *string) state {
 		t.Helper()
@@ -125,15 +141,23 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
 	exec(`UPDATE workspace_destruction_operation SET storage_receipt =
  jsonb_build_object('CompletedAt', $2::text, 'Source', 'receipt-private') WHERE workspace_id = $1`, workspace, csi)
 	result := checkDestruction("destroyed", "confirmed", "confirmed", &csi)
-	kinds := []string{"exit", "retrieval", "destroy"}
-	if len(result.Operations) != len(kinds) {
+	getDenied(member, path, 403)
+	getDenied(revoked, path, 401)
+	getDenied(server.Client(), path, 401)
+	wantOperations := []struct{ kind, reason string }{
+		{"exit", exitReason},
+		{"retrieval", retrievalReason},
+		{"destroy", destroyReason},
+	}
+	if len(result.Operations) != len(wantOperations) {
 		t.Fatalf("操作列表错误: %+v", result.Operations)
 	}
 	for i, op := range result.Operations {
-		if op.Kind != kinds[i] || op.ActorID != operatorID || op.OperationID == "" {
+		if op.Kind != wantOperations[i].kind || op.Reason != wantOperations[i].reason || op.ActorID != operatorID || op.OperationID == "" {
 			t.Fatalf("原操作索引错误: %+v", op)
 		}
-		data := get(operator, "/api/v1/operations/"+op.OperationID, 200)
+		originalPath := "/api/v1/operations/" + op.OperationID
+		data := get(operator, originalPath, 200)
 		var original map[string]any
 		if err := json.Unmarshal([]byte(data), &original); err != nil ||
 			original["operationId"] != op.OperationID || original["kind"] != op.Kind {
@@ -145,11 +169,10 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
 				t.Fatalf("查询与原操作 %s 的 %s 不一致", op.Kind, key)
 			}
 		}
-		for _, secret := range []string{"private.txt", "claimant-private", "ticket-private", "reason-private", "receipt-private"} {
-			if strings.Contains(data, secret) {
-				t.Fatalf("原操作披露了 %q", secret)
-			}
-		}
-		get(member, "/api/v1/operations/"+op.OperationID, 404)
+		checkRedacted(data, secrets...)
+		checkRedacted(data, exitReason, retrievalReason, destroyReason, `"reason"`)
+		getDenied(member, originalPath, 404)
+		getDenied(revoked, originalPath, 401)
+		getDenied(server.Client(), originalPath, 401)
 	}
 }
