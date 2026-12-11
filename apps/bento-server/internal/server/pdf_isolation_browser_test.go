@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
-	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -17,9 +17,30 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
+
+// Hold the rest of the body after a prefix has been forwarded to DSH.
+type heldPDFBody struct {
+	io.ReadCloser
+	prefix  io.Reader
+	ctx     context.Context
+	release <-chan struct{}
+}
+
+func (b *heldPDFBody) Read(dst []byte) (int, error) {
+	if n, err := b.prefix.Read(dst); err != io.EOF || n != 0 {
+		return n, err
+	}
+	select {
+	case <-b.ctx.Done():
+		return 0, b.ctx.Err()
+	case <-b.release:
+		return b.ReadCloser.Read(dst)
+	}
+}
 
 type pdfRequests struct {
 	upload, lookup, read atomic.Int32
@@ -28,6 +49,8 @@ type pdfRequests struct {
 type pdfIsolationProvider struct {
 	isolationProvider
 	requests              map[string]*pdfRequests
+	quotaRelease          chan struct{}
+	quotaReleaseOnce      sync.Once
 	t                     *testing.T
 	prefix, image, domain string
 	mu                    sync.Mutex
@@ -49,6 +72,7 @@ func (p *pdfIsolationProvider) Ensure(ctx context.Context, a environment.Allocat
 	if _, err := docker("container", "inspect", "--format", "{{.Id}}", container); err != nil {
 		if _, err := docker("run", "--detach", "--pull=never", "--name", container,
 			"--publish", "127.0.0.1::3000", "--volume", "/workspace",
+			"--env", "BENTO_PDF_MAX_BYTES=8388608", "--env", "BENTO_PDF_WORKSPACE_QUOTA_BYTES=33554432",
 			"--env", "BENTO_DSH_PORT=3000", "--env", "DSH_HOME=/tmp/dsh",
 			"--env", "DEEPSEEK_API_KEY=fixture", "--env", "BENTO_DSH_AUTHORITY="+host,
 			"--entrypoint", "sh", p.image, "-ec",
@@ -72,6 +96,15 @@ func (p *pdfIsolationProvider) Ensure(ctx context.Context, a environment.Allocat
 				case "/api/bento/workspace-pdf":
 					if r.Method == http.MethodPost {
 						counts.upload.Add(1)
+						name := r.URL.Query().Get("name")
+						if a.MemberID == "alice" && name == "concurrent-quota.pdf" {
+							wait, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+							defer cancel()
+							r.Body = &heldPDFBody{ReadCloser: r.Body, prefix: io.LimitReader(r.Body, 64<<10), ctx: wait, release: p.quotaRelease}
+						}
+						if a.MemberID == "bob" && name == "during-quota.pdf" {
+							defer p.quotaReleaseOnce.Do(func() { close(p.quotaRelease) })
+						}
 					}
 				case "/api/bento/workspace-pdf/file":
 					counts.lookup.Add(1)
@@ -114,12 +147,13 @@ func TestSavedPDFIsolationBrowser(t *testing.T) {
 	idp := admissionIssuer(t)
 	defer idp.Close()
 	portal := httptest.NewUnstartedServer(nil)
+	portal.EnableHTTP2 = true
 	defer portal.Close()
 	_, port, _ := strings.Cut(portal.Listener.Addr().String(), ":")
 	domain := "ben0103.localhost:" + port
 	host := "portal." + domain
 	provider := &pdfIsolationProvider{t: t, prefix: prefix, image: os.Getenv("BENTO_PDF_ISOLATION_IMAGE"),
-		domain: domain, requests: map[string]*pdfRequests{"alice": {}, "bob": {}}, backends: make(map[string]environment.Binding)}
+		domain: domain, quotaRelease: make(chan struct{}), requests: map[string]*pdfRequests{"alice": {}, "bob": {}}, backends: make(map[string]environment.Binding)}
 	cfg := config.Config{
 		Origin: "https://" + host, PortalHost: host, Issuer: idp.URL, ClientID: "bento", ClientSecret: "test",
 		Members: map[auth.Identity]string{
@@ -143,8 +177,8 @@ func TestSavedPDFIsolationBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string]struct{ uploads, lookups, reads int32 }{
-		"alice": {uploads: 16, lookups: 12, reads: 5},
-		"bob":   {uploads: 2, lookups: 4, reads: 5},
+		"alice": {uploads: 20, lookups: 13, reads: 5},
+		"bob":   {uploads: 4, lookups: 4, reads: 5},
 	}
 	for member, want := range expected {
 		counts := provider.requests[member]

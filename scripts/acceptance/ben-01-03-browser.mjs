@@ -11,6 +11,8 @@ const [portal, issuer] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(process.env.BENTO_TEST_PLAYWRIGHT_MODULE).href);
 const importEndpoint = "/api/bento/workspace-pdf";
 const endpoint = importEndpoint + "/file";
+const fileCap = 8 * 1024 ** 2;
+const quota = 32 * 1024 ** 2;
 const readMethod = "workspaceFiles/readBytes";
 const browser = await chromium.launch({
     executablePath: process.env.BENTO_TEST_CHROMIUM,
@@ -130,7 +132,7 @@ async function readOwnPdf({ page, origin, source, member }) {
 
 async function downloadSavedPdf(account, neighborSource) {
     const { page, source, member } = account;
-    await page.getByText(/256 KiB.*1 MiB.*1 个/).waitFor();
+    await page.getByText(/8192 KiB.*32 MiB.*1 个/).waitFor();
     await locateOwnPdf(account);
     await page.locator("[data-sidebar-right-expand]").click();
     await page.locator('[data-sidebar-right-guide-entry="files"]').click();
@@ -413,16 +415,13 @@ async function verifyPdfMutations(alice, bob) {
     const cap = (await limits(alice)).maxBytes;
     for (let filled = 0, index = 0; filled < remaining; index++) {
         const size = Math.min(remaining - filled, cap);
-        const fixture = pdfFixture("quota");
-        assert.ok(size >= fixture.length);
-        const padded = Buffer.alloc(size, 0x20);
-        fixture.copy(padded);
-        const added = await rawHTTPS(origin, uploadPath("quota-" + index + ".pdf"), { ...pdfPost(padded), cookies });
+        const input = sizedPdf(pdfFixture("quota"), size);
+        const added = await rawHTTPS(origin, uploadPath("quota-" + index + ".pdf"), { ...pdfPost(input), cookies });
         assert.equal(added.status, 201);
         filled += size;
     }
     const full = directorySnapshot(alice).workspace;
-    assert.equal(countedBytes(full), 1024 ** 2);
+    assert.equal(countedBytes(full), quota);
     const overQuota = await rawHTTPS(origin, uploadPath("reuse.pdf"), { ...pdfPost(body), cookies });
     assert.equal(overQuota.status, 507);
     assert.equal(JSON.parse(overQuota.body).code, "workspace_quota_exceeded");
@@ -454,12 +453,123 @@ async function verifyPdfMutations(alice, bob) {
     console.log("PDF delete lost receipt: released", body.length, "bytes; same-byte reimport preserved after stale delete; no staging");
 }
 
+const trailerStart = fixture => fixture.indexOf("trailer\n");
+
+function sizedPdf(fixture, size) {
+    assert.ok(size >= fixture.length);
+    // Preserve the xref offsets and keep the trailer at the end of the file.
+    const trailer = fixture.subarray(trailerStart(fixture));
+    const input = Buffer.alloc(size, 0x20);
+    fixture.copy(input, 0, 0, trailerStart(fixture));
+    trailer.copy(input, size - trailer.length);
+    return input;
+}
+
+async function importLargePdf(account, name, input = sizedPdf(pdfFixture(account.member), fileCap)) {
+    const source = { name, path: "/workspace/" + name, bytes: input.length,
+        sha256: createHash("sha256").update(input).digest("hex") };
+    await uploadPdf(account.page, account.origin, source, input, status => assert.equal(status, 201), check);
+    const saved = directorySnapshot(account).workspace.entries[name];
+    assert.equal(saved.bytes, source.bytes);
+    assert.equal(saved.sha256, source.sha256);
+    console.log(account.member, source.path, source.bytes, "bytes; SHA-256", source.sha256);
+}
+
+async function startBrowserTransfer(account, name, size, interrupt = false, fixture = pdfFixture(name)) {
+    const trailer = trailerStart(fixture);
+    await account.page.evaluate(({ url, size, prefix, suffix, interrupt }) => {
+        const controller = new AbortController();
+        const bytes = new Uint8Array(size).fill(0x20);
+        bytes.set(prefix);
+        bytes.set(suffix, size - suffix.length);
+        const body = interrupt ? new ReadableStream({
+            start(stream) {
+                stream.enqueue(bytes.subarray(0, 64 * 1024));
+            },
+        }) : bytes;
+        window.bentoTestTransfer = {
+            controller,
+            result: fetch(url, {
+                method: "POST", body, duplex: "half", signal: controller.signal,
+                headers: { "Content-Type": "application/pdf" },
+            }).then(async response => ({ status: response.status, code: (await response.json()).code }),
+                error => ({ error: error.name })),
+        };
+    }, { url: uploadPath(name), size, prefix: [...fixture.subarray(0, trailer)],
+        suffix: [...fixture.subarray(trailer)], interrupt });
+}
+
+async function waitForImport(account, expected) {
+    const cookies = await gatewayCookies(account);
+    for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await rawHTTPS(account.origin, importEndpoint + "/limits", { cookies });
+        assert.equal(result.status, 200);
+        if (JSON.parse(result.body).inFlight === expected) return;
+        await delay(50);
+    }
+    assert.fail("Import in-flight state did not become " + expected);
+}
+
+async function verifyConcurrentImports(alice, bob) {
+    const result = () => alice.page.evaluate(() => window.bentoTestTransfer.result);
+    const before = directorySnapshot(alice).workspace;
+    const bobBefore = directorySnapshot(bob).workspace;
+    await startBrowserTransfer(alice, "oversize.pdf", fileCap + 1);
+    assert.deepEqual(await result(), { status: 413, code: "file_too_large" });
+    await startBrowserTransfer(alice, "concurrent-quota.pdf", fileCap);
+    try {
+        await waitForImport(alice, true);
+        assert.equal(Object.hasOwn(directorySnapshot(alice).workspace.entries, "concurrent-quota.pdf"), false);
+        await importLargePdf(bob, "during-quota.pdf");
+        assert.deepEqual(await result(), { status: 507, code: "workspace_quota_exceeded" });
+    } finally {
+        await alice.page.evaluate(() => window.bentoTestTransfer.controller.abort());
+    }
+    await limits(alice);
+    assert.deepEqual(directorySnapshot(alice).workspace.entries, before.entries);
+    console.log("Alice rejected at", fileCap + 1, "bytes and at quota; usage remained", countedBytes(before));
+
+    await observePdf(alice, "quota-0.pdf");
+    await deletePdf(alice.page);
+    await mutationStatus(alice.page, "已删除 /workspace/quota-0.pdf");
+    const afterDelete = directorySnapshot(alice).workspace;
+    assert.equal(countedBytes(afterDelete), countedBytes(before) - fileCap);
+    const fixture = pdfFixture("interrupted");
+    await startBrowserTransfer(alice, "interrupted.pdf", fileCap, true, fixture);
+    try {
+        await waitForImport(alice, true);
+        await importLargePdf(bob, "during-interruption.pdf");
+        await waitForImport(alice, true);
+        assert.equal(Object.hasOwn(directorySnapshot(alice).workspace.entries, "interrupted.pdf"), false);
+    } finally {
+        await alice.page.evaluate(() => window.bentoTestTransfer.controller.abort());
+    }
+    assert.deepEqual(await result(), { error: "AbortError" });
+    await waitForImport(alice, false);
+    assert.deepEqual(directorySnapshot(alice).workspace.entries, afterDelete.entries);
+    const absent = await rawHTTPS(alice.origin, lookup("interrupted.pdf"), { cookies: await gatewayCookies(alice) });
+    assert.equal(absent.status, 404);
+    await importLargePdf(alice, "interrupted.pdf", sizedPdf(fixture, fileCap));
+    const finalAlice = directorySnapshot(alice).workspace;
+    const finalBob = directorySnapshot(bob).workspace;
+    assert.deepEqual(finalAlice.entries, { ...afterDelete.entries, "interrupted.pdf": finalAlice.entries["interrupted.pdf"] });
+    assert.deepEqual(finalBob.entries, { ...bobBefore.entries, "during-quota.pdf": finalBob.entries["during-quota.pdf"],
+        "during-interruption.pdf": finalBob.entries["during-interruption.pdf"] });
+    assert.equal(countedBytes(finalAlice), countedBytes(before));
+    assert.equal(countedBytes(finalBob) - countedBytes(bobBefore), 2 * fileCap);
+    console.log("Interruption: HTTP 404, no staging; reimport 201. Final Alice and Bob Workspace bytes:",
+        countedBytes(finalAlice), countedBytes(finalBob));
+}
+
 try {
     const firstAlice = await enter("alice");
     const firstBob = await enter("bob");
     const saved = [firstAlice, firstBob];
     const original = saved.map(account => directorySnapshot(account).workspace);
     const originalLimits = await Promise.all(saved.map(limits));
+    for (const value of originalLimits) {
+        assert.deepEqual(value, { maxBytes: fileCap, workspaceQuotaBytes: quota, maxInFlight: 1, inFlight: false });
+    }
     for (const [index, { source }] of saved.entries()) {
         const entry = original[index].entries[source.name];
         assert.equal(entry?.bytes, source.bytes);
@@ -499,6 +609,7 @@ try {
     }
     console.log("Both members imported and read a new PDF in native DSH after denials; on-disk SHA-256 matched");
     await verifyPdfMutations(alice, bob);
+    await verifyConcurrentImports(alice, bob);
 } catch (error) {
     // Navigation failures may contain ticket-bearing URLs.
     console.error(error.name, error.stack?.split("\n").filter(line => /^\s+at /.test(line)).join("\n"));
