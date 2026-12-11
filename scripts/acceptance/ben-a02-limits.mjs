@@ -4,10 +4,16 @@ import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [workspaceMount, evidencePath, playwrightModule] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const joint = args[0] === "--kubernetes";
+if (joint) args.shift();
+const [workspaceMount, evidencePath, playwrightModule] = args;
 if (!workspaceMount || !evidencePath || workspaceMount === "--help") {
     console.log(
         "Usage: BENTO_A02_DSH_URL=<native-launch-url> node scripts/acceptance/ben-a02-limits.mjs <empty-workspace-mount> <new-evidence.json> [playwright-module]",
+    );
+    console.log(
+        "Usage: node scripts/acceptance/ben-a02-limits.mjs --kubernetes <observer-config.json> <new-evidence.json> <playwright-module>",
     );
     process.exit(workspaceMount === "--help" ? 0 : 2);
 }
@@ -15,6 +21,7 @@ if (!workspaceMount || !evidencePath || workspaceMount === "--help") {
 const evidence = { scenario: "BEN-05-06", result: "failed", checks: [] };
 let output;
 let browser;
+let kubernetes;
 let stage = "configuration";
 function check(condition, message) {
     if (!condition)
@@ -23,7 +30,12 @@ function check(condition, message) {
 function expectedBytes(name, fallback) {
     const raw = process.env[name] || String(fallback);
     const value = Number(raw);
-    check(/^[1-9][0-9]*$/.test(raw) && Number.isSafeInteger(value) && value < Number.MAX_SAFE_INTEGER, `${name} must be a positive byte count`);
+    check(
+        /^[1-9][0-9]*$/.test(raw) &&
+            Number.isSafeInteger(value) &&
+            value < Number.MAX_SAFE_INTEGER,
+        `${name} must be a positive byte count`,
+    );
     return value;
 }
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -57,28 +69,40 @@ function pdf(size, label) {
 
 try {
     output = await open(evidencePath, "wx", 0o600);
-    const workspace = await realpath(workspaceMount);
-    check(
-        (await readdir(workspace)).length === 0,
-        "Use an empty, isolated Workspace mount",
-    );
-    const launch = new URL(process.env.BENTO_A02_DSH_URL);
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(launch.hostname);
-    check(
-        (launch.protocol === "https:" ||
-            (local && launch.protocol === "http:")) &&
-            launch.pathname === "/" &&
-            launch.searchParams.has("token") &&
-            !launch.username &&
-            !launch.password,
-        "Use an authorized native DSH launch URL",
-    );
+    kubernetes = joint
+        ? await (
+              await import("./ben-a02-limits-kubernetes.mjs")
+          ).kubernetesLimitsConfig(workspaceMount)
+        : undefined;
+    check(!joint || playwrightModule, "Kubernetes mode requires Playwright");
+    const workspace = joint ? undefined : await realpath(workspaceMount);
+    if (!joint)
+        check(
+            (await readdir(workspace)).length === 0,
+            "Use an empty, isolated Workspace mount",
+        );
+    const launch = joint ? undefined : new URL(process.env.BENTO_A02_DSH_URL);
+    if (!joint) {
+        const local = ["127.0.0.1", "localhost", "[::1]"].includes(
+            launch.hostname,
+        );
+        check(
+            (launch.protocol === "https:" ||
+                (local && launch.protocol === "http:")) &&
+                launch.pathname === "/" &&
+                launch.searchParams.has("token") &&
+                !launch.username &&
+                !launch.password,
+            "Use an authorized native DSH launch URL",
+        );
+    }
     let cookie;
+    let connected;
     let page;
     if (playwrightModule) {
         stage = "native DSH Web login and Workspace selection";
         check(
-            launch.protocol === "https:",
+            joint || launch.protocol === "https:",
             "Use HTTPS for browser verification",
         );
         const { chromium } = await import(
@@ -87,17 +111,33 @@ try {
         const certificatePin = process.env.BENTO_A02_CHROMIUM_SPKI;
         browser = await chromium.launch({
             executablePath: process.env.BENTO_A02_CHROMIUM_PATH,
-            args: certificatePin
-                ? ["--ignore-certificate-errors-spki-list=" + certificatePin]
-                : [],
+            proxy: kubernetes?.proxy,
+            args: [
+                ...(certificatePin
+                    ? [
+                          "--ignore-certificate-errors-spki-list=" +
+                              certificatePin,
+                      ]
+                    : []),
+            ],
         });
         evidence.browser = { version: browser.version() };
-        const context = await browser.newContext({ locale: "en-US" });
+        const context = await browser.newContext({
+            locale: "en-US",
+            ignoreHTTPSErrors: joint,
+        });
         page = await context.newPage();
         page.setDefaultTimeout(15_000);
-        stage = "native DSH Web login";
-        await page.goto(launch.href);
-        await page.waitForURL(launch.origin + "/");
+        stage = joint
+            ? "portal OIDC, Gateway and Kubernetes binding"
+            : "native DSH Web login";
+        if (joint) {
+            connected = await kubernetes.enter(context, page);
+            evidence.kubernetes = connected.binding;
+        } else {
+            await page.goto(launch.href);
+            await page.waitForURL(launch.origin + "/");
+        }
         const preview = page.getByRole("button", {
             name: "Continue",
             exact: true,
@@ -113,17 +153,24 @@ try {
             name: "导入 PDF",
             exact: true,
         });
-        const defaultWorkspace = page.getByText("Default workspace", {
-            exact: true,
-        }).first();
+        const defaultWorkspace = page
+            .getByText("Default workspace", {
+                exact: true,
+            })
+            .first();
         await importButton.or(defaultWorkspace).first().waitFor();
         if (!(await importButton.isVisible())) await defaultWorkspace.click();
         await importButton.waitFor();
-        cookie = (await context.cookies(launch.origin))
-            .filter(({ name }) => name.startsWith("dsh-auth-"))
-            .map(({ name, value }) => name + "=" + value)
-            .join("; ");
-        check(cookie, "Native login did not establish a DSH browser session");
+        if (!joint) {
+            cookie = (await context.cookies(launch.origin))
+                .filter(({ name }) => name.startsWith("dsh-auth-"))
+                .map(({ name, value }) => name + "=" + value)
+                .join("; ");
+            check(
+                cookie,
+                "Native login did not establish a DSH browser session",
+            );
+        }
     } else {
         const session = await fetch(launch, {
             redirect: "manual",
@@ -140,24 +187,53 @@ try {
         );
         await session.body?.cancel();
     }
-    const endpoint = launch.origin + "/api/bento/workspace-pdf";
-    const get = () =>
-        fetch(endpoint + "/limits", {
-            headers: { Cookie: cookie, Connection: "close" },
-            signal: AbortSignal.timeout(10000),
-        });
-    const post = (name, body) =>
-        fetch(endpoint + "?" + new URLSearchParams({ name }), {
-            method: "POST",
-            headers: {
-                Cookie: cookie,
-                Connection: "close",
-                "Content-Type": "application/pdf",
+    const endpoint =
+        (connected?.origin ?? launch.origin) + "/api/bento/workspace-pdf";
+    async function browserRequest(url, bytes) {
+        const result = await page.evaluate(
+            async ({ url, base64 }) => {
+                const response = await fetch(
+                    url,
+                    base64 === null
+                        ? {}
+                        : {
+                              method: "POST",
+                              headers: { "Content-Type": "application/pdf" },
+                              body: Uint8Array.from(atob(base64), (char) =>
+                                  char.charCodeAt(0),
+                              ),
+                          },
+                );
+                return { status: response.status, text: await response.text() };
             },
-            body,
-            duplex: "half",
-            signal: AbortSignal.timeout(10000),
-        });
+            { url, base64: bytes?.toString("base64") ?? null },
+        );
+        return new Response(result.text, { status: result.status });
+    }
+    const get = () =>
+        joint
+            ? browserRequest(endpoint + "/limits")
+            : fetch(endpoint + "/limits", {
+                  headers: { Cookie: cookie, Connection: "close" },
+                  signal: AbortSignal.timeout(10000),
+              });
+    const post = (name, body) =>
+        joint
+            ? browserRequest(
+                  endpoint + "?" + new URLSearchParams({ name }),
+                  body,
+              )
+            : fetch(endpoint + "?" + new URLSearchParams({ name }), {
+                  method: "POST",
+                  headers: {
+                      Cookie: cookie,
+                      Connection: "close",
+                      "Content-Type": "application/pdf",
+                  },
+                  body,
+                  duplex: "half",
+                  signal: AbortSignal.timeout(10000),
+              });
     async function rejected(response, status, code) {
         check(
             response.status === status && (await response.json()).code === code,
@@ -197,6 +273,7 @@ try {
             .waitFor();
     }
     async function inventory(directory = workspace, prefix = "") {
+        if (joint) return connected.inventory();
         const entries = await readdir(directory, { withFileTypes: true });
         const records = [];
         for (const entry of entries.sort((a, b) =>
@@ -248,8 +325,16 @@ try {
     check(limitsResponse.ok, "Could not read the server limits");
     const limits = await limitsResponse.json();
     check(
-        limits.maxBytes === expectedBytes("BENTO_A02_EXPECT_PDF_MAX_BYTES", 256 * 1024) &&
-            limits.workspaceQuotaBytes === expectedBytes("BENTO_A02_EXPECT_PDF_WORKSPACE_QUOTA_BYTES", 1024 * 1024) &&
+        limits.maxBytes ===
+            expectedBytes(
+                "BENTO_A02_EXPECT_PDF_MAX_BYTES",
+                (joint ? 512 : 256) * 1024,
+            ) &&
+            limits.workspaceQuotaBytes ===
+                expectedBytes(
+                    "BENTO_A02_EXPECT_PDF_WORKSPACE_QUOTA_BYTES",
+                    (joint ? 2 : 1) * 1024 * 1024,
+                ) &&
             limits.maxInFlight === 1,
         "Effective PDF limits differ from the acceptance configuration",
     );
@@ -305,44 +390,55 @@ try {
             maximum,
         );
     }
+    const beforeServerRejection = await inventory();
     await rejected(
         await post("over-file.pdf", oversized),
         413,
         "file_too_large",
     );
 
-    stage = "second import while the first body is paused";
-    let controller;
-    const body = new ReadableStream({
-        start(value) {
-            controller = value;
-            value.enqueue(small.subarray(0, 64));
-        },
-    });
-    const first = post("held.pdf", body);
-    first.catch(() => {});
-    try {
-        let inFlight = false;
-        for (let attempt = 0; attempt < 40; attempt += 1) {
-            const response = await get();
-            if (response.ok && (await response.json()).inFlight) {
-                inFlight = true;
-                break;
+    check(
+        JSON.stringify(await inventory()) ===
+            JSON.stringify(beforeServerRejection),
+        "Server size rejection changed the Workspace",
+    );
+    if (!joint) {
+        stage = "second import while the first body is paused";
+        let controller;
+        const body = new ReadableStream({
+            start(value) {
+                controller = value;
+                value.enqueue(small.subarray(0, 64));
+            },
+        });
+        const first = post("held.pdf", body);
+        first.catch(() => {});
+        try {
+            let inFlight = false;
+            for (let attempt = 0; attempt < 40; attempt += 1) {
+                const response = await get();
+                if (response.ok && (await response.json()).inFlight) {
+                    inFlight = true;
+                    break;
+                }
+                await delay(50);
             }
-            await delay(50);
+            check(
+                inFlight,
+                "The first request did not reach the in-flight state",
+            );
+            evidence.inFlight = { whileBodyPaused: true };
+            await rejected(
+                await post("second.pdf", small),
+                409,
+                "import_in_progress",
+            );
+        } finally {
+            controller.enqueue(small.subarray(64));
+            controller.close();
         }
-        check(inFlight, "The first request did not reach the in-flight state");
-        evidence.inFlight = { whileBodyPaused: true };
-        await rejected(
-            await post("second.pdf", small),
-            409,
-            "import_in_progress",
-        );
-    } finally {
-        controller.enqueue(small.subarray(64));
-        controller.close();
+        await accepted(await first, "held.pdf", small);
     }
-    await accepted(await first, "held.pdf", small);
     stage = "same-name conflict and retry with renamed PDF";
     const different = pdf(594, "different content");
     if (page) {
@@ -387,14 +483,25 @@ try {
     }
 
     stage = "near-quota rejection and file inventory";
-    let remaining = limits.workspaceQuotaBytes -
-        [...written.values()].reduce((total, bytes) => total + bytes.length, 0) - 1;
-    check(remaining >= small.length, "Test quota must leave room for the quota fixture after the earlier cases");
+    let remaining =
+        limits.workspaceQuotaBytes -
+        [...written.values()].reduce(
+            (total, bytes) => total + bytes.length,
+            0,
+        ) -
+        1;
+    check(
+        remaining >= small.length,
+        "Test quota must leave room for the quota fixture after the earlier cases",
+    );
     for (let index = 1; remaining > 0; index++) {
         let size = Math.min(remaining, limits.maxBytes);
         if (remaining > size && remaining - size < small.length)
             size = remaining - small.length;
-        check(size >= small.length, "Test file limit must accommodate the quota fixture");
+        check(
+            size >= small.length,
+            "Test file limit must accommodate the quota fixture",
+        );
         const name = `fill-${index}.pdf`;
         const fixture = pdf(size, "quota fill");
         await accepted(await post(name, fixture), name, fixture);
@@ -442,6 +549,7 @@ try {
         "Final Workspace usage is incorrect",
     );
     await assertIdle();
+    evidence.inFlight ??= {};
     evidence.inFlight.afterCompletion = false;
     evidence.usage = {
         bytes: used,
@@ -450,9 +558,16 @@ try {
         staging: 0,
     };
     evidence.quotaRejection = { beforeBytes: used, afterBytes: used };
+    if (joint) {
+        stage = "final Kubernetes binding";
+        await connected.verifyBinding();
+        evidence.kubernetes.bindingUnchanged = true;
+    }
     evidence.result = "passed";
     console.log(
-        "PDF limits passed: boundary, over-size, in-flight, name conflict, and quota.",
+        joint
+            ? "Kubernetes PDF limits passed: boundary, over-size, name conflict, and quota."
+            : "PDF limits passed: boundary, over-size, in-flight, name conflict, and quota.",
     );
 } catch (error) {
     evidence.failure = {
@@ -465,6 +580,7 @@ try {
     process.exitCode = 1;
 } finally {
     await browser?.close();
+    kubernetes?.close();
     if (output) {
         await output.writeFile(JSON.stringify(evidence, null, 2) + "\n");
         await output.close();
