@@ -2,6 +2,10 @@
 
 HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实际使用的 Provider、凭证与数据范围保留。记录尚未将每轮运行绑定至精确源码提交。
 
+## BEN-A03 原卷取回后销毁
+
+独立隔离通过。Bento B 在同一浏览器运行中确认退出释放、原 PVC 单文件授权、HTTPS 领取字节与摘要、取回 Job 清理、销毁锁后的新取回、原请求重投和再次领取拒绝。运营查询保留成功及拒绝的领取结果，随后实测删除同一 PVC、PV 和 CSI 后端在线数据。冒领与超期拒绝由下列独立测试覆盖。正式目标环境、核准组织渠道和真实外部交接仍受阻。 [联合实测](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#ben-a03-原卷取回后销毁联验)
+
 ## BEN-A03 原 PVC 取回与 HTTPS 领取联验
 
 2026-12-11 在 Bento C 的独占环境执行。初始基线为 `229647aebca74f2f9f8c4e3eca0f351e8d887916`，实测基线快进至含 #99 的 `0d91eebff92b08e408b4fb09d040cdc132321a5c`，加上本记录随附的验收测试差异。版本为 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Go 1.25.3、Node.js 22.23.2 和 kubectl v1.36.1。K3s API 和数据库仅映射本机回环地址，取回使用专用 ServiceAccount。

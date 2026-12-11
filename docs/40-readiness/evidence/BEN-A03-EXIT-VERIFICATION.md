@@ -2,6 +2,10 @@
 
 本记录覆盖 BEN-A03 中的 BEN-09-03 正常退出。两名成员和一名运营人员使用独立的测试身份，接入隔离 HTTPS、PostgreSQL、Kubernetes Provider 和原生 DSH。
 
+## 原卷取回后销毁
+
+独立隔离通过。同一退出操作的写入权回收证据、运营取回及领取审计、销毁锁拒绝和原卷在线删除已在同一浏览器运行中串联核对。目标环境、物理容量核算、备份和真实外部交接仍受阻。 [联合实测](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#ben-a03-原卷取回后销毁联验)
+
 ## 版本与验证条件
 
 下文指定运行的被测 Bento 源码提交为 [`7b45cf1d78c9`](https://github.com/thundax-lyp/bento/commit/7b45cf1d78c9c43b02dca2e738331871a5805f97)。该次浏览器运行的采集窗口为 2026-12-10 03:51:04.498–03:52:42.859 UTC。其他轮次按各自记录。
