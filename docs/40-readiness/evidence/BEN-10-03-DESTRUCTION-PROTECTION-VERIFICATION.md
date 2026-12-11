@@ -46,3 +46,17 @@ HTTP 用例运行实际 Server 路由与 Workspace 工作器，使用签名测�
 ## 目标环境缺口
 
 核准环境仍需验证目标拓扑下活动写入、停止结果未知与取回竞争的完整窗口。此次使用单节点 HostPath CSI 和测试负载，覆盖销毁锁与实际删除门槛。在线处置回执、独立容量计量与备份见 [BEN-10-01 证据](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)。
+
+## B checkout 浏览器回归
+
+2026-12-11，在 `bento-b` 使用独占 PostgreSQL 17.12、Playwright Chromium Headless 160.0.8195.19、签名测试 OIDC、实际 Bento HTTPS 门户和 Gateway。基线 `a9d81a8f7f113c439b462d2ae439260a1313faf5` 在旧销毁断言处失败，实得 `202`，预期 `409`。候选在新数据库执行同一入口通过。
+
+```sh
+BENTO_AUTH_TEST_DATABASE_URL="$test_dsn" \
+  BENTO_TEST_PLAYWRIGHT_MODULE="$playwright_core_index" \
+  go -C apps/bento-server test -count=1 -v ./internal/server -run '^TestWorkspaceExitBrowser$'
+```
+
+浏览器用独立成员开通 Workspace 并提交销毁申请。普通成员提交销毁返回 `403`，模拟原卷绑定变化时运营提交返回 `409`，两次均从处置摘要回读确认无销毁锁。恢复匹配绑定后，写入权未知时返回 `202`，同键重投的 `Location` 和操作 ID 一致，原操作和处置摘要都返回 `destruction_locked`、`onlineDeletion: pending_confirmation` 与 `pendingChecks: ["write_release"]`。退出操作仍待确认且写入权未释放。运营取回返回 `409`，经运营恢复成员、重新登录后重开仍返回 `409`。
+
+实际持久销毁工作器推进了该操作的重试时间，PostgreSQL 回读确认同一操作没有固定删除目标、没有在线删除回执，替身 Provider 的删除调用为零。写入权未知和卷绑定变化由测试夹具产生。真实旧写入端和原卷删除由上节 Kubernetes 卷验证覆盖。见[浏览器脚本](../../../scripts/acceptance/operations-exit.mjs)与[测试入口](../../../apps/bento-server/internal/server/exit_browser_test.go)。
