@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,11 +19,23 @@ const destructionRequestsPath = "/api/v1/workspaces/{workspaceId}/destruction-re
 var errDestructionRequestConflict = errors.New("destruction request key already used with a different reason")
 
 type destructionRequest struct {
-	ID          string    `json:"requestId"`
-	WorkspaceID string    `json:"workspaceId"`
-	Reason      string    `json:"reason"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID          string                        `json:"requestId"`
+	WorkspaceID string                        `json:"workspaceId"`
+	Reason      string                        `json:"reason"`
+	Status      string                        `json:"status"`
+	CreatedAt   time.Time                     `json:"createdAt"`
+	Disposition *destructionRequestConclusion `json:"disposition,omitempty"`
+}
+
+// Keep the applicant view restricted to the outcome and the independently
+// verified deletion states. Operator audit metadata is projected elsewhere.
+type destructionRequestConclusion struct {
+	OperationID        string `json:"operationId"`
+	Status             string `json:"status"`
+	OnlineDeletion     string `json:"onlineDeletion"`
+	StorageReclamation string `json:"storageReclamation"`
+	CapacityRecovery   string `json:"capacityRecovery"`
+	BackupState        string `json:"backupState"`
 }
 
 func (s Service) submitDestructionRequest(ctx context.Context, member, workspace, key, reason string) (destructionRequest, error) {
@@ -58,10 +71,34 @@ func (s Service) submitDestructionRequest(ctx context.Context, member, workspace
 
 func (s Service) getDestructionRequest(ctx context.Context, member, workspace, id string) (destructionRequest, error) {
 	result := destructionRequest{ID: id, WorkspaceID: workspace, Status: "submitted"}
-	err := s.DB.QueryRowContext(ctx, `SELECT reason, created_at FROM workspace_destruction_request
- WHERE workspace_id = $1 AND request_id = $2 AND (applicant_id = $3 OR $4)`,
-		workspace, id, member, s.isOperator(ctx, member)).Scan(&result.Reason, &result.CreatedAt)
-	return result, err
+	operator := s.isOperator(ctx, member)
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	var operationID sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT r.reason, r.created_at, o.operation_id
+ FROM workspace_destruction_request r
+ LEFT JOIN (workspace_destruction_confirmation c JOIN workspace_destruction_operation o USING (confirmation_id))
+ ON c.request_id = r.request_id AND o.workspace_id = r.workspace_id
+ WHERE r.workspace_id = $1 AND r.request_id = $2 AND (r.applicant_id = $3 OR $4)`,
+		workspace, id, member, operator).Scan(&result.Reason, &result.CreatedAt, &operationID)
+	if err != nil {
+		return result, err
+	}
+	if operationID.Valid {
+		conclusion, err := readDestruction(ctx, tx, operationID.String)
+		if err != nil {
+			return result, err
+		}
+		result.Disposition = &destructionRequestConclusion{
+			OperationID: conclusion.ID, Status: conclusion.Status, OnlineDeletion: conclusion.OnlineDeletion,
+			StorageReclamation: conclusion.StorageReclamation, CapacityRecovery: conclusion.CapacityRecovery,
+			BackupState: conclusion.BackupState,
+		}
+	}
+	return result, tx.Commit()
 }
 
 func (s Service) destructionRequestHandler(member func(*http.Request) (string, bool)) http.Handler {

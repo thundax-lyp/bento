@@ -12,6 +12,12 @@
     <p id="confirmation-status" role="status"></p>
     <ul id="confirmations"></ul>
   </section>
+  <form id="ticket-query">
+    <label>工单编号 <input name="ticket" required maxlength="1024"></label>
+    <button>查找原取回操作</button>
+  </form>
+  <p id="ticket-status" role="status"></p>
+  <ul id="ticket-matches"></ul>
   <form id="query">
     <label>Workspace ID <input name="workspace" required></label>
     <button>查询</button>
@@ -198,6 +204,30 @@ function showOperations() {
       item.append(" ", read);
     }
     if (op.actorId) item.append(" · 操作者 " + op.actorId);
+    if (op.acceptedAt) item.append(" · 受理 " + op.acceptedAt);
+    if (op.reason) item.append(" · 原因 " + op.reason);
+    if (op.exitOperationId) {
+      const exit = document.createElement("a");
+      exit.href = operationPath(op.exitOperationId);
+      exit.textContent = "关联退出 " + op.exitOperationId;
+      item.append(" · ", exit);
+    }
+    if (op.authorization) {
+      const authorization = op.authorization;
+      const request = document.createElement("a");
+      request.href = "/api/v1/workspaces/" + encodeURIComponent(workspace.workspaceId) +
+        "/destruction-requests/" + encodeURIComponent(authorization.requestId);
+      request.textContent = "销毁申请 " + authorization.requestId;
+      item.append(" · ", request, " · 授权人 " + authorization.actorId +
+        " · 授权时间 " + authorization.authorizedAt + " · 范围 " + authorization.scope +
+        " · 备份规则 " + authorization.backupPolicy);
+    }
+    for (const claim of op.claims ?? []) {
+      const audit = document.createElement("a");
+      audit.href = claimPath(op.operationId) + "/" + encodeURIComponent(claim.claimId);
+      audit.textContent = "领取 " + claim.claimId + " · " + (claimOutcomes[claim.outcome] ?? "待确认");
+      item.append(" · ", audit);
+    }
     operations.append(item);
   }
   if (!workspace.operations.length) {
@@ -206,6 +236,45 @@ function showOperations() {
     operations.append(item);
   }
 }
+const ticketQuery = document.querySelector("#ticket-query");
+const ticketStatus = document.querySelector("#ticket-status");
+const ticketMatches = document.querySelector("#ticket-matches");
+ticketQuery.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const ticket = ticketQuery.elements.ticket.value.trim();
+  if (!ticket || busy) return;
+  setBusy(true);
+  ticketMatches.replaceChildren();
+  ticketStatus.textContent = "查询中";
+  try {
+    const response = await operatorFetch("/api/v1/ops/disposition-tickets", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ticketId: ticket}),
+    });
+    if (!response.ok) throw Error();
+    const matches = await response.json();
+    for (const match of matches) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = operationPath(match.operationId);
+      link.textContent = match.operationId;
+      const open = document.createElement("button");
+      open.textContent = match.workspaceId;
+      open.onclick = () => {
+        query.elements.workspace.value = match.workspaceId;
+        query.requestSubmit();
+      };
+      item.append(open, " · ", link);
+      ticketMatches.append(item);
+    }
+    ticketStatus.textContent = matches.length ? "工单查询完成" : "无对应取回操作";
+  } catch {
+    ticketStatus.textContent = "工单查询失败，请重试";
+  } finally {
+    setBusy(false);
+  }
+});
 query.addEventListener("submit", async (event) => {
   event.preventDefault();
   const id = new FormData(query).get("workspace").trim();
@@ -236,6 +305,7 @@ query.addEventListener("submit", async (event) => {
 function setBusy(value) {
   busy = value;
   button.disabled = value;
+  ticketQuery.querySelector("button").disabled = value;
   for (const control of [...exitForm.elements, retryExit, readExit]) {
     control.disabled = value;
   }
@@ -323,6 +393,7 @@ async function submitExit(attempt) {
     exitDetails.replaceChildren();
     field("原操作 ID", operationId, exitDetails);
     await refreshExit();
+    await refreshDisposition();
   } catch {
     exitStatus.textContent = "退出提交结果待确认，可重试原请求";
   } finally {
@@ -530,6 +601,7 @@ async function submitRetrieval() {
     retrievalForm.reset();
     claimForm.elements.ticketId.value = pending.body.ticketId;
     claimForm.elements.claimantVerificationRef.value = pending.body.claimantVerificationRef;
+    await refreshDisposition();
     await refreshRetrieval();
   } catch {
     retrievalStatus.textContent = "取回提交结果待确认，可重试原请求";
