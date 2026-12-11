@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 
 import { fixtureBrowser } from './ben-a03-fixture.mjs';
 import { runDispositionExit, runOperationsExit } from './ben-a03-exit.mjs';
+import { runRejoin } from './ben-09-05-rejoin.mjs';
 import { runLifecycle } from './ben-a02-lifecycle.mjs';
 
 const execute = promisify(execFile);
@@ -163,6 +164,7 @@ try {
     await writeFile(evidencePath, JSON.stringify(evidence), { flag: 'wx', mode: 0o600 });
     reserved = true;
     const config = JSON.parse(await readFile(configPath, 'utf8'));
+    if (operationsExit && config.operationsExit?.rejoin) evidence.scenario = 'BEN-09-05';
     if (operationsExit && config.operationsExit?.destruction === true) {
         check(!config.operationsExit.dispositionAudit, 'Select one BEN-A03/BEN-A04 acceptance path');
         evidence.scenario = 'BEN-A03 / BEN-10-01';
@@ -461,7 +463,9 @@ try {
     }
 
     if (operationsExit) {
-        const runExit = config.operationsExit?.dispositionAudit ? runDispositionExit : runOperationsExit;
+        let runExit = runOperationsExit;
+        if (config.operationsExit?.dispositionAudit) runExit = runDispositionExit;
+        if (config.operationsExit?.rejoin) runExit = runRejoin;
         await runExit({ config, portal, route, operationPattern, environment, login, openWorkspace,
             step, status, check, until, timeout, observeBinding });
     } else if (lifecycle) {

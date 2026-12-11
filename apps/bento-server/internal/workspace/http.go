@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -109,6 +110,16 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 			return
 		}
 		r, err := s.load(ctx, id)
+		if err == nil && op == "" && r.destructionLocked {
+			// The old binding stays locked. A restored member sees the first-open
+			// action only when the same conditions as the allocation transaction hold.
+			var replace bool
+			err = s.DB.QueryRowContext(ctx, `SELECT `+replaceDestroyedWorkspace+`
+ FROM default_workspace w WHERE w.workspace_id = $1`, r.WorkspaceID).Scan(&replace)
+			if err == nil && replace {
+				err = sql.ErrNoRows
+			}
+		}
 		var body any
 		switch {
 		case err != nil && !missing(err):

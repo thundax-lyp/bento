@@ -13,6 +13,11 @@ import (
 
 var errReopenConflict = errors.New("workspace has no matching release or already has a write reservation")
 
+const replaceDestroyedWorkspace = `EXISTS (
+ SELECT 1 FROM workspace_destruction_operation d JOIN workspace_member_exit e USING (workspace_id)
+ WHERE d.workspace_id = w.workspace_id AND d.online_deleted_at IS NOT NULL
+ AND e.resumed_at IS NULL AND e.restored_at IS NOT NULL)`
+
 func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ...string) (operation, error) {
 	op := operation{Kind: "open", Status: "pending_confirmation"}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -38,10 +43,7 @@ func (s Service) acceptOpen(ctx context.Context, member, key string, sessions ..
 
 	// Preserve the original owner and every foreign-keyed operation on the retired row.
 	if _, err := tx.ExecContext(ctx, `UPDATE default_workspace w SET archived = true
- WHERE member_id = $1 AND NOT archived AND EXISTS (
- SELECT 1 FROM workspace_destruction_operation d JOIN workspace_member_exit e USING (workspace_id)
- WHERE d.workspace_id = w.workspace_id AND d.online_deleted_at IS NOT NULL
- AND e.resumed_at IS NULL AND e.restored_at IS NOT NULL)`, member); err != nil {
+ WHERE member_id = $1 AND NOT archived AND `+replaceDestroyedWorkspace, member); err != nil {
 		return op, err
 	}
 	a := environment.Allocation{MemberID: member, Template: s.Template}

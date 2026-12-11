@@ -345,11 +345,22 @@ func TestAdmissionHTTP(t *testing.T) {
 			}
 			rejoined = login(fresh, candidate, 200)
 			request(newMember, "GET", base, nil, nil, 401)
+			locked := request(rejoined, "GET", base, nil, nil, 200)
+			if !bytes.Contains(locked, []byte(`"workspaceState":"destruction_locked"`)) {
+				t.Fatalf("pending deletion must still lock the original Workspace: %s", locked)
+			}
 			request(rejoined, "POST", base+"/open", openHeaders, nil, 409)
 			if len(p.snapshot()) != 1 {
 				t.Fatal("a second allocation reached the Provider during destruction")
 			}
 		})
+		summary := request(rejoined, "GET", base, nil, nil, 200)
+		if !bytes.Contains(summary, []byte(`"workspaceState":"uninitialized"`)) ||
+			!bytes.Contains(summary, []byte(`"environmentState":"absent"`)) ||
+			bytes.Contains(summary, []byte(allocations[0].WorkspaceID)) || len(p.snapshot()) != 1 {
+			t.Fatalf("confirmed deletion must expose first open without allocating on GET: %s", summary)
+		}
+		request(rejoined, "POST", server.URL+"/api/v1/workspaces/"+allocations[0].WorkspaceID+"/access", headers, nil, 404)
 		request(rejoined, "POST", base+"/open", openHeaders, nil, 202)
 		request(rejoined, "POST", base+"/open", openHeaders, nil, 202)
 		request(rejoined, "GET", base, nil, nil, 200)

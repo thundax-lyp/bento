@@ -95,6 +95,7 @@ PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`�
 - 同一申请人对同一 Workspace 重投相同键和原因，复用原申请及 `Location`。同键更改原因返回 `409`。他人目标与不存在的目标均返回 `404`。GET 同时核对路径内的 Workspace 和申请 ID，并根据申请人或运营权限授权。
 
 - 销毁确认使用可信运营会话。请求中的 `requestId` 和 `memberId` 必须匹配目标 Workspace 的成员申请与当前归属。`scope` 取 `workspace_and_dsh`，覆盖 Workspace 文件和 DSH 会话历史、附件及配置。`backupPolicy` 取 `retain_separately`，表示备份按独立保留规则处置。服务端保存当前绑定并返回 `confirmationId` 和 `expiresAt`，有效期 5 分钟。缺可信绑定返回 `409`，申请与目标不匹配返回 `404`。确认仅登记授权，受理销毁时再核对绑定、确认有效期和生命周期条件。
+- 对已显式恢复且原 Workspace 在线删除已确认的成员，`GET /api/v1/workspaces/default` 返回 `workspaceState: "uninitialized"` 和 `environmentState: "absent"`。如分配总闸关闭，环境状态为 `allocation_paused`。门户据此提供首次打开入口。GET 无分配副作用，首次 POST 才归档原默认绑定并创建新 Workspace。待确认时默认查询仍显示原 Workspace 的 `destruction_locked`。原绑定的访问拒绝及运营原操作查询继续有效。
 - 退出结果包含撤权生效时间、连接关闭、写入权回收及保留截止时间。运营查询还返回处置阶段及 Workspace 的保留或锁定状态。销毁操作分别返回 `onlineDeletion`、`storageReclamation`、`capacityRecovery` 和 `backupState`。原卷在线数据处置有证据后，`onlineDeletion` 变为 `confirmed`，操作变为 `succeeded`，销毁及退出查询的 Workspace 状态变为 `destroyed`。CSI 回收凭匹配原操作及原卷的回执单独确认。实际容量与备份状态继续待确认，原操作仍锁定该 Workspace。
 - 授权或目标校验失败时不加销毁锁。确认过期、已消费、绑定改变或目标冲突时返回 `409`。启用 Kubernetes 销毁执行时，受理还会在提交锁前直接核对实际 PVC/PV 身份。无法证实原卷时返回 `409`，运营须重新核对目标与确认。受理之后工作器仍按原身份复核。已受理请求按幂等键回读原操作，仍须校验查询权限。
 - 销毁提交 `confirmationId` 和 `reason`。成员退出已受理且授权与原绑定校验通过后，可在写入权仍待回收时受理销毁并立即加锁。受理、原操作查询和处置摘要在等待匹配原绑定的写入权回收时返回 `pendingChecks: ["write_release"]`。匹配的回收确认和在途取回清理均完成后才允许删除。受理响应含运营操作查询入口 `Location`，同一运营人员按原键和原请求重投返回同一操作。持久销毁操作的 Workspace 唯一关联即销毁锁。销毁与取回受理先对同一 Workspace 行加事务锁，再读取该关联，以同一个持久状态判定是否允许新取回。
