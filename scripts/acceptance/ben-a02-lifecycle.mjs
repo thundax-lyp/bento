@@ -8,6 +8,8 @@ const execute = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export async function uploadPdf(page, origin, source, input, status, check) {
+    await page.getByRole('button', { name: '导入 PDF', exact: true })
+        .and(page.locator('button:enabled')).waitFor();
     const field = page.getByLabel('选择要导入 Workspace 的 PDF');
     await field.waitFor({ state: 'attached' });
     const receipt = page.waitForResponse(response => {
