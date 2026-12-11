@@ -2,6 +2,50 @@
 
 HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实际使用的 Provider、凭证与数据范围保留。记录尚未将每轮运行绑定至精确源码提交。
 
+## BEN-A03 原 PVC 取回与 HTTPS 领取联验
+
+2026-12-11 在 Bento C 的独占环境执行。初始基线为 `229647aebca74f2f9f8c4e3eca0f351e8d887916`，实测基线快进至含 #99 的 `0d91eebff92b08e408b4fb09d040cdc132321a5c`，加上本记录随附的验收测试差异。版本为 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Go 1.25.3、Node.js 22.23.2 和 kubectl v1.36.1。K3s API 和数据库仅映射本机回环地址，取回使用专用 ServiceAccount。
+
+### 复跑
+
+1. 建立独占容器化 K3s 节点，安装 Agent Sandbox 和 HostPath CSI，确认 CSINode 登记驱动。按[容器化 CSI 挂载](BEN-A03-EXIT-VERIFICATION.md#容器化-k3s-的-csi-挂载)配置共享挂载。CSI StatefulSet 需在 `default` 命名空间生成 `csi-hostpathplugin-0`，取证读取其 `hostpath` 容器日志。建立 `bento-stop-rwop` StorageClass，驱动为 `hostpath.csi.k8s.io`，绑定模式为 `Immediate`，支持 `ReadWriteOncePod`。本轮回收策略设为 `Delete`。
+2. 建立 `bento-sandbox` 命名空间并应用[取回 RBAC 和准入](../../../deploy/kubernetes/retrieval/kustomization.yaml)。准备 context 为 `default` 的隔离管理员 kubeconfig 与独立的 `bento-retrieval` ServiceAccount kubeconfig。按[验收镜像](../../../scripts/acceptance/fixtures/ben-a02-provider/Dockerfile)构建并导入镜像，本轮使用 `NODE_IMAGE=node:22-alpine`。准备 UTC 隔离 PostgreSQL，测试会创建和删除独立 schema。
+3. 从仓库根目录执行下列命令。父测试分配原 PVC、写入文件并检查 CRI 与 CSI 释放证据，再启动联合 HTTPS 子测试。记录卷和 Job UID、文件摘要、各分支 HTTP 状态和审计结果。
+
+    ```sh
+    BENTO_STOP_TEST_KUBECONFIG="$test_kubeconfig" \
+      BENTO_STOP_TEST_NODE="$test_node_container" \
+      BENTO_STOP_TEST_IMAGE="$test_image" \
+      BENTO_RETRIEVAL_TEST_KUBECONFIG="$test_retrieval_kubeconfig" \
+      BENTO_WORKSPACE_TEST_DATABASE_URL="$test_dsn" \
+      go -C apps/bento-server test ./internal/environment -run '^TestKubernetesStopWithLocalCSI$' -count=1 -v
+
+    BENTO_WORKSPACE_TEST_DATABASE_URL="$test_dsn" npm run check
+    ```
+
+4. 回读测试结果并清理独占节点、数据库、镜像标签和本地临时凭据。重试失败用例时，新一轮会分配新的 Workspace 和数据库 schema。父测试超时为 220 秒，联合子测试超时为 90 秒。
+
+### 实测结果
+
+| 检查                   | 回读结果                                                                                                                                                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 原写入端释放与原卷身份 | CRI 容器已停止，CSI `NodeUnpublishVolume` 成功。PVC UID 为 `53220b0b-7d96-4d1a-bd0d-c0aff517ed72`，PV UID 为 `3366c6ba-954d-4b23-b0b0-e36dc05e74ef`。提取记录回读同一原卷及关联退出和关闭操作。                                                                                                   |
+| 授权单文件与运营领取   | 按测试工单 `T-42`、领取人核验引用 `V-7` 和相对路径 `reopen-proof.txt` 提取。HTTPS 返回 `200`，附件名和 49 字节与原文件一致，SHA-256 为 `f136a9c548b9a4eb792d417f1f51724ee1651693a18055e9da457c7107e03196`。审计回读 `server_write_completed`、操作者、授权时间及 `externalHandoff: unconfirmed`。 |
+| 领取人不符             | 保留有效时仅替换领取人核验引用，领取返回 `409`，无附件。随后正确引用领取成功。                                                                                                                                                                                                                    |
+| 保留期到期             | 退出回读 `retention_expired`，同一授权领取和新取回请求均返回 `409`。                                                                                                                                                                                                                              |
+| 销毁受理后拒绝         | 恢复有效截止后，按此前成员申请提交运营确认及销毁，回读销毁操作位置和 `destruction_locked`。原取回的领取和新取回请求均返回 `409`。                                                                                                                                                                 |
+| 拒绝审计与集群清理     | 三种领取拒绝均回读 `eligibility_denied`、同一取回操作及操作者，授权时间为空。Job UID `ba757ecd-9467-473b-899e-ed7b70875cdf` 清理确认。集群回读无取回 Job 或 Pod，数据库仅有原取回操作。                                                                                                           |
+
+在并入含 #98 的最新主干 `2637f85ee563ade4ff458042f59411434a7d0867` 后，用候选提交 `d41bf590741789c698b6baf04669a8129e334200` 重新实测，联合 HTTPS 子测试及原卷重新打开回归均通过。复验原 PVC/PV UID 为 `7549940c-8f92-4ab8-87cd-3a3bbac997ca/c1fc8ad2-670e-4719-8c33-6fd49363cb02`，取回 Job UID 为 `49391819-8fb0-4e99-9d44-200d6d925c82`，附件摘要、领取与拒绝审计结果一致。隔离 PostgreSQL 下 `npm run check` 通过。
+
+复验首次运行遇到 Docker 磁盘压力导致 CSI Pod 被驱逐，随后只在专用节点将磁盘可用空间驱逐阈值设为 2 GiB，恢复 CSI。下一次运行的源测试文件实查为 0 字节，原卷字节断言拒绝该结果。重新分配 Workspace 后通过上述复验。空文件未再次出现，写入原因尚未确认。
+
+### 验收边界
+
+子测试预置 DB 会话、成员身份及父测试已确认的关闭绑定，使用真实 Workspace HTTPS handler、数据库和 Kubernetes Provider。通过成员销毁申请、运营退出、授权取回、运营领取、运营销毁确认和受理接口推进。取回工作器确认 Job 清理后停止，以便在同一份有效暂存上验证拒绝。到期用例仅将该测试退出记录的截止推进至过去，然后恢复原截止，再单独验证销毁锁。领取审计统一使用 `eligibility_denied`，测试分别通过请求中的领取人引用、退出状态及销毁受理回执确认触发条件。
+
+本轮使用合成文件与工单，确认范围止于运营 HTTPS 返回和拒绝审计。正式组织渠道、真实外部领取回执、目标环境、目标网络策略和取回后物理销毁仍待验。
+
 ## BEN-A03 授权取回 HTTP 受理与执行状态
 
 2026-12-10，在隔离 PostgreSQL 17.4 上，经 HTTPS 路由与 Bento 会话 Cookie 受理运营工单，返回持久操作 ID 和 `202`，可按 `Location` 回读。相同请求复用原回执，同键更改路径返回 `409`。普通成员、跨来源、过期、未确认释放、错绑及已有销毁操作均被拒。数据库回读验证工单、领取人核验引用、路径、原因、操作者、时间及原退出、释放操作和卷引用，HTTP 回执只含状态字段。
