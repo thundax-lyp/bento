@@ -387,11 +387,29 @@ test("configured byte limits control the status endpoint and uploads", async (t)
             else process.env[key] = previous[index];
         });
     }
-    const upload = configuredUploadTo(await workspace(t));
+    const memberRoot = await workspace(t);
+    const otherRoot = await workspace(t);
+    const upload = configuredUploadTo(memberRoot);
+    const otherUpload = configuredUploadTo(otherRoot);
     const limits = await (await upload(new Request(endpoint + "/limits"))).json();
     assert.deepEqual(limits, { maxBytes: 32, workspaceQuotaBytes: 63, maxInFlight: 1, inFlight: false });
     const atLimit = Buffer.from("%PDF-".padEnd(32, " "));
     assert.equal((await upload(request("boundary.pdf", atLimit))).status, 201);
     assert.equal((await upload(request("oversized.pdf", Buffer.concat([atLimit, Buffer.from(" ")])))).status, 413);
-    assert.equal((await upload(request("over-quota.pdf", atLimit))).status, 507);
+    const [overQuota, otherSaved] = await Promise.all([
+        upload(request("over-quota.pdf", atLimit)),
+        otherUpload(request("boundary.pdf", bytes)),
+    ]);
+    assert.equal(overQuota.status, 507);
+    assert.equal((await overQuota.json()).code, "workspace_quota_exceeded");
+    assert.equal(otherSaved.status, 201);
+    assert.deepEqual(await readFile(join(memberRoot, "boundary.pdf")), atLimit);
+    assert.deepEqual(await readFile(join(otherRoot, "boundary.pdf")), bytes);
+    assert.deepEqual(await readdir(memberRoot), ["boundary.pdf"]);
+    const { source } = await (await mutation(upload, { path: "boundary.pdf" })).json();
+    assert.equal((await mutation(upload, { path: "boundary.pdf", version: source.version }, "POST")).status, 200);
+    assert.equal((await upload(request("over-quota.pdf", atLimit))).status, 201);
+    assert.deepEqual(await readdir(memberRoot), ["over-quota.pdf"]);
+    assert.deepEqual(await readFile(join(memberRoot, "over-quota.pdf")), atLimit);
+    assert.deepEqual(await readFile(join(otherRoot, "boundary.pdf")), bytes);
 });

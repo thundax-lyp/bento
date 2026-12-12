@@ -8,6 +8,7 @@ import {
     atomicWrite,
     BindingMismatch,
     Pending,
+    pdfLimitEnvironment,
     serveProvider,
 } from "./local-bridge.mjs";
 
@@ -202,6 +203,10 @@ async function ensure(owner, record) {
                 "BENTO_DSH_HOST=127.0.0.1",
                 "--env",
                 "BENTO_DSH_AUTHORITY=" + authority(owner),
+                ...Object.entries(pdfLimitEnvironment()).flatMap(([name, value]) => [
+                    "--env",
+                    name + "=" + value,
+                ]),
                 "--",
                 "node",
                 "/opt/bento/start.mjs",

@@ -66,7 +66,7 @@ BEN-12-02 首期的竞争范围是同一 Workspace 中由 PDF 扩展受理的导
 
 `GET /api/bento/workspace-pdf/mutation?path=…` 回读源文件，可用 `to` 同时回读目标。结果中的 `source` 和 `destination` 使用 `null` 表示路径空缺，`kind: other` 表示路径上已有其他条目。可操作的 PDF 带 `path`、`bytes`、`sha256`、文件身份 `identity` 和版本 `version`。同一路径 POST 提交源路径和所观察的 `version`，改名须带 `to`，删除省略 `to`。200 确认完成，409 区分在途、版本变化和重名。错误代码 `mutation_failed` 表示明确失败，`mutation_unconfirmed` 和无明确回执进入待确认。浏览器随即保留目标信息供显式回读，不自动重投。回读结论限定于查询时的卷状态。
 
-PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`、`BENTO_PDF_WORKSPACE_QUOTA_BYTES` 指定，单位为字节，默认 `262144`、`1048576`。Bento 向新建或按生命周期重建的 Kubernetes 沙盒传入这两个值，既有 Pod 沿用启动参数。面向浏览器的限制以 `GET /api/bento/workspace-pdf/limits` 返回值为准，导入保持一次在途。
+PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`、`BENTO_PDF_WORKSPACE_QUOTA_BYTES` 指定，单位为字节，默认 `262144`、`1048576`。Bento 向新建或按生命周期重建的 Kubernetes 沙盒传入这两个值，既有 Pod 沿用启动参数。本地 E2B Embed 与 OpenShell 从各自的桥接进程环境取得这两个值。面向浏览器的限制以 `GET /api/bento/workspace-pdf/limits` 返回值为准，导入保持一次在途。 [本地 Provider 配置](../../deploy/local-providers/RUNBOOK.md#配置-bento)
 
 ## 运营操作
 

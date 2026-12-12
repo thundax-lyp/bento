@@ -101,3 +101,10 @@ export function serveProvider(socket, provider) {
     });
     process.on("SIGTERM", () => server.close(provider.shutdown));
 }
+export function pdfLimitEnvironment(env = process.env) {
+    return Object.fromEntries(
+        ["BENTO_PDF_MAX_BYTES", "BENTO_PDF_WORKSPACE_QUOTA_BYTES"]
+            .filter((name) => env[name])
+            .map((name) => [name, env[name]]),
+    );
+}

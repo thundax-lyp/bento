@@ -134,7 +134,9 @@ func TestLifecycleCompetitionAndLateCloseHTTP(t *testing.T) {
 				}
 			}
 
+			otherProvider := &openTestProvider{bindings: make(map[environment.Allocation]environment.Observation), visible: true}
 			s := Service{DB: db, Provider: volume, Template: "v1"}
+			other := Service{DB: db, Provider: otherProvider, Template: "v1"}
 			accepted, allowReceipt := make(chan struct{}), make(chan struct{})
 			var blockReceipt sync.Once
 			s.CloseWorkspace = func(string) {
@@ -150,6 +152,11 @@ func TestLifecycleCompetitionAndLateCloseHTTP(t *testing.T) {
 			s.Register(mux, func(*http.Request) (auth.Session, error) {
 				return auth.Session{MemberID: "member"}, nil
 			})
+			otherMux := http.NewServeMux()
+			other.Register(otherMux, func(*http.Request) (auth.Session, error) {
+				return auth.Session{MemberID: "other"}, nil
+			})
+			mux.Handle("/other/", http.StripPrefix("/other", otherMux))
 			server := httptest.NewServer(mux)
 			defer server.Close()
 			defer cancel()
@@ -257,6 +264,16 @@ func TestLifecycleCompetitionAndLateCloseHTTP(t *testing.T) {
 			assertWriter(environment.Observation{})
 			assertSummary("closing", "")
 			check(send("POST", base+"/open", "reopen-key"), http.StatusConflict)
+			otherReceipt := check(send("POST", "/other"+base+"/open", "other-open"), http.StatusAccepted)
+			otherOpen := readOperation(otherReceipt, "open", "pending_confirmation")
+			check(send("GET", otherReceipt.location, ""), http.StatusNotFound)
+			otherState := check(send("GET", "/other"+otherReceipt.location, ""), http.StatusOK)
+			var otherResult operation
+			if err := json.Unmarshal(otherState.body, &otherResult); err != nil ||
+				otherResult.ID != otherOpen.ID || otherResult.Status != "succeeded" {
+				t.Fatalf("another member could not open while release was unconfirmed: %s (%v)", otherState.body, err)
+			}
+			assertWriter(environment.Observation{})
 			cancelOld()
 
 			// A replacement worker confirms the same original target via

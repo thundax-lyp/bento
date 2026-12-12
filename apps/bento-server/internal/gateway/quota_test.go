@@ -255,7 +255,20 @@ func TestConnectionQuotaPostgres(t *testing.T) {
 	expect(first.URL, "alice", alice[0], "/events", "", http.StatusTooManyRequests, "member_connection_limit")
 	expect(second, "bob", bob, "/file", "", http.StatusOK, "bob.apps.example retained bytes")
 	expect(first.URL, "bob", bob, "/ws", "ws", http.StatusSwitchingProtocols, "")
-	for _, res := range admitted {
+	admitted[0].Body.Close()
+	waitCount("alice", 5)
+	replacement, err := send(second, "alice", alice[0], "/events", "sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.Body.Close()
+	if replacement.StatusCode != http.StatusOK {
+		t.Fatalf("returned slot could not be reused on another replica: %d", replacement.StatusCode)
+	}
+	waitCount("alice", 6)
+	expect(first.URL, "alice", alice[0], "/ws", "ws", http.StatusTooManyRequests, "member_connection_limit")
+	replacement.Body.Close()
+	for _, res := range admitted[1:] {
 		res.Body.Close()
 	}
 	waitCount("alice", 1)

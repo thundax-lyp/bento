@@ -235,14 +235,22 @@ Provider 将平台的环境操作和应用连接映射到各后端。[Bento Serv
 
 生产后端必须支持释放计算后重开同一 Workspace，并保留原文件与 DSH 持久数据。停止可按后端能力实现为保留数据并释放计算。挂起和原进程恢复属于可选能力，由 adapter 声明并经验证后展示。环境释放与 Workspace 销毁分别授权。
 
-[Kubernetes adapter](../../apps/bento-server/internal/environment/kubernetes.go) 按稳定分配键创建 Agent Sandbox 和独立 Workspace PVC。Gateway 在复核 Sandbox、Pod 和原 PVC/PV 绑定及就绪状态后，经私网连接对应的 Pod IP 和 DSH 端口。重开复核并挂载原卷，核对旧写入权后才发布新绑定。本地 E2B Embed adapter 使用模板、实例引用和回环服务代理。释放计算前将停止写入后的 Workspace 与 DSH 数据归档到独立存储，重开时恢复到新沙盒。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/RUNBOOK.md)。
+[Kubernetes adapter](../../apps/bento-server/internal/environment/kubernetes.go) 按稳定分配键创建 Agent Sandbox 和独立 Workspace PVC。Gateway 在复核 Sandbox、Pod 和原 PVC/PV 绑定及就绪状态后，经私网连接对应的 Pod IP 和 DSH 端口。重开复核并挂载原卷，核对旧写入权后才发布新绑定。
+
+### 本地 E2B Embed 与 OpenShell 的共同接入
+
+[Go Provider 桥接](../../apps/bento-server/internal/environment/local_bridge.go) 声明支持释放。门户按能力展示操作，服务端在调用后端前拒绝停止请求。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/RUNBOOK.md)。
+
+### E2B Embed adapter
+
+[本地 E2B Embed adapter](../../scripts/providers/e2b-embed.mjs) 使用模板、实例引用和回环服务代理。释放计算前将停止写入后的 Workspace 与 DSH 数据归档到独立存储，重开时校验归档并恢复到新沙盒。
 
 ### OpenShell adapter
 
 - `Ensure` 和 `Inspect` 通过 OpenShell Gateway 管理沙盒。模板固定 DSH 镜像、启动命令、服务端口与 OpenShell 策略。持久化 Gateway 标识和沙盒引用，用平台分配键生成稳定的沙盒名称。创建结果不明时先按原绑定查询并核对归属，归属无法确认时保留待确认状态。
 - `DialService` 使用 OpenShell 的私有 TCP 转发连接模板声明的 DSH Web 端口。浏览器统一经过 Bento Gateway。adapter 管理转发、关闭和重连。隧道断开时重新连接已绑定沙盒，应用就绪状态通过实际探测确认。 [OpenShell 沙盒与端口转发](https://docs.nvidia.com/openshell/latest/sandboxes/manage-sandboxes.html)
 - 本地 Docker 配置的 `Release` 先关闭路由和转发，再由 OpenShell 停止原计算并保留原 Workspace。重开复用 Gateway 沙盒登记，运行实例和代次必须变化。正式生产准入仍需独立验证删除沙盒后的原数据挂载。
-- 实现前确定 OpenShell 版本、Gateway 服务身份和客户端接入方式。共享 Gateway 场景必须验证实例归属，确保请求只能影响绑定的沙盒。
+- [本地 OpenShell adapter](../../scripts/providers/openshell.mjs) 使用配置的 Gateway 和 CLI。共享 Gateway 的生产组合仍须验证服务身份和实例归属，确保请求只能影响绑定的沙盒。
 
 ## 状态与失败恢复
 
