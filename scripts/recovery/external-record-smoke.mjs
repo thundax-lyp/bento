@@ -4,15 +4,17 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { captureCommitted, freezeExternalRecord, initializeLedger, readAuthenticated,
+import { captureCommitted, freezeExternalRecord, hasExternalInventoryAnchor, initializeLedger, readAuthenticated,
     verifyExternalRecord } from './external-record.mjs';
+import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
 
 const run = 'bento-recovery-' + randomUUID().slice(0, 8);
 const sourceHost = run + '-source';
 const ledgerHost = run + '-ledger';
 const targetHost = run + '-target';
+const context = recoveryDockerContext(recoveryFixture('b-loss'));
 const directory = mkdtempSync(join(tmpdir(), run));
-const docker = (args, input) => execFileSync('docker', ['--context', 'desktop-linux', ...args],
+const docker = (args, input) => execFileSync('docker', ['--context', context, ...args],
     { input, encoding: 'utf8', timeout: 30_000, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 const file = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const pg = (host, database = 'postgres', vars = []) => input => docker(
@@ -75,11 +77,13 @@ try {
         const dump = docker(['exec', '-u', 'postgres', sourceHost, 'pg_dump', '--no-owner',
             '--exclude-schema=bento_recovery', name]);
         const manifest = { start, database: digest(dump), archives: bindings };
-        initializeLedger(ledger, manifest, key);
+        const inventoryAnchor = randomUUID() + '/' + digest(dump);
+        initializeLedger(ledger, manifest, key, inventoryAnchor);
+        assert.equal(hasExternalInventoryAnchor(ledger, inventoryAnchor), false);
         pg(sourceHost, name, ['-v', 'stream_id=' + start.id, '-v', 'start_position=' + start.position])(
             file('external-capture.sql'));
         if (arm) captureCommitted(db, ledger, manifest, key);
-        return { db, manifest, dump };
+        return { db, manifest, dump, inventoryAnchor };
     };
     const controlPath = join(directory, 'original-v-control');
     const controlData = Buffer.from('persistent control workspace\n');
@@ -107,6 +111,9 @@ try {
     // No source read, source fence, or source-generated seal after this point.
     docker(['rm', '-fv', sourceHost]);
     assert.throws(() => positive.db('SELECT 1'));
+    assert.equal(hasExternalInventoryAnchor(ledger, positive.inventoryAnchor), true);
+    assert.equal(hasExternalInventoryAnchor(ledger, positive.inventoryAnchor + '0'), false);
+    assert.equal(hasExternalInventoryAnchor(ledger, unarmed.inventoryAnchor), false);
     assert.throws(() => freezeExternalRecord(ledger, unarmed.manifest, key), /unresolved tickets/);
     assert.throws(() => freezeExternalRecord(ledger, negative.manifest, key), /unresolved tickets/);
     assert.throws(() => freezeExternalRecord(ledger, uncommitted.manifest, key), /unresolved tickets/);

@@ -4,7 +4,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readFileSync, readSync, closeSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
-import { captureCommitted, freezeExternalRecord, initializeLedger } from './external-record.mjs';
+import { captureCommitted, freezeExternalRecord, hasExternalInventoryAnchor, initializeLedger } from './external-record.mjs';
 import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
 import { retentionMedia } from './retention.mjs';
 import { pipeline } from 'node:stream/promises';
@@ -487,7 +487,7 @@ function seal(directory, key, sealPath) {
     console.log(JSON.stringify({ coverageThrough: sealed.head, eventCount: sealed.events.length }));
 }
 
-function externalCutover(directory, key, sealPath) {
+function externalCutover(directory, key, sealPath, media) {
     const ledger = externalLedger();
     const manifest = readSigned(join(directory, 'manifest.json'), key);
     assert(manifest.worker === worker, 'Wrong source for the backup');
@@ -496,7 +496,7 @@ function externalCutover(directory, key, sealPath) {
         platformOffline();
         noWriters();
         freezeOldDatabase();
-        initializeLedger(ledger, manifest, key);
+        initializeLedger(ledger, manifest, key, media.sourceAnchor(directory));
         postgres(sourceDb, sqlFile('external-capture.sql'),
             ['-v', 'stream_id=' + manifest.start.id, '-v', 'start_position=' + manifest.start.position]);
     }
@@ -692,6 +692,7 @@ try {
     const media = managedMedia ? retentionMedia({
         key, evidence: dirname(keyPath), worker, sign, readSigned, writeSigned, hashFile, assert, literal,
         postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction,
+        externalInventoryAnchor: sourceLoss ? expected => hasExternalInventoryAnchor(externalLedger(), expected) : undefined,
     }) : undefined;
     const sealPath = managedMedia ? (['seal', 'seal-external', 'restore', 'open'].includes(action) ? media.sealPath(directory) : undefined) :
         join(dirname(keyPath), cutoverName);
@@ -706,7 +707,7 @@ try {
             await backup(directory, key);
         }
     } else if (externalActions.includes(action)) {
-        externalCutover(directory, key, sealPath);
+        externalCutover(directory, key, sealPath, media);
     } else if (action === 'seal') {
         seal(directory, key, sealPath);
     } else if (action === 'restore') {

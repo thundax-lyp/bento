@@ -23,10 +23,16 @@ function startOf(manifest) {
     return start;
 }
 
-export function initializeLedger(ledger, manifest, key) {
+export function initializeLedger(ledger, manifest, key, inventoryAnchor = null) {
     const start = startOf(manifest);
-    ledger(`INSERT INTO bento_external.stream (id, manifest, start_position)
-        VALUES (${sql(start.id)}, ${sql(mac(manifest, key))}, ${BigInt(start.position)});`);
+    ledger(`INSERT INTO bento_external.stream (id, manifest, start_position, inventory_anchor)
+        VALUES (${sql(start.id)}, ${sql(mac(manifest, key))}, ${BigInt(start.position)},
+            ${inventoryAnchor === null ? 'NULL' : sql(inventoryAnchor)});`);
+}
+
+export function hasExternalInventoryAnchor(ledger, expected) {
+    return ledger(`SELECT EXISTS (SELECT FROM bento_external.stream
+        WHERE inventory_anchor = ${sql(expected)} AND armed);`) === 't';
 }
 
 export function captureCommitted(source, ledger, manifest, key) {

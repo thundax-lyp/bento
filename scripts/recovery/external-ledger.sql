@@ -6,6 +6,7 @@ CREATE TABLE bento_external.stream (
     id uuid PRIMARY KEY,
     manifest text NOT NULL CHECK (manifest ~ '^[0-9a-f]{64}$'),
     start_position bigint NOT NULL CHECK (start_position >= 0),
+    inventory_anchor text,
     capture_identity uuid NOT NULL DEFAULT gen_random_uuid(),
     armed boolean NOT NULL DEFAULT false,
     frozen_at timestamptz
