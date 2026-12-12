@@ -163,6 +163,9 @@ export function retentionMedia({
         assert(JSON.stringify(files) === JSON.stringify(versions.map(([name]) => name).sort()) &&
             versions.every(([, entry]) => entry.digest), 'Inventory coverage is incomplete or contains unknown versions');
     }
+    function interruptedCaptures(state) {
+        return state.mount ? join(state.mount.mount, '.bento-interrupted-' + state.id) : control;
+    }
     async function capture(directory, seconds, backup) {
         await exclusive(async () => {
             const duration = Number(seconds);
@@ -176,7 +179,7 @@ export function retentionMedia({
             // A retry preserves any partially written bytes outside the enrolled medium.
             if (registered && exists(directory)) {
                 folder(directory);
-                const quarantine = state.mount ? join(state.mount.mount, '.bento-interrupted-' + state.id) : control;
+                const quarantine = interruptedCaptures(state);
                 if (!exists(quarantine)) mkdirSync(quarantine, { mode: 0o700 });
                 folder(quarantine);
                 renameSync(directory, join(quarantine, 'interrupted-' + name + '-' + randomUUID()));
@@ -278,6 +281,13 @@ export function retentionMedia({
             const state = catalog();
             assert(state.root === root, 'Wrong retention medium');
             verifyDirectory(state);
+            if (state.mount) {
+                const quarantine = interruptedCaptures(state);
+                if (exists(quarantine)) {
+                    folder(quarantine);
+                    assert(readdirSync(quarantine).length === 0, 'Interrupted backup data awaits media reconciliation');
+                }
+            }
             const records = destruction(db, operation);
             const workspace = records.operation.workspace_id;
             assert(!state.prior.includes(workspace), 'Workspace predates the controlled inventory');

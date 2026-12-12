@@ -20,7 +20,7 @@
 
 有清册与源锚分歧、未知版本、绑定错配或无回执的归档缺失时，保持待确认。执行中断造成的未完成捕获需要保留中断现场，由隔离操作方核对原介质与证据后恢复。仅凭归档缺失无法补发处置回执。恢复缺证据时保持平台下线，重新取得配对清单、原绑定、连续封口及匹配回执后重跑。
 
-当前处置脚本先签署绑定原操作的意图，将到期归档改名为同目录的 `.disposing` 文件，并读取该文件或独立持久化的签名移动记录。确认移动记录落盘后再删除暂存文件，两处目录项都读回缺失后才写最终回执。同一操作在改名后或删除后中断时可依据这些记录重试。进程被强制终止可能遗留介质锁，隔离操作方确认原进程已终止且没有其他介质操作后，才可移除空锁目录并重投原操作。意图存在但归档、暂存文件和移动记录皆缺失时仍为待确认。执行 `node --test scripts/recovery/retention.test.mjs` 可复现改名后中断、删除后中断、重投与无证据缺失。
+当前处置脚本先签署绑定原操作的意图，将到期归档改名为同目录的 `.disposing` 文件。确认签名移动记录落盘后再删除暂存文件，两处目录项都读回缺失后才写最终回执。同一操作在改名后或删除后中断时可依据这些记录重试。发布结论前将移动记录改为已完成记录。最终回执一旦缺失，已完成记录会阻止补发回执，原操作回到待确认。进程被强制终止可能遗留介质锁，隔离操作方确认原进程已终止且没有其他介质操作后，才可移除空锁目录并重投原操作。执行 `node --test scripts/recovery/retention.test.mjs` 可复现改名后中断、删除后中断、重投与无证据缺失。
 
 ## 2026-12-12 C 线实测
 
@@ -43,13 +43,13 @@ C 线 `npm run check` 及真实 PostgreSQL 上的 `TestDestructionRequestHTTP` �
 
 1. 单独部署 `bento-a-ben1005`，使用全新 PostgreSQL、Keycloak、K3s 数据及合成账号。桥接网段为 `198.19.253.0/28`，平台、沙盒、数据库容器名分别以 `-platform`、`-sandbox`、`-db` 结尾，使用同名网络和 `bento.run=bento-a-ben1005` 标签。沙盒节点为 `a-sandbox`。平台门户和 OIDC 使用 `bento-a-ben1005.test` 子域，回环端口为 18209。
 2. 在运营主机挂载独立文件系统，建一个空的私有清册子目录 `inventory`，权限为 `0700`。签名密钥放在另一设备的私有运营目录，权限为 `0600`，长度至少 32 字节。挂载路径、设备和根目录身份登记进签名清册。挂载丢失或被替换时，查验失败，处置无法确认为成功。重挂导致设备编号或目录身份变化时，保留现场并单独核对介质及清册，禁止重新登记旧数据或跳过校验。
-3. 从仓库根构建运营工具。在仅承载隔离夹具的 Docker 主机上绑定 Docker socket。该工具使用 Docker 执行权限访问原 K3s 和 PostgreSQL，因此由独占的受信运营方运行。
+3. 从仓库根构建[运营工具镜像](../../../deploy/kubernetes/recovery/Dockerfile)。在仅承载隔离夹具的 Docker 主机上绑定 Docker socket。该工具使用 Docker 执行权限访问原 K3s 和 PostgreSQL，因此由独占的受信运营方运行。使用本线 Lima 上的独立 Docker 服务时，浏览器脚本额外设置 `BENTO_RECOVERY_DOCKER_CONTEXT=bento-a-ben1005-lima`。
 
 ```sh
 docker build -f deploy/kubernetes/recovery/Dockerfile -t bento-recovery-operator .
 recovery() {
   docker run --rm --network none \
-    --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+    --mount "type=bind,source=${BENTO_DOCKER_SOCKET:-/var/run/docker.sock},target=/var/run/docker.sock" \
     --mount "type=bind,source=$BENTO_EXT4_MOUNT,target=/media/bento" \
     --mount "type=bind,source=$BENTO_TRUSTED_DIR,target=/trusted" \
     bento-recovery-operator "$@"
@@ -67,3 +67,5 @@ recovery open /media/bento/inventory/long /trusted/key
 ```
 
 浏览器入口设置 `BENTO_RECOVERY_FIXTURE=a-retention`，沿用上文浏览器步骤及同版本 HostPath 销毁观察者。分别在初始待确认、两个版本保留、短版本到期及两个版本处置后查询原操作。提前取走目标归档，或在原归档已处置后暂移其签名回执，再重试对账，均应维持待确认。恢复应使用仍在保留期的长版本，核对新 OIDC 会话对销毁和撤权对象仍拒绝，对照 Workspace 从原路径读回 PDF 和配置。生产保留期限、容量、自动值守和目标环境验收独立确认。
+
+在外部挂载上重试未完成的备份登记时，旧文件转移到同一挂载的私有中断目录，避免跨设备改名。该目录在运营方对账并处置残留数据前会阻断备份处置确认。
