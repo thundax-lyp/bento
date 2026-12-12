@@ -4,6 +4,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readFileSync, readSync, closeSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
+import { captureCommitted, freezeExternalRecord, initializeLedger } from './external-record.mjs';
 import { retentionMedia } from './retention.mjs';
 import { pipeline } from 'node:stream/promises';
 
@@ -48,8 +49,19 @@ async function stream(args, input, output) {
     }
 }
 
-function postgres(db, sql) {
-    return run(['exec', '-i', worker + '-db', 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'bento', '-d', db], sql);
+function postgres(db, sql, vars = []) {
+    return run(['exec', '-i', worker + '-db', 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+        ...vars, '-U', 'bento', '-d', db], sql);
+}
+
+function externalLedger() {
+    const name = worker + '-recovery-ledger';
+    const state = JSON.parse(run(['inspect', name]))[0];
+    assert(state.State.Running && state.Config.Labels['bento.run'] === worker &&
+        state.Config.Labels['bento.recovery'] === 'external-ledger' &&
+        Object.keys(state.NetworkSettings.Networks).join() === worker, 'Unexpected independent ledger fixture');
+    return sql => run(['exec', '-i', '-u', 'postgres', name, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+        '-U', 'postgres', '-d', 'postgres'], sql);
 }
 
 function kube(cluster, ...args) {
@@ -442,6 +454,33 @@ function seal(directory, key, sealPath) {
     console.log(JSON.stringify({ coverageThrough: sealed.head, eventCount: sealed.events.length }));
 }
 
+function externalCutover(directory, key, sealPath) {
+    const ledger = externalLedger();
+    const manifest = readSigned(join(directory, 'manifest.json'), key);
+    assert(manifest.worker === worker, 'Wrong source for the backup');
+    verifyAuthority(manifest);
+    if (action === 'arm-external') {
+        platformOffline();
+        noWriters();
+        freezeOldDatabase();
+        initializeLedger(ledger, manifest, key);
+        postgres(sourceDb, sqlFile('external-capture.sql'),
+            ['-v', 'stream_id=' + manifest.start.id, '-v', 'start_position=' + manifest.start.position]);
+    }
+    if (action !== 'seal-external') {
+        captureCommitted(sql => postgres(sourceDb, sql), ledger, manifest, key);
+        return;
+    }
+    platformOffline();
+    noWriters();
+    requireFencedSource();
+    assert(!hasDatabase(fencedDb), 'Planned-cutover source is still present');
+    const sealed = freezeExternalRecord(ledger, manifest, key);
+    verifyCoverage(manifest, sealed);
+    writeSigned(sealPath, sealed, key);
+    console.log(JSON.stringify({ coverageThrough: sealed.head, eventCount: sealed.events.length }));
+}
+
 function hasDatabase(db) {
     return postgres('postgres', `SELECT EXISTS (SELECT FROM pg_database WHERE datname = ${literal(db)})`) === 't';
 }
@@ -603,8 +642,11 @@ async function open(directory, key, sealPath, media) {
 
 try {
     assert([undefined, 'b', 'c'].includes(process.env.BENTO_RECOVERY_FIXTURE), 'Unknown recovery fixture');
-    assert(suppliedDirectory && suppliedKey && (workerC ? ['init', 'backup', 'seal', 'restore', 'open', 'reconcile'] : ['init', 'backup', 'seal', 'restore', 'open']).includes(action),
-        'Usage: node scripts/recovery/worker-b.mjs init|backup|seal|restore|open|reconcile DIRECTORY TRUSTED_KEY_FILE [RETENTION_SECONDS|OPERATION_ID]');
+    const externalActions = ['arm-external', 'capture-external', 'seal-external'];
+    const actions = ['init', 'backup', 'seal', 'restore', 'open', ...externalActions];
+    if (workerC) actions.push('reconcile');
+    assert(suppliedDirectory && suppliedKey && actions.includes(action),
+        'Usage: node scripts/recovery/worker-b.mjs init|backup|seal|restore|open|reconcile|arm-external|capture-external|seal-external DIRECTORY TRUSTED_KEY_FILE [RETENTION_SECONDS|OPERATION_ID]');
     const path = resolve(suppliedDirectory);
     const directory = action === 'backup' ? join(realpathSync(dirname(path)), path.split('/').at(-1)) :
         action === 'reconcile' ? path : realpathSync(path);
@@ -619,7 +661,7 @@ try {
         key, evidence: dirname(keyPath), worker, sign, readSigned, writeSigned, hashFile, assert, literal,
         postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction,
     }) : undefined;
-    const sealPath = workerC ? (['seal', 'restore', 'open'].includes(action) ? media.sealPath(directory) : undefined) :
+    const sealPath = workerC ? (['seal', 'seal-external', 'restore', 'open'].includes(action) ? media.sealPath(directory) : undefined) :
         join(dirname(keyPath), cutoverName);
     if (action === 'init') {
         platformOffline();
@@ -631,6 +673,8 @@ try {
             mkdirSync(directory, { mode: 0o700 });
             await backup(directory, key);
         }
+    } else if (externalActions.includes(action)) {
+        externalCutover(directory, key, sealPath);
     } else if (action === 'seal') {
         seal(directory, key, sealPath);
     } else if (action === 'restore') {
