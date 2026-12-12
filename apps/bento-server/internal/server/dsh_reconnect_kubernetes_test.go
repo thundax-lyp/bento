@@ -195,8 +195,11 @@ func reconnectPartitionRule(t *testing.T, ctx context.Context, kubeArgs []string
 }
 
 func dialReconnectPod(node, ip, port string) (net.Conn, error) {
+	return dialReconnectCommand(exec.Command("docker", "exec", "-i", node, "/tmp/ben0509-relay/ld-linux-aarch64.so.1", "--library-path", "/tmp/ben0509-relay", "/tmp/ben0509-relay/busybox", "nc", ip, port))
+}
+
+func dialReconnectCommand(cmd *exec.Cmd) (net.Conn, error) {
 	client, bridge := net.Pipe()
-	cmd := exec.Command("docker", "exec", "-i", node, "/tmp/ben0509-relay/ld-linux-aarch64.so.1", "--library-path", "/tmp/ben0509-relay", "/tmp/ben0509-relay/busybox", "nc", ip, port)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		client.Close()
