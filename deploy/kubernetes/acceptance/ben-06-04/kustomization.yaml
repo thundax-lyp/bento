@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+    - https://raw.githubusercontent.com/longhorn/longhorn/v1.13.0/deploy/longhorn.yaml
+    - https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.10/sandbox.yaml
+    - classes.yaml
+patches:
+    - target:
+          kind: ConfigMap
+          name: longhorn-default-setting
+          namespace: longhorn-system
+      patch: |-
+          - op: replace
+            path: /data/default-setting.yaml
+            value: |-
+                priority-class: "longhorn-critical"
+                create-default-disk-labeled-nodes: "true"
+                disable-revision-counter: '{"v1":"true"}'
+    - target:
+          kind: Deployment
+          name: agent-sandbox-controller
+          namespace: agent-sandbox-system
+      patch: |-
+          - op: add
+            path: /spec/template/spec/nodeSelector
+            value:
+                kubernetes.io/hostname: ben0604-control

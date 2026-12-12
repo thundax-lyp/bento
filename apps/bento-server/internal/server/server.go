@@ -99,17 +99,25 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 }
 
 func serverHandler(lifecycle context.Context, cfg config.Config, spaces *workspace.Service) (http.Handler, error) {
+	return serverHandlerWithSandboxTransport(lifecycle, cfg, spaces, sandboxTransport(cfg.Timeouts))
+}
+
+func sandboxTransport(timeouts config.Timing) *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: timeouts.Get(config.GatewayDial), KeepAlive: timeouts.Get(config.GatewayKeepAlive)}).DialContext
+	transport.IdleConnTimeout = timeouts.Get(config.GatewayIdleConnection)
+	transport.TLSHandshakeTimeout = timeouts.Get(config.GatewayTLS)
+	transport.ResponseHeaderTimeout = timeouts.Get(config.GatewayHeaders)
+	transport.Proxy = nil // Sandbox targets are reached directly over the private network.
+	return transport
+}
+
+func serverHandlerWithSandboxTransport(lifecycle context.Context, cfg config.Config, spaces *workspace.Service, transport *http.Transport) (http.Handler, error) {
 	ctx, cancel := context.WithTimeout(lifecycle, cfg.Timeouts.Get(config.Startup))
 	defer cancel()
 	if err := initSchema(ctx, spaces.DB); err != nil {
 		return nil, errors.New("initialize Bento PostgreSQL schema")
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{Timeout: cfg.Timeouts.Get(config.GatewayDial), KeepAlive: cfg.Timeouts.Get(config.GatewayKeepAlive)}).DialContext
-	transport.IdleConnTimeout = cfg.Timeouts.Get(config.GatewayIdleConnection)
-	transport.TLSHandshakeTimeout = cfg.Timeouts.Get(config.GatewayTLS)
-	transport.ResponseHeaderTimeout = cfg.Timeouts.Get(config.GatewayHeaders)
-	transport.Proxy = nil // Sandbox targets are reached directly over the private network.
 	proxy := &gateway.Gateway{Timing: cfg.GatewayTiming, Timeouts: cfg.Timeouts, PortalOrigin: cfg.Origin, Transport: transport, Store: gateway.PostgresStore{DB: spaces.DB, Timeouts: cfg.Timeouts}}
 	if cfg.ConnectionLimit > 0 {
 		proxy.Quota = gateway.NewConnectionQuota(spaces.DB, cfg.ConnectionLimit, log.Printf)
