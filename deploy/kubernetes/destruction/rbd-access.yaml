@@ -1,0 +1,93 @@
+# Apply with access.yaml only for a dedicated Bento RBD StorageClass.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    name: bento-rbd-observer
+    namespace: bento-destruction-evidence
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-rbd-evidence-writer
+    namespace: bento-destruction-evidence
+rules:
+    - apiGroups: [""]
+      resources: [configmaps]
+      verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-rbd-evidence-writer
+    namespace: bento-destruction-evidence
+subjects:
+    - kind: ServiceAccount
+      name: bento-rbd-observer
+      namespace: bento-destruction-evidence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-rbd-evidence-writer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+    name: bento-rbd-observer
+rules:
+    - apiGroups: [""]
+      resources: [persistentvolumes]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+    name: bento-rbd-observer
+subjects:
+    - kind: ServiceAccount
+      name: bento-rbd-observer
+      namespace: bento-destruction-evidence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: bento-rbd-observer
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+    name: bento-rbd-reclamation
+spec:
+    failurePolicy: Fail
+    matchConstraints:
+        resourceRules:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [UPDATE]
+              resources: [persistentvolumes, persistentvolumes/status]
+    matchConditions:
+        - name: bento-destruction-deleter
+          expression: request.userInfo.username == 'system:serviceaccount:bento-sandbox:bento-destruction-deleter'
+    validations:
+        - expression: >-
+              (!has(request.subResource) || request.subResource == '') &&
+              has(oldObject.spec.claimRef) && oldObject.spec.claimRef.namespace == 'bento-sandbox' &&
+              oldObject.spec.storageClassName == 'bento-workspace-rbd' &&
+              has(oldObject.spec.csi) &&
+              (oldObject.spec.csi.driver == 'rbd.csi.ceph.com' ||
+               oldObject.spec.csi.driver.endsWith('.rbd.csi.ceph.com')) &&
+              oldObject.spec.persistentVolumeReclaimPolicy == 'Retain' &&
+              object.spec.persistentVolumeReclaimPolicy == 'Delete' &&
+              object.spec.csi == oldObject.spec.csi &&
+              object.spec.claimRef == oldObject.spec.claimRef &&
+              object.spec.accessModes == oldObject.spec.accessModes &&
+              object.spec.storageClassName == oldObject.spec.storageClassName &&
+              object.metadata.finalizers == oldObject.metadata.finalizers
+          message: The Bento deleter may authorize reclamation only for its original Workspace RBD PV.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+    name: bento-rbd-reclamation
+spec:
+    policyName: bento-rbd-reclamation
+    validationActions: [Deny]

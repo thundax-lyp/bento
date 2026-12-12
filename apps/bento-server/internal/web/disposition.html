@@ -200,6 +200,11 @@ function show(data) {
     field("容量恢复", states[data.destruction.capacityRecovery]);
     if (data.destruction.capacityRecoveryBasis === "hostpath_allocation_released") {
       field("回收依据", "原 HostPath 卷分配已释放");
+    } else if (data.destruction.capacityRecoveryBasis === "rbd_logical_allocation_released") {
+      field("回收依据", "原 RBD 卷逻辑分配已释放");
+      field("已回收逻辑容量", `${data.destruction.capacityRecoveredBytes.toLocaleString("zh-CN")} 字节`);
+    }
+    if (data.destruction.capacityRecoveredAt) {
       field("容量确认时间", data.destruction.capacityRecoveredAt);
     }
     field("备份", backupStates[data.destruction.backupState]);
