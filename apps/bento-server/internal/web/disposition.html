@@ -157,7 +157,10 @@ const states = {
   initializing: "初始化中", available: "可用", released: "写入权已释放", closing: "关闭中",
   retained: "保留中", retention_expired: "保留期已结束", destruction_locked: "已锁定销毁",
   absent: "无 Workspace", destroyed: "已销毁", revoked: "已撤权", recorded: "已记录", accepted: "已受理",
-  succeeded: "已完成", retained: "备份仍在保留期", expired_disposed: "到期处置已确认", pending_confirmation: "待确认", confirmed: "已确认"
+  succeeded: "已完成", pending_confirmation: "待确认", confirmed: "已确认"
+};
+const backupStates = {
+  retained: "备份仍在保留期", expired_disposed: "到期处置已确认", pending_confirmation: "待确认"
 };
 const names = {exit: "成员退出", retrieval: "取回受理", destroy: "销毁"};
 function field(label, value, list = details) {
@@ -199,7 +202,7 @@ function show(data) {
       field("回收依据", "原 HostPath 卷分配已释放");
       field("容量确认时间", data.destruction.capacityRecoveredAt);
     }
-    field("备份", states[data.destruction.backupState]);
+    field("备份", backupStates[data.destruction.backupState]);
     if (data.destruction.backupRetainUntil) field("备份保留至", data.destruction.backupRetainUntil);
     if (data.destruction.backupDisposedAt) field("备份处置确认时间", data.destruction.backupDisposedAt);
   } else {
