@@ -55,3 +55,35 @@ go -C apps/bento-server test -run '^TestNativeDSHReconnectKubernetes$' -count=1 
 ## 历史验收记录
 
 2026-12-11，BEN-05-09 通过隔离 HTTPS、Chromium 和原生 DSH 的关页、显式停止及节点恢复联验。关页重进复用原 Pod。两轮可信关停后，新 Pod 均挂载原 PVC/PV，DSH Web 读回原会话事件并加载持久主题配置，卷上附件摘要一致。A04 核准环境与目标 CSI 跨节点重挂待验收。
+
+## 2026-12-12 正常释放后恢复已有模型回复
+
+北京时间 13:52:07–13:53:18，C 线在 `e958fc52802ab18737bd10b34f9476c1195c308e` 上完成四项检查。使用本机独立的双 K3s、实际 HTTPS 门户、Keycloak、PostgreSQL、Agent Sandbox 和 HostPath CSI，以及 Chromium 与原生 DSH `0.2.2-rc.5`。按 [BEN-03-01 的本机复跑方法](BEN-03-01-NATIVE-DSH-VERIFICATION.md#复跑) 部署 [#126](https://github.com/thundax-lyp/bento/pull/126) 的确定性流式模型夹具。复用 `9f684b3` 构建的 Bento Server 和 DSH 基础镜像，`git diff --exit-code 9f684b3 e958fc5 -- apps deploy package-lock.json` 通过。前后两只 Pod 实际运行的派生镜像 ID 均为 `sha256:e62498d3bb23f3aa1e405047865f1697fd9f183522db5f2f4b89797a0003f765`。
+
+1. 复用 [A01 浏览器入口](../../../scripts/acceptance/ben-a01.mjs) 和 [只读 Kubernetes 观察器](../../../scripts/acceptance/ben-a02-kubernetes.mjs)，以 C 线专用 Alice 账号经门户打开 Workspace。浏览器看到入口申请 `200`、票据兑换 `303`、原生首页 `200` 和 mux 升级 `101`，加载 7 个脚本及样式资源。观察器核对绑定的 RWOP PVC、PV、就绪 Pod 及持久 DSH Home。
+2. 在原生 DSH 页面内通过 `session/create` 和 `session/prompt` 创建唯一会话并提交带唯一标记的提示。等 `session/events` 出现原提示、固定回复首段标记与最后一个文本增量后，计算返回事件 JSON 的 SHA-256。
+3. 从门户点击「释放计算资源」，核对并接受可能中断 DSH 任务的提示。请求返回 `202`，操作进入 `succeeded`。C 线节点观察器发布匹配原 Pod UID、PVC/PV 和本次操作的 CRI 停止及 CSI 卸载回执。只读观察器确认原 Pod 已消失且引用原 PVC 的可写 Pod 数为 0，随后才重开。
+4. 关闭原 Chromium 上下文，重新登录并从门户重开。原生入口和 mux 状态与首次一致。只读观察器核对同一 Workspace、PVC UID 和 PV UID，以及不同的 Pod UID。新页面直接查询原会话 ID，未重发提示。提示、回复首段和末段均可读回，整个事件 JSON 的 SHA-256 与释放前一致。
+
+| 对象                      | 实测值                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| Workspace ID              | `7094a03a-9302-49a8-927f-1735280cb62f`                                          |
+| PVC UID / PV UID          | `f075cadd-d1ce-41e3-bc04-1887550e5bd2` / `e4aeadaf-2b23-468b-8f2b-9de715a5cdfa` |
+| 原 Pod UID / 重开 Pod UID | `79245551-5772-4d06-beef-f4e9095b2207` / `d5f4e2a0-6ac8-4d56-b1e0-a91fcbac688f` |
+| 释放操作 ID               | `57a407e1-e8c9-4426-bd3a-023136bb8d1a`                                          |
+| DSH 会话 ID               | `session-78bdce08-ab82-4c14-8c6b-814280e15c42`                                  |
+| 释放前后事件 SHA-256      | `531fd82bde32ab372e37b97601412e1cb6ebad2e4879d150cc1009ffcbb849c3`              |
+
+本机原件在 `/Volumes/storage/workspace/bento-worker-stacks/c/ben-05-09/`。以下命令在仓库根运行，其中 `run` 指原件目录。该目录的 `reconnect.mjs` 是本轮将上述会话与释放步骤接入 A01 浏览器入口的临时验收脚本，`setup.zsh` 和 `stop.zsh` 记录本线夹具装配及还原。
+
+```sh
+PATH="/Volumes/storage/workspace/bento-worker-stacks/c/ben-03-01/bin:$PATH" \
+node --env-file=/Volumes/storage/workspace/bento-worker-stacks/c/accounts.env \
+  "$run/reconnect.mjs" --native-dsh "$run/config.json" "$run/new-evidence.json"
+```
+
+`attempt01.json` 的 SHA-256 为 `b96f103b44820776739712bba6645c92ebb7b2a9c77a70434b063f288d9fea98`，`reconnect.mjs` 的 SHA-256 为 `8f98ca28390ae104d156a3da817db27e97f09ca87aecf8019093b79813088f7e`。
+
+复验后再次正常释放 Alice 的 Workspace，清理操作 `df5f48ca-b286-405e-bc7b-9e7af0412644` 回读为 `succeeded`。已恢复 C 线原有镜像配置、移除夹具服务并正常停机，四只 C 线容器均确认停止后交还联调锁。原件为 `cleanup-release.jsonl` 和 `stack-stop.log`。
+
+本轮补齐隔离环境中正常释放后恢复完整模型回复的证据。关页、显式停止、节点失联、配置与附件仍沿用上文既有验收记录。本轮历史查询通过浏览器内的原生 DSH RPC 完成，原生侧栏的历史选择操作未复测。A04 核准环境、目标 CSI 跨节点恢复及恢复时限、生产模型访问仍待验收。
