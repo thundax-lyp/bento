@@ -57,11 +57,14 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
         }
     };
 
-    const media = retentionMedia({
+    const config = {
         evidence, worker: 'test', sign, readSigned, writeSigned, hashFile, assert,
         literal: value => "'" + value + "'", postgres, sourceDb: 'source',
         hasDatabase: () => false, authority: () => ({}), verifyAuthority: () => {}, replayDestruction: () => {},
-    });
+    };
+    const media = retentionMedia(config);
+    await assert.rejects(retentionMedia({ ...config, mount: root }).capture(join(root, 'out-of-range'),
+        300_000_000_000, () => assert.fail('Out-of-range backup must not start')), /valid retention duration/);
     media.init(root);
     const capture = async (name, seconds) => {
         const directory = join(root, name);

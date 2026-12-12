@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 
 const exists = path => lstatSync(path, { throwIfNoEntry: false });
 const date = value => new Date(value).toISOString();
+const endOfRFC3339 = Date.UTC(10_000, 0, 1);
 
 function flush(path) {
     const fd = openSync(path, 'r');
@@ -170,7 +171,7 @@ export function retentionMedia({
         await exclusive(async () => {
             const duration = Number(seconds);
             assert(Number.isSafeInteger(duration) && duration > 0 && (mount || duration <= 30 * 86400) &&
-                Number.isFinite(new Date(Date.now() + duration * 1000).getTime()), 'Supply a valid retention duration in seconds');
+                Date.now() + duration * 1000 < endOfRFC3339, 'Supply a valid retention duration in seconds');
             const state = catalog(true);
             const name = versionName(state, directory);
             const registered = Object.hasOwn(state.versions, name);
@@ -197,7 +198,9 @@ export function retentionMedia({
             flush(directory);
             flush(state.root);
             verifyMedium(state);
-            const retainUntil = date(Date.parse(manifest.start.time) + duration * 1000);
+            const expiration = Date.parse(manifest.start.time) + duration * 1000;
+            assert(expiration < endOfRFC3339, 'Retention expiration is outside the supported timestamp range');
+            const retainUntil = date(expiration);
             state.versions[name] = { digest: sign(manifest, key), retainUntil };
             advanceCatalog(state);
         });
