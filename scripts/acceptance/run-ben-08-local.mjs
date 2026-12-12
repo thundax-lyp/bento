@@ -61,6 +61,8 @@ const env = {
     BENTO_ENV_DOMAIN: "env.test",
     BENTO_DSH_PORT: "3000",
     BENTO_SANDBOX_TEMPLATE: embed ? "base" : "openshell-local-dsh",
+    BENTO_PDF_MAX_BYTES: "131072",
+    BENTO_PDF_WORKSPACE_QUOTA_BYTES: "524288",
 };
 const gatewayPort = Number(
     process.env.BENTO_TEST_OPENSHELL_GATEWAY_PORT ?? 18226,

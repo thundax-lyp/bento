@@ -7,6 +7,7 @@ import {
     atomicWrite,
     BindingMismatch,
     Pending,
+    pdfLimitEnvironment,
     serveProvider,
 } from "./local-bridge.mjs";
 
@@ -246,17 +247,17 @@ async function startRuntime(record) {
             record.volume + ":" + record.generation,
         );
     }
+    const envs = {
+        BENTO_DSH_PORT: String(port),
+        BENTO_DSH_AUTHORITY: authority(record),
+        DSH_HOME: "/workspace/.dsh",
+        ...pdfLimitEnvironment(),
+    };
     await sandbox.commands.run(
         "chmod 755 /opt/bento-local/run-dsh.sh && chmod 700 /opt/bento-local/stop-dsh.sh && " +
-            "exec sudo --preserve-env=BENTO_DSH_PORT,BENTO_DSH_AUTHORITY,DSH_HOME -H -u bento-dsh /opt/bento-local/run-dsh.sh",
-        {
-            background: true,
-            envs: {
-                BENTO_DSH_PORT: String(port),
-                BENTO_DSH_AUTHORITY: authority(record),
-                DSH_HOME: "/workspace/.dsh",
-            },
-        },
+            "exec sudo --preserve-env=" + Object.keys(envs).join(",") +
+            " -H -u bento-dsh /opt/bento-local/run-dsh.sh",
+        { background: true, envs },
     );
 }
 

@@ -14,6 +14,8 @@ export BENTO_DSH_PORT=3000
 
 启动相应的桥接进程，再启动 `go -C apps/bento-server run .`。本地 Provider 使用正常 Workspace 和 Gateway 路由。Kubernetes 的取回和销毁配置只用于 Kubernetes Provider。桥接进程及 Bento Server 在同一可信开发机上运行，回环端口和 Docker socket 由本机管理员管理。
 
+在桥接进程的环境中设置 `BENTO_PDF_MAX_BYTES` 和 `BENTO_PDF_WORKSPACE_QUOTA_BYTES` 可配置沙盒的 PDF 单文件上限和 Workspace 导入配额，单位为字节。E2B 启动 DSH 时注入这些值，OpenShell 在创建沙盒时注入。已创建的 OpenShell 沙盒在保留登记并重开时沿用创建参数。
+
 ## E2B Embed
 
 复用同机 Docker 中的 Embed。API 和应用代理分别监听回环端口 3000 和 3002。在 Worker C，`../e2b-workspace` 是归档的数据根目录。归档容器与桥接进程共用同一个宿主机数据目录。

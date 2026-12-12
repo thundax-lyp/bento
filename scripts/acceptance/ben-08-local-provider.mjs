@@ -170,6 +170,14 @@ try {
     await openWorkspace();
     const before = await summary();
     const origin = before.appUrl;
+    async function verifyPdfLimits() {
+        const response = await get(alice, origin + "/api/bento/workspace-pdf/limits");
+        assert.equal(response.status, 200);
+        const limits = JSON.parse(response.body);
+        assert.equal(limits.maxBytes, Number(process.env.BENTO_PDF_MAX_BYTES || 262144));
+        assert.equal(limits.workspaceQuotaBytes, Number(process.env.BENTO_PDF_WORKSPACE_QUOTA_BYTES || 1048576));
+    }
+    await verifyPdfLimits();
 
     stage = "DSH data and Workspace file";
     const sessionId = "session-" + randomUUID();
@@ -308,6 +316,7 @@ try {
     const after = await summary();
     assert.equal(after.workspaceId, before.workspaceId);
     assert.equal(after.appUrl, origin);
+    await verifyPdfLimits();
     const sessions = await rpc("session/list", { _request: {} });
     assert.ok(
         sessions.items.some((item) => item.sessionId === sessionId),
