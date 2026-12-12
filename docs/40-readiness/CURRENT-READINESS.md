@@ -157,7 +157,7 @@
 | BEN-10-02  | 越权或目标变更     | A03（角色拒绝） / P03（全量） | 已实现   | 受阻     | 核准 MVP 通过：越权、过期及受理前后换卷拒绝                         | 生产授权、入口与 CSI 复验                    | [证据](evidence/BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md)        |
 | BEN-10-03  | 活动写入或停止未知 | P03                           | 已实现   | 受阻     | 核准隔离环境功能通过，确认原写入权释放后删除                        | 生产 P03 真实故障域、组织授权及目标 CSI 证据 | [证据](evidence/BEN-10-03-DESTRUCTION-PROTECTION-VERIFICATION.md)     |
 | BEN-10-04  | 删除超时或局部完成 | P03                           | 已实现   | 受阻     | 隔离 HTTPS 联验删除重投、原卷单次入账与同名重建                     | 生产 Ceph 拓扑、处置授权与备份对账联验       | [证据](evidence/BEN-10-04-DESTRUCTION-RECONCILIATION-VERIFICATION.md) |
-| BEN-10-05  | 备份仍在保留期     | P03                           | 部分实现 | 受阻     | C 线真实配对备份、多版本期限、到期处置回执和恢复锁定已联验          | 生产清册与期限、介质处置及外部备份覆盖       | [隔离证据](evidence/BEN-10-05-BACKUP-RETENTION-VERIFICATION.md)       |
+| BEN-10-05  | 备份仍在保留期     | P03                           | 已实现   | 受阻     | A 线独立 ext4 联验多版本期限、回执缺失、处置续跑及恢复锁定          | 生产保留策略、介质覆盖及目标环境验收         | [证据](evidence/BEN-10-05-BACKUP-RETENTION-VERIFICATION.md)           |
 
 ### BEN-11 生产运行与恢复
 

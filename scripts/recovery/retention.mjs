@@ -2,12 +2,13 @@
 // The trusted directory and signing key belong to the isolated fixture operator.
 import { randomUUID } from 'node:crypto';
 import {
-    closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync,
+    closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const exists = path => lstatSync(path, { throwIfNoEntry: false });
 const date = value => new Date(value).toISOString();
+const endOfRFC3339 = Date.UTC(10_000, 0, 1);
 
 function flush(path) {
     const fd = openSync(path, 'r');
@@ -19,7 +20,7 @@ function flush(path) {
 }
 
 export function retentionMedia({
-    key, evidence, worker, sign, readSigned, writeSigned, hashFile, assert, literal,
+    key, evidence, worker, sign, readSigned, writeSigned, hashFile, assert, literal, mount,
     postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction, externalInventoryAnchor,
 }) {
     const control = join(evidence, 'worker-c-retention');
@@ -45,6 +46,26 @@ export function retentionMedia({
             'Expected a private canonical media directory');
         return [stat.dev, stat.ino].join('/');
     };
+    function mountedMedium(root) {
+        if (!mount) return undefined;
+        assert(process.platform === 'linux' && mount !== '/' && realpathSync(mount) === mount &&
+            root.startsWith(mount + '/') && !evidence.startsWith(mount + '/') && evidence !== mount,
+        'Use a separate Linux mount point and an enrolled child directory');
+        const mounted = readFileSync('/proc/self/mountinfo', 'utf8').split('\n').map(line => {
+            const [fields, filesystem] = line.split(' - ');
+            const path = fields.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, code) => String.fromCharCode(parseInt(code, 8)));
+            return path === mount ? filesystem?.split(' ')[0] : undefined;
+        }).filter(Boolean);
+        const disk = lstatSync(mount);
+        assert(mounted.length === 1 && ['ext4', 'xfs'].includes(mounted[0]) &&
+            disk.dev === lstatSync(root).dev && disk.dev !== lstatSync(evidence).dev,
+        'Expected an independent ext4 or XFS mount backed by a different device');
+        return { mount, filesystem: mounted[0], device: disk.dev, inode: disk.ino };
+    }
+    function verifyMedium(state) {
+        assert(state.medium === folder(state.root) &&
+            JSON.stringify(state.mount) === JSON.stringify(mountedMedium(state.root)), 'Backup medium identity changed');
+    }
     async function exclusive(work) {
         folder(evidence);
         mkdirSync(lock, { mode: 0o700 });
@@ -72,19 +93,24 @@ export function retentionMedia({
             }
         }
         const anchored = sourceLost ? externalInventoryAnchor(anchor(state)) : liveAnchor === anchor(state);
-        assert(anchored && state.worker === worker && state.medium === folder(state.root) &&
+        assert(anchored && state.worker === worker &&
             JSON.stringify(state.authority) === JSON.stringify(authority()), 'Media, source or fixture does not match inventory');
+        verifyMedium(state);
         return state;
     }
-    function init(root) {
+    function checkEnrollment(root) {
         folder(evidence);
-        assert(root !== evidence && !root.startsWith(evidence + '/') && !evidence.startsWith(root + '/') &&
+        assert(!exists(control) && root !== evidence &&
+            !root.startsWith(evidence + '/') && !evidence.startsWith(root + '/') &&
             readdirSync(root).length === 0, 'Inventory requires an empty medium separate from trusted evidence');
-        const medium = folder(root);
+        return { medium: folder(root), mount: mountedMedium(root) };
+    }
+    function init(root) {
+        const medium = checkEnrollment(root);
         mkdirSync(control, { mode: 0o700 });
         const id = randomUUID();
         const prior = JSON.parse(postgres(sourceDb, "SELECT coalesce(jsonb_agg(workspace_id), '[]') FROM default_workspace"));
-        const state = { worker, id, root, medium, authority: authority(), prior, versions: {} };
+        const state = { worker, id, root, ...medium, authority: authority(), prior, versions: {} };
         postgres(sourceDb, `BEGIN;
           CREATE TABLE bento_recovery.retention_anchor (id text PRIMARY KEY, head text NOT NULL);
           INSERT INTO bento_recovery.retention_anchor VALUES (${literal(id)}, ${literal(sign(state, key))});
@@ -115,7 +141,9 @@ export function retentionMedia({
         assert(manifest.worker === worker && sign(manifest, key) === entry.digest, 'Backup manifest differs from inventory');
         verifyAuthority(manifest);
         const allowed = new Set(['manifest.json', 'platform.dump', 'release.json',
-            ...manifest.archives.map(({ identity }) => identity.handle + '.tar')]);
+            ...manifest.archives.flatMap(({ identity }) => [
+                identity.handle + '.tar', identity.handle + '.tar.disposing',
+            ])]);
         assert(readdirSync(directory).every(file => allowed.has(file)), 'Backup contains an unregistered file');
         return { name, entry, manifest, directory };
     }
@@ -136,10 +164,14 @@ export function retentionMedia({
         assert(JSON.stringify(files) === JSON.stringify(versions.map(([name]) => name).sort()) &&
             versions.every(([, entry]) => entry.digest), 'Inventory coverage is incomplete or contains unknown versions');
     }
+    function interruptedCaptures(state) {
+        return state.mount ? join(state.mount.mount, '.bento-interrupted-' + state.id) : control;
+    }
     async function capture(directory, seconds, backup) {
         await exclusive(async () => {
             const duration = Number(seconds);
-            assert(Number.isSafeInteger(duration) && duration > 0 && duration <= 30 * 86400, 'Supply test retention in seconds (1–2592000)');
+            assert(Number.isSafeInteger(duration) && duration > 0 && (mount || duration <= 30 * 86400) &&
+                Date.now() + duration * 1000 < endOfRFC3339, 'Supply a valid retention duration in seconds');
             const state = catalog(true);
             const name = versionName(state, directory);
             const registered = Object.hasOwn(state.versions, name);
@@ -148,8 +180,11 @@ export function retentionMedia({
             // A retry preserves any partially written bytes outside the enrolled medium.
             if (registered && exists(directory)) {
                 folder(directory);
-                renameSync(directory, join(control, 'interrupted-' + name + '-' + randomUUID()));
-                flush(control);
+                const quarantine = interruptedCaptures(state);
+                if (!exists(quarantine)) mkdirSync(quarantine, { mode: 0o700 });
+                folder(quarantine);
+                renameSync(directory, join(quarantine, 'interrupted-' + name + '-' + randomUUID()));
+                flush(quarantine);
                 flush(state.root);
             }
             if (!registered) {
@@ -162,7 +197,10 @@ export function retentionMedia({
             for (const file of readdirSync(directory)) flush(join(directory, file));
             flush(directory);
             flush(state.root);
-            const retainUntil = date(Date.parse(manifest.start.time) + duration * 1000);
+            verifyMedium(state);
+            const expiration = Date.parse(manifest.start.time) + duration * 1000;
+            assert(expiration < endOfRFC3339, 'Retention expiration is outside the supported timestamp range');
+            const retainUntil = date(expiration);
             state.versions[name] = { digest: sign(manifest, key), retainUntil };
             advanceCatalog(state);
         });
@@ -176,21 +214,44 @@ export function retentionMedia({
             retainUntil: pair.entry.retainUntil,
         };
     }
-    async function inspectArchive(state, pair, archive) {
+    async function verifyArchive(path, archive) {
+        const file = exists(path);
+        assert(file?.isFile() && file.nlink === 1 && file.size === archive.bytes &&
+            await hashFile(path) === archive.sha256, 'Archive is missing or its binding differs');
+    }
+    async function inspectArchive(state, pair, archive, operation) {
         const binding = archiveBinding(state, pair, archive);
         const path = join(pair.directory, binding.handle + '.tar');
+        const disposing = path + '.disposing';
         const receiptPath = join(control, pair.name + '.' + binding.handle + '.disposed.json');
         const intent = join(control, pair.name + '.' + binding.handle + '.intent.json');
-        const file = exists(path);
+        const movedPath = join(control, pair.name + '.' + binding.handle + '.moved.json');
+        const donePath = join(control, pair.name + '.' + binding.handle + '.done.json');
         if (exists(receiptPath)) {
             const receipt = read(receiptPath);
-            assert(!file && sign(receipt.binding, key) === sign(binding, key) &&
+            assert(!exists(path) && !exists(disposing) && sign(receipt.binding, key) === sign(binding, key) &&
                 Date.parse(receipt.disposedAt) >= Date.parse(binding.retainUntil), 'Conflicting archive disposal receipt');
-            return { receipt, binding };
+            for (const record of [movedPath, donePath]) {
+                if (exists(record)) assert(sign(read(record), key) === sign({ operation: receipt.operation, binding }, key),
+                    'Archive disposal record differs from its receipt');
+            }
+            return { receipt, binding, movedPath, donePath };
         }
-        assert(file?.isFile() && file.nlink === 1 && file.size === archive.bytes &&
-            await hashFile(path) === binding.sha256, 'Archive is missing or its binding differs');
-        return { path, receiptPath, intent, binding };
+        assert(!exists(donePath), 'Final disposal receipt is missing');
+        const expected = { operation, binding };
+        const hasDisposing = exists(disposing);
+        const moved = exists(movedPath);
+        if (hasDisposing || moved) {
+            assert(operation && !exists(path) && exists(intent) &&
+                sign(read(intent), key) === sign(expected, key), 'Archive disposal is incomplete or conflicts with its intent');
+            if (moved) {
+                assert(sign(read(movedPath), key) === sign(expected, key), 'Archive move record differs from its intent');
+            }
+            if (hasDisposing) await verifyArchive(disposing, archive);
+        } else {
+            await verifyArchive(path, archive);
+        }
+        return { path, disposing, receiptPath, intent, movedPath, donePath, binding };
     }
     async function verifyRestore(directory, manifest) {
         return exclusive(async () => {
@@ -223,6 +284,13 @@ export function retentionMedia({
             const state = catalog();
             assert(state.root === root, 'Wrong retention medium');
             verifyDirectory(state);
+            if (state.mount) {
+                const quarantine = interruptedCaptures(state);
+                if (exists(quarantine)) {
+                    folder(quarantine);
+                    assert(readdirSync(quarantine).length === 0, 'Interrupted backup data awaits media reconciliation');
+                }
+            }
             const records = destruction(db, operation);
             const workspace = records.operation.workspace_id;
             assert(!state.prior.includes(workspace), 'Workspace predates the controlled inventory');
@@ -236,7 +304,7 @@ export function retentionMedia({
                 if (archives.length === 0) continue;
                 const [archive] = archives;
                 replayDestruction(archive.row, records);
-                target.push(await inspectArchive(state, pair, archive));
+                target.push(await inspectArchive(state, pair, archive, operation));
             }
             assert(target.length > 0, 'No matching managed archive is known');
             for (const item of target) {
@@ -249,25 +317,49 @@ export function retentionMedia({
             }
             const now = date(postgres(db, 'SELECT clock_timestamp()'));
             for (const item of target) {
-                if (item.receipt || item.binding.retainUntil > now) continue;
+                if (item.receipt) {
+                    finalizeDisposal(item);
+                    continue;
+                }
+                if (item.binding.retainUntil > now) {
+                    assert(exists(item.path), 'Disposal is in progress before the retention clock permits confirmation');
+                    continue;
+                }
                 const intent = { operation, binding: item.binding };
+                verifyMedium(state);
                 if (!exists(item.intent)) write(item.intent, intent);
-                unlinkSync(item.path);
+                // Retain the original bytes until the move is durable and recorded.
+                // This keeps an unexplained missing archive distinct from a completed purge.
+                if (exists(item.path)) renameSync(item.path, item.disposing);
+                if (!exists(item.movedPath)) {
+                    flush(dirname(item.path));
+                    write(item.movedPath, intent);
+                }
+                if (exists(item.disposing)) unlinkSync(item.disposing);
                 flush(dirname(item.path));
-                assert(!exists(item.path), 'Archive disposal could not be read back');
+                assert(!exists(item.path) && !exists(item.disposing), 'Archive disposal could not be read back');
+                verifyMedium(state);
                 item.receipt = { ...intent, disposedAt: date(postgres(db, 'SELECT clock_timestamp()')) };
                 write(item.receiptPath, item.receipt);
                 item.receipt = read(item.receiptPath);
+                finalizeDisposal(item);
             }
             const remaining = target.filter(item => !item.receipt);
             const retainUntil = remaining.map(item => item.binding.retainUntil).sort().at(-1);
             const nextDue = remaining.map(item => item.binding.retainUntil).sort()[0];
             const disposedAt = retainUntil ? undefined : target.map(item => item.receipt.disposedAt).sort().at(-1);
+            verifyMedium(state);
             const sqlDate = value => value ? literal(value) + '::timestamptz' : 'NULL';
             postgres(db, `INSERT INTO workspace_destruction_backup (operation_id, retain_until, next_due, disposed_at)
               VALUES (${literal(operation)}, ${sqlDate(retainUntil)}, ${sqlDate(nextDue)}, ${sqlDate(disposedAt)})`);
             console.log(JSON.stringify({ operation, retainUntil, disposedAt, disposedArchives: target.length - remaining.length }));
         });
     }
-    return { init, capture, sourceAnchor, sealPath, verifyRestore, reconcile };
+    function finalizeDisposal({ movedPath, donePath }) {
+        if (!exists(movedPath)) return;
+        assert(!exists(donePath), 'Conflicting final disposal record');
+        renameSync(movedPath, donePath);
+        flush(control);
+    }
+    return { checkEnrollment, init, capture, sourceAnchor, sealPath, verifyRestore, reconcile };
 }

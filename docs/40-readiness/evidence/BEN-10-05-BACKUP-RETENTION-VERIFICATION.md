@@ -18,7 +18,9 @@
 3. 平台下线后对每一版本运行 `seal`。短版本到期后运行 `reconcile` 并读回处置回执，确认长版本仍存在。临时移走可信回执或封口，检查恢复拒绝且没有开放凭据。还原可信材料后，用 `restore` 和 `open` 恢复短版本。通过浏览器 `verify` 验证旧凭据失效、对照 Workspace 的原路径与销毁操作可回读。
 4. 恢复后重新运行 `reconcile`，核对长版本仍在保留期。到期后再次对账，然后用同一操作 ID 重投并比对回执字节及对照归档摘要。使用浏览器 `disposition` 及期望状态 `BENTO_EXPECT_BACKUP_STATE` 核对原操作的对外结论。
 
-有清册与源锚分歧、未知版本、绑定错配或无回执的归档缺失时，保持待确认。执行中断造成的未完成捕获或存在处置意图但缺少最终回执的归档，需要保留中断现场，由隔离操作方核对原介质与证据后恢复。仅凭归档缺失无法补发处置回执。恢复缺证据时保持平台下线，重新取得配对清单、原绑定、连续封口及匹配回执后重跑。
+有清册与源锚分歧、未知版本、绑定错配或无回执的归档缺失时，保持待确认。执行中断造成的未完成捕获需要保留中断现场，由隔离操作方核对原介质与证据后恢复。仅凭归档缺失无法补发处置回执。恢复缺证据时保持平台下线，重新取得配对清单、原绑定、连续封口及匹配回执后重跑。
+
+当前处置脚本先签署绑定原操作的意图，将到期归档改名为同目录的 `.disposing` 文件。确认签名移动记录落盘后再删除暂存文件，两处目录项都读回缺失后才写最终回执。同一操作在改名后或删除后中断时可依据这些记录重试。发布结论前将移动记录改为已完成记录。最终回执一旦缺失，已完成记录会阻止补发回执，原操作回到待确认。进程被强制终止可能遗留介质锁，隔离操作方确认原进程已终止且没有其他介质操作后，才可移除空锁目录并重投原操作。执行 `node --test scripts/recovery/retention.test.mjs` 可复现改名后中断、删除后中断、重投与无证据缺失。
 
 ## 2026-12-12 C 线实测
 
@@ -34,3 +36,48 @@ C 线双 K3s v1.34.1+k3s1、HostPath CSI 1.17.1、PostgreSQL 17.12、Keycloak 26
 | 第二版本到期       | 恢复后的原操作先回到待确认，按清册重建投影后仍为 `retained`。长版本到期但尚未对账时再次回到待确认，15:35:26.233 回读 `expired_disposed` 及处置时间。两个目标归档均已缺失，两个回执保留，8 个对照归档的摘要未变。重投不改变回执或时间。换成有签名但关联其他操作的回执，或在版本目录放入未登记文件时，原操作回到待确认，恢复正确材料后回读原处置时间。 |
 
 C 线 `npm run check` 及真实 PostgreSQL 上的 `TestDestructionRequestHTTP` 通过。后者验证运营与授权申请人回读相同状态、期限到达后退回待确认，以及处置时间独立投影。
+
+## A 线 Linux 外部文件系统配置
+
+本轮介质范围为独立挂载的 ext4 或 XFS 文件系统。处置回执证明声明目录的归档及暂存目录项都已删除。该口径覆盖单个 Workspace 归档，对象存储版本、底层快照、镜像副本和物理擦除须单独建立覆盖清册和处置证据。以下配置适用于本线双 K3s、HostPath CSI 和计划内配对恢复。
+
+1. 单独部署 `bento-a-ben1005`，使用全新 PostgreSQL、Keycloak、K3s 数据及合成账号。桥接网段为 `198.19.253.0/28`，平台、沙盒、数据库容器名分别以 `-platform`、`-sandbox`、`-db` 结尾，使用同名网络和 `bento.run=bento-a-ben1005` 标签。沙盒节点为 `a-sandbox`。平台门户和 OIDC 使用 `bento-a-ben1005.test` 子域，回环端口为 18209。
+2. 在运营主机挂载独立文件系统，建一个空的私有清册子目录 `inventory`，权限为 `0700`。签名密钥放在另一设备的私有运营目录，权限为 `0600`，长度至少 32 字节。挂载路径、设备和根目录身份登记进签名清册。挂载丢失或被替换时，查验失败，处置无法确认为成功。重挂导致设备编号或目录身份变化时，保留现场并单独核对介质及清册，禁止重新登记旧数据或跳过校验。
+3. 从仓库根构建[运营工具镜像](../../../deploy/kubernetes/recovery/Dockerfile)。在仅承载隔离夹具的 Docker 主机上绑定 Docker socket。该工具使用 Docker 执行权限访问原 K3s 和 PostgreSQL，因此由独占的受信运营方运行。使用本线 Lima 上的独立 Docker 服务时，浏览器脚本额外设置 `BENTO_RECOVERY_DOCKER_CONTEXT=bento-a-ben1005-lima`。
+
+```sh
+docker build -f deploy/kubernetes/recovery/Dockerfile -t bento-recovery-operator .
+recovery() {
+  docker run --rm --network none \
+    --mount "type=bind,source=${BENTO_DOCKER_SOCKET:-/var/run/docker.sock},target=/var/run/docker.sock" \
+    --mount "type=bind,source=$BENTO_EXT4_MOUNT,target=/media/bento" \
+    --mount "type=bind,source=$BENTO_TRUSTED_DIR,target=/trusted" \
+    bento-recovery-operator "$@"
+}
+recovery init /media/bento/inventory /trusted/key
+# 启动平台，运行浏览器 prepare，再缩容平台并等待 Bento Server Pod 消失。
+recovery backup /media/bento/inventory/short /trusted/key 300
+recovery backup /media/bento/inventory/long /trusted/key 1800
+# 启动平台，运行浏览器 mutate，记录原销毁操作 ID。
+recovery reconcile /media/bento/inventory /trusted/key "$operation"
+# 平台下线并静默后封口。短版本到期后先运行 reconcile。
+recovery seal /media/bento/inventory/long /trusted/key
+recovery restore /media/bento/inventory/long /trusted/key
+recovery open /media/bento/inventory/long /trusted/key
+```
+
+浏览器入口设置 `BENTO_RECOVERY_FIXTURE=a-retention`，沿用上文浏览器步骤及同版本 HostPath 销毁观察者。分别在初始待确认、两个版本保留、短版本到期及两个版本处置后查询原操作。提前取走目标归档，或在原归档已处置后暂移其签名回执，再重试对账，均应维持待确认。恢复应使用仍在保留期的长版本，核对新 OIDC 会话对销毁和撤权对象仍拒绝，对照 Workspace 从原路径读回 PDF 和配置。生产保留期限、容量、自动值守和目标环境验收独立确认。
+
+在外部挂载上重试未完成的备份登记时，旧文件转移到同一挂载的私有中断目录，避免跨设备改名。该目录在运营方对账并处置残留数据前会阻断备份处置确认。
+
+## 2026-12-12 A 线独立挂载实测
+
+A 线使用专用 Lima Ubuntu 26.04、Docker 29.10.2、双 K3s v1.34.1+k3s1、HostPath CSI 1.17.1、PostgreSQL 17.12 和 Keycloak 26.8.2。备份磁盘 `/dev/vdb1` 挂载为 ext4，运营容器读回该介质的设备号为 64785，可信密钥和回执目录的设备号为 46。配对清册登记时已有 Workspace 数量为 0。服务镜像索引为 `sha256:c2951a83aae7f3980bf54e1ac348b89a5d728ebeffe5b1a6089baa4acb49331a`。处置与恢复使用的运营镜像索引为 `sha256:cf684c8f263f48aeff15ef069680262e70e88c15e7032c1157fc5f08a851ae48`。时间均为上海时间。
+
+- 通过浏览器登录，在三个合成 Workspace 中分别写入 337 字节 PDF 和 DSH 配置，正常释放后在 19:56:16.669、19:56:20.977 完成两组配对备份，各含三个卷归档。短版本保留 270 秒，截止 20:00:46.669，长版本保留 1,000 秒，截止 20:13:00.977。
+- 经原入口受理退出及销毁，操作 `7332b789-21bf-4ffb-8748-c0de9ef25a47` 回读在线删除 `confirmed`、备份 `pending_confirmation`。登记对账后回读 `retained` 及长版本的截止时间。
+- 运营容器未绑定外部介质、存在未对账的中断目录、临时移走长版本目标归档，三种情况均拒绝处置并经原入口回读 `pending_confirmation`。重新接回介质和归档并清理合成中断数据后，按原操作对账恢复 `retained`。
+- 短版本自然到期后，在隔离运营容器用 `strace -f -e inject=unlink,unlinkat:error=EIO:when=1` 只中断本次对账中的归档删除。读回目标归档已改名为 `.disposing`、最终回执无文件，门户为 `pending_confirmation`。重投原操作于 20:00:53.387 完成短版本处置，长版本目标归档和对照归档的摘要均未变化。暂移短版本最终回执后原操作再次回到待确认，归还原回执并对账后回到 `retained`，回执字节保持一致。
+- 20:01:02.132 为仍在保留期的长版本封口，连续覆盖日志位置 2 至 16。恢复前移走对照卷的原 PDF。恢复和开放后，3 个旧门户会话和 3 个旧网关凭据均返回 401。销毁与撤权成员经 OIDC 新登录仍无法打开 Workspace。同一销毁操作仍为 `destroyed`，在线删除为 `confirmed`。对照成员重开原卷，从原路径读回 337 字节，SHA-256 为 `64ba9509d8359fbe4f68bdf31fa46fc3ad9ff4e685de51f85e7313efdc7abfc2`，DSH 配置标记一致。恢复后按原操作对账仍为 `retained`，并正常释放对照卷。
+- 长版本自然到期后，对账前回读 `pending_confirmation`。20:13:13.494 对账完成，两版本目标归档均已处置，原操作回读 `expired_disposed` 和处置时间。再次重投时长版本回执、处置时间及仍受保护的对照归档摘要均保持一致。
+- 实现提交为 `b06120b`、`aae168d`、`ab388b6` 和 `83854c2`。补充期限表示范围校验后构建的运营镜像索引为 `sha256:0d319e05a779969675ddd2469ff5c4849d25b28138b948af002e78c686decd16`，用默认容器入口在恢复后重投成功。本线 `npm run check` 通过。另在已合入 BEN-10-04 的主干 `c10a408` 上用独立 PostgreSQL 执行 `TestDestructionRequestHTTP`，验证原申请人和运营方的备份状态读回、到期前后的状态转换，以及原销毁锁定。

@@ -83,8 +83,9 @@ function checkMountedVolume(state, role, address, destination, volume) {
 
 function fixture() {
     const targetSide = ['seal-external', 'restore', 'open'].includes(action);
-    const roles = sourceLoss ? ['db', 'sandbox', 'platform', 'keycloak'] : ['db', 'sandbox', 'platform'];
-    if (sourceLoss) {
+    const roles = sourceLoss || fixtureConfig.externalMount ?
+        ['db', 'sandbox', 'platform', 'keycloak'] : ['db', 'sandbox', 'platform'];
+    if (sourceLoss || fixtureConfig.externalMount) {
         const network = JSON.parse(run(['network', 'inspect', worker]))[0];
         assert(network.Labels['bento.run'] === worker &&
             network.IPAM.Config.some(config => config.Subnet === subnet + '.0/28'),
@@ -94,6 +95,11 @@ function fixture() {
         const state = JSON.parse(run(['inspect', worker + '-' + role]))[0];
         assert(state.State.Running && state.Config.Labels['bento.run'] === worker &&
             Object.keys(state.NetworkSettings.Networks).join() === worker, `Unexpected recovery fixture ${role}`);
+        if (fixtureConfig.externalMount) {
+            const address = { db: 4, sandbox: 3, platform: 2, keycloak: 5 }[role];
+            assert(state.NetworkSettings.Networks[worker].IPAddress === subnet + '.' + address,
+                'Unexpected external retention fixture endpoint');
+        }
         if (!sourceLoss) continue;
         if (role === 'db') {
             const targetMounted = state.Mounts.some(mount => mount.Name === worker + '-target');
@@ -730,8 +736,11 @@ try {
     const key = readFileSync(keyPath);
     assert(key.length >= 32, 'Trusted key must contain at least 32 bytes');
     fixture();
+    const mount = process.env.BENTO_RECOVERY_MOUNT;
+    assert(!fixtureConfig.externalMount || mount, 'Set BENTO_RECOVERY_MOUNT to the external Linux mount point');
     const media = managedMedia ? retentionMedia({
         key, evidence: dirname(keyPath), worker, sign, readSigned, writeSigned, hashFile, assert, literal,
+        mount,
         postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction,
         externalInventoryAnchor: sourceLoss ? expected => hasExternalInventoryAnchor(externalLedger(), expected) : undefined,
     }) : undefined;
@@ -739,6 +748,7 @@ try {
         join(dirname(keyPath), cutoverName);
     if (action === 'init') {
         platformOffline();
+        if (media) media.checkEnrollment(directory);
         postgres(sourceDb, sqlFile('journal.sql'));
         if (media) media.init(directory);
     } else if (action === 'backup') {
