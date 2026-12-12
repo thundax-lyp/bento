@@ -5,14 +5,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { captureCommitted, freezeExternalRecord, hasExternalInventoryAnchor, initializeLedger, readAuthenticated,
-    verifyExternalRecord } from './external-record.mjs';
+    promoteRecoveryPoint, reconcileTransactions, verifyExternalRecord } from './external-record.mjs';
 import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
 
 const run = 'bento-recovery-' + randomUUID().slice(0, 8);
 const sourceHost = run + '-source';
 const ledgerHost = run + '-ledger';
 const targetHost = run + '-target';
-const context = recoveryDockerContext(recoveryFixture('b-loss'));
+const context = recoveryDockerContext(recoveryFixture(process.env.BENTO_RECOVERY_FIXTURE ?? 'b-loss'));
 const directory = mkdtempSync(join(tmpdir(), run));
 const docker = (args, input) => execFileSync('docker', ['--context', context, ...args],
     { input, encoding: 'utf8', timeout: 30_000, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
@@ -92,7 +92,48 @@ try {
         digest: digest(readFileSync(controlPath)) }];
     const positive = prepare('covered', bindings);
     const negative = prepare('uncovered', bindings);
+    const missingTail = prepare('missing_tail', bindings);
+    missingTail.db("INSERT INTO bento_member_revocations VALUES ('missing-tail');");
+    captureCommitted(missingTail.db, ledger, missingTail.manifest, key);
+    ledger(`DELETE FROM bento_external.event WHERE stream_id = '${missingTail.manifest.start.id}';`);
     const uncommitted = prepare('uncommitted', bindings);
+    const rolling = prepare('rolling', bindings);
+    const candidate = (prior, position) => ({
+        ...prior, start: { ...prior.start, position, time: new Date(Date.parse(prior.start.time) + 1000).toISOString() },
+    });
+    const second = candidate(rolling.manifest, '1');
+    const third = candidate(second, '2');
+    const secondAnchor = randomUUID() + '/' + digest('second');
+    const thirdAnchor = randomUUID() + '/' + digest('third');
+    rolling.db("BEGIN; INSERT INTO bento_member_revocations VALUES ('aborted'); ROLLBACK;");
+    rolling.db("INSERT INTO bento_member_revocations VALUES ('second');");
+    assert.deepEqual(reconcileTransactions(rolling.db, ledger, rolling.manifest, key),
+        { committed: 1, rolledBack: 1, unknown: 0 });
+    // Simulate losing the promotion response after its transaction commits.
+    assert.throws(() => promoteRecoveryPoint(rolling.db, input => {
+        const response = ledger(input);
+        if (input.includes('INSERT INTO bento_external.recovery_point')) throw new Error('connection interrupted');
+        return response;
+    }, rolling.manifest, second, key, secondAnchor), /connection interrupted/);
+    promoteRecoveryPoint(rolling.db, ledger, rolling.manifest, second, key, secondAnchor);
+    assert.equal(hasExternalInventoryAnchor(ledger, rolling.inventoryAnchor), false);
+    assert.equal(hasExternalInventoryAnchor(ledger, secondAnchor), true);
+    rolling.db("INSERT INTO bento_member_revocations VALUES ('third');");
+    promoteRecoveryPoint(rolling.db, ledger, second, third, key, thirdAnchor);
+    assert.equal(hasExternalInventoryAnchor(ledger, secondAnchor), false);
+    assert.equal(hasExternalInventoryAnchor(ledger, thirdAnchor), true);
+    rolling.db("INSERT INTO bento_member_revocations VALUES ('after-third');");
+    reconcileTransactions(rolling.db, ledger, third, key);
+    const ambiguous = prepare('ambiguous', bindings);
+    ambiguous.db(`BEGIN;
+        SAVEPOINT rollback_event;
+        INSERT INTO bento_member_revocations VALUES ('ambiguous');
+        ROLLBACK TO SAVEPOINT rollback_event;
+        COMMIT;`);
+    assert.deepEqual(reconcileTransactions(ambiguous.db, ledger, ambiguous.manifest, key),
+        { committed: 0, rolledBack: 0, unknown: 1 });
+    assert.throws(() => promoteRecoveryPoint(ambiguous.db, ledger, ambiguous.manifest,
+        candidate(ambiguous.manifest, '0'), key, thirdAnchor), /Unresolved source transactions/);
     const unarmed = prepare('unarmed', bindings, false);
     assert.throws(() => unarmed.db("INSERT INTO bento_member_revocations VALUES ('revoked');"));
     negative.db("INSERT INTO bento_member_revocations VALUES ('revoked');");
@@ -111,11 +152,17 @@ try {
     // No source read, source fence, or source-generated seal after this point.
     docker(['rm', '-fv', sourceHost]);
     assert.throws(() => positive.db('SELECT 1'));
+    assert.throws(() => freezeExternalRecord(ledger, second, key), /mismatched/);
+    const rolledCutover = freezeExternalRecord(ledger, third, key);
+    assert.deepEqual(rolledCutover.events.map(event => [event.position, event.current.member_id]),
+        [['3', 'after-third']]);
     assert.equal(hasExternalInventoryAnchor(ledger, positive.inventoryAnchor), true);
     assert.equal(hasExternalInventoryAnchor(ledger, positive.inventoryAnchor + '0'), false);
     assert.equal(hasExternalInventoryAnchor(ledger, unarmed.inventoryAnchor), false);
     assert.throws(() => freezeExternalRecord(ledger, unarmed.manifest, key), /unresolved tickets/);
     assert.throws(() => freezeExternalRecord(ledger, negative.manifest, key), /unresolved tickets/);
+    assert.throws(() => freezeExternalRecord(ledger, missingTail.manifest, key), /unresolved tickets/);
+    assert.throws(() => freezeExternalRecord(ledger, ambiguous.manifest, key), /unresolved tickets/);
     assert.throws(() => freezeExternalRecord(ledger, uncommitted.manifest, key), /unresolved tickets/);
     assert.throws(() => freezeExternalRecord(ledger, { ...positive.manifest, database: 'wrong' }, key),
         /mismatched/);
@@ -169,6 +216,7 @@ try {
     writeFileSync(controlPath, controlData);
     assert.equal(digest(readFileSync(controlPath)), expected.digest);
     console.log('PostgreSQL 17 source removed. Verified cutover positions 1–3, session quarantine, destruction and control binding.');
+    console.log('Reconciled transaction rollback, reused its position, promoted two recovery points and retried a lost promotion response.');
     console.log('Rejected unarmed stream, unconfirmed commit, rollback ambiguity, frozen admission, gap, wrong manifest and invalid signature.');
 } catch (error) {
     if (error.stderr) console.error(error.stderr);

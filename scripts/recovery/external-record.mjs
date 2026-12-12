@@ -25,9 +25,14 @@ function startOf(manifest) {
 
 export function initializeLedger(ledger, manifest, key, inventoryAnchor = null) {
     const start = startOf(manifest);
-    ledger(`INSERT INTO bento_external.stream (id, manifest, start_position, inventory_anchor)
+    const initialized = ledger(`INSERT INTO bento_external.stream (id, manifest, start_position, inventory_anchor)
         VALUES (${sql(start.id)}, ${sql(mac(manifest, key))}, ${BigInt(start.position)},
-            ${inventoryAnchor === null ? 'NULL' : sql(inventoryAnchor)});`);
+            ${inventoryAnchor === null ? 'NULL' : sql(inventoryAnchor)})
+        ON CONFLICT (id) DO UPDATE SET id = EXCLUDED.id
+        WHERE stream.manifest = EXCLUDED.manifest AND stream.start_position = EXCLUDED.start_position
+          AND stream.inventory_anchor IS NOT DISTINCT FROM EXCLUDED.inventory_anchor AND stream.frozen_at IS NULL
+        RETURNING id;`);
+    assert(initialized === start.id, 'Stream already belongs to another recovery point or is frozen');
 }
 
 export function hasExternalInventoryAnchor(ledger, expected) {
@@ -53,7 +58,8 @@ export function captureCommitted(source, ledger, manifest, key) {
                     AND ((tgname = 'recovery_record' AND tgfoid = 'bento_recovery.record()'::regprocedure)
                         OR (tgname = 'recovery_no_truncate'
                             AND tgfoid = 'bento_recovery.reject_truncate()'::regprocedure))))) = 11
-            THEN coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.position), '[]'::jsonb) END
+            THEN coalesce(jsonb_agg(CASE WHEN to_jsonb(e)->>'source_xid' IS NULL
+                THEN to_jsonb(e) - 'source_xid' ELSE to_jsonb(e) END ORDER BY e.position), '[]'::jsonb) END
         FROM bento_recovery.event e WHERE position > ${BigInt(start.position)};
     `);
     assert(committed.startsWith('['), 'Source journal identity or capture triggers changed');
@@ -66,11 +72,75 @@ export function captureCommitted(source, ledger, manifest, key) {
         confirmed AS (
             UPDATE bento_external.event e SET confirmed = true FROM committed c
             WHERE e.stream_id = ${sql(start.id)} AND e.payload = c.value
-              AND e.position = (c.value->>'position')::bigint
+              AND NOT e.aborted AND e.position = (c.value->>'position')::bigint
               AND e.ticket = (c.value->>'external_ticket')::uuid RETURNING e.ticket
         )
         SELECT 1 / ((SELECT count(*) FROM confirmed) = (SELECT count(*) FROM committed))::integer;
         UPDATE bento_external.stream SET armed = true WHERE id = ${sql(start.id)};
+        COMMIT;`);
+}
+
+// Aborted top-level transactions are provable even while the source is live.
+// In-progress, aged-out and committed transactions without an exact journal
+// match remain unresolved, including ambiguous savepoint rollbacks.
+export function reconcileTransactions(source, ledger, manifest, key) {
+    captureCommitted(source, ledger, manifest, key);
+    const { id } = startOf(manifest);
+    const pending = ledger(`SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'ticket', ticket, 'xid', payload->>'source_xid')), '[]'::jsonb)
+        FROM bento_external.event WHERE stream_id = ${sql(id)} AND NOT confirmed AND NOT aborted;`);
+    const outcomes = source(`SELECT coalesce(jsonb_agg(value->>'ticket'), '[]'::jsonb)
+        FROM jsonb_array_elements(${sql(pending)}::jsonb)
+        WHERE pg_xact_status((value->>'xid')::xid8) = 'aborted';`);
+    return JSON.parse(ledger(`BEGIN;
+        SET LOCAL synchronous_commit = on;
+        SELECT 1 / (EXISTS (SELECT FROM bento_external.stream WHERE id = ${sql(id)}
+            AND manifest = ${sql(mac(manifest, key))} AND frozen_at IS NULL FOR UPDATE))::integer;
+        UPDATE bento_external.event SET aborted = true
+        WHERE stream_id = ${sql(id)} AND NOT confirmed
+          AND ticket IN (SELECT value::uuid FROM jsonb_array_elements_text(${sql(outcomes)}::jsonb));
+        SELECT jsonb_build_object('committed', count(*) FILTER (WHERE confirmed),
+            'rolledBack', count(*) FILTER (WHERE aborted),
+            'unknown', count(*) FILTER (WHERE NOT confirmed AND NOT aborted))
+        FROM bento_external.event WHERE stream_id = ${sql(id)};
+        COMMIT;`).split('\n').at(-1));
+}
+
+export function promoteRecoveryPoint(source, ledger, previous, next, key, inventoryAnchor) {
+    const prior = startOf(previous);
+    const point = startOf(next);
+    const binding = mac(next, key);
+    assert(point.id === prior.id && BigInt(point.position) >= BigInt(prior.position) &&
+        Date.parse(point.time) > Date.parse(prior.time), 'Recovery point does not follow its predecessor');
+    assert(source('SELECT position FROM bento_recovery.cursor') === point.position,
+        'Source journal has advanced beyond the candidate recovery point');
+    const active = ledger(`SELECT manifest FROM bento_external.stream WHERE id = ${sql(point.id)}
+        AND armed AND frozen_at IS NULL;`);
+    const isRetry = active === binding;
+    const report = reconcileTransactions(source, ledger, isRetry ? next : previous, key);
+    assert(report.unknown === 0, 'Unresolved source transactions block promotion');
+    ledger(`BEGIN;
+        SET LOCAL synchronous_commit = on;
+        SELECT 1 / (EXISTS (SELECT FROM bento_external.stream WHERE id = ${sql(point.id)}
+            AND armed AND frozen_at IS NULL AND manifest = ${sql(isRetry ? binding : mac(previous, key))}
+            AND (${!isRetry} OR EXISTS (SELECT FROM bento_external.recovery_point
+                WHERE stream_id = ${sql(point.id)} AND manifest = ${sql(mac(previous, key))}))
+            AND admitted_count = (SELECT count(*) FROM bento_external.event WHERE stream_id = ${sql(point.id)})
+            FOR UPDATE))::integer;
+        SELECT 1 / (NOT EXISTS (SELECT FROM bento_external.event
+            WHERE stream_id = ${sql(point.id)} AND (
+                (NOT confirmed AND NOT aborted) OR position > ${BigInt(point.position)} AND NOT aborted)))::integer;
+        SELECT 1 / ((SELECT count(*) FROM bento_external.event WHERE stream_id = ${sql(point.id)}
+            AND confirmed AND position > ${BigInt(prior.position)} AND position <= ${BigInt(point.position)})
+            = ${BigInt(point.position) - BigInt(prior.position)})::integer;
+        INSERT INTO bento_external.recovery_point (stream_id, manifest, position, inventory_anchor)
+        SELECT id, manifest, start_position, inventory_anchor FROM bento_external.stream
+        WHERE id = ${sql(point.id)} AND NOT ${isRetry} ON CONFLICT (stream_id, manifest) DO NOTHING;
+        UPDATE bento_external.stream SET manifest = ${sql(binding)}, start_position = ${BigInt(point.position)},
+            inventory_anchor = ${sql(inventoryAnchor)}
+        WHERE id = ${sql(point.id)} AND (manifest <> ${sql(binding)} OR inventory_anchor = ${sql(inventoryAnchor)});
+        SELECT 1 / (EXISTS (SELECT FROM bento_external.stream WHERE id = ${sql(point.id)}
+            AND inventory_anchor = ${sql(inventoryAnchor)} AND manifest = ${sql(binding)}))::integer;
         COMMIT;`);
 }
 
@@ -114,9 +184,12 @@ export function freezeExternalRecord(ledger, manifest, key) {
             'events', coalesce(jsonb_agg(e.payload || jsonb_build_object('position', e.position::text)
                 ORDER BY e.position) FILTER (WHERE e.position IS NOT NULL), '[]'::jsonb))
         FROM bento_external.stream s LEFT JOIN bento_external.event e ON e.stream_id = s.id
+            AND e.confirmed AND e.position > s.start_position
         WHERE s.id = ${sql(start.id)} AND s.manifest = ${sql(binding)} AND s.frozen_at IS NOT NULL AND s.armed
-        GROUP BY s.id
-        HAVING bool_and(e.confirmed) IS DISTINCT FROM false;`);
+          AND s.admitted_count = (SELECT count(*) FROM bento_external.event a WHERE a.stream_id = s.id)
+          AND NOT EXISTS (SELECT FROM bento_external.event a WHERE a.stream_id = s.id
+            AND NOT a.confirmed AND NOT a.aborted)
+        GROUP BY s.id;`);
     assert(evidence, 'External record is missing, mismatched or has unresolved tickets');
     return verifyExternalRecord(manifest, JSON.parse(evidence), key);
 }
@@ -131,19 +204,26 @@ function postgres(service) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const [action, manifestPath, keyPath, output] = process.argv.slice(2);
     try {
-        assert(['init', 'capture', 'freeze'].includes(action) && manifestPath && keyPath &&
+        assert(['init', 'capture', 'reconcile', 'freeze'].includes(action) && manifestPath && keyPath &&
             (action !== 'freeze' || output),
-        'Usage: external-record.mjs init|capture|freeze MANIFEST KEY [CUTOVER_OUTPUT]');
+        'Usage: external-record.mjs init|capture|reconcile|freeze MANIFEST KEY [CUTOVER_OUTPUT]');
         const key = readFileSync(keyPath);
         assert(key.length >= 32, 'Recovery signing key must contain at least 32 bytes');
         const manifest = readAuthenticated(manifestPath, key);
         const ledger = postgres('bento-recovery-operator');
         if (action === 'init') initializeLedger(ledger, manifest, key);
         if (action === 'capture') captureCommitted(postgres('bento-recovery-source'), ledger, manifest, key);
+        if (action === 'reconcile') console.log(JSON.stringify(
+            reconcileTransactions(postgres('bento-recovery-source'), ledger, manifest, key)));
         if (action === 'freeze') {
             const body = freezeExternalRecord(ledger, manifest, key);
-            writeFileSync(output, JSON.stringify({ body, signature: mac(body, key) }) + '\n',
-                { flag: 'wx', mode: 0o600 });
+            try {
+                writeFileSync(output, JSON.stringify({ body, signature: mac(body, key) }) + '\n',
+                    { flag: 'wx', mode: 0o600 });
+            } catch (error) {
+                if (error.code !== 'EEXIST') throw error;
+                assert.deepEqual(readAuthenticated(output, key), body, 'Existing cutover evidence differs from the sealed ledger');
+            }
         }
     } catch (error) {
         console.error(error instanceof assert.AssertionError ? error.message : 'External recovery record unavailable');
