@@ -171,6 +171,7 @@ try {
     }
     check(config.isolated === undefined || typeof config.isolated === 'boolean', 'Invalid isolated flag');
     if (operationsExit && config.operationsExit?.dispositionAudit) evidence.scenario = 'BEN-A04 / BEN-07-01';
+    if (operationsExit && config.operationsExit?.retrieval) evidence.scenario = 'BEN-A03 / BEN-09-06';
     if (operationsExit && config.operationsExit?.retrieval && config.operationsExit?.destruction) {
         evidence.scenario = 'BEN-A03 / BEN-09-06 / BEN-10-01';
         evidence.profile = 'retrieval-then-destruction';
