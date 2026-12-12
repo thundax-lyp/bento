@@ -214,6 +214,22 @@ func verifyAllocationMaintenance(t *testing.T, backend environment.Provider, che
 		return current
 	}
 
+	// Begin with a fresh deployment whose Provider is installed but closed
+	// to new allocations. Both replicas must enforce the admission state.
+	execute(`UPDATE workspace_allocation_admission SET enabled = false WHERE backend = 'kubernetes'`)
+	for _, replica := range []*httptest.Server{replicaA, replicaB} {
+		var problem map[string]string
+		if receipt := send(replica, "active", "POST", openPath, "active-open", 503, &problem); receipt != "" ||
+			problem["code"] != allocationPausedCode {
+			t.Fatalf("closed Provider returned an unexpected open result: %q, %v", receipt, problem)
+		}
+	}
+	var initialWorkspaces int
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM default_workspace`).Scan(&initialWorkspaces)
+	if err != nil || initialWorkspaces != 0 || provider.calls.Load() != 0 {
+		t.Fatalf("closed Provider acquired resources: rows=%d calls=%d err=%v", initialWorkspaces, provider.calls.Load(), err)
+	}
+	execute(`UPDATE workspace_allocation_admission SET enabled = true WHERE backend = 'kubernetes'`)
 	activeReceipt := open(replicaA, "active", "active-open")
 	active := waitReady(replicaB, "active", activeReceipt)
 	checkResources(1)

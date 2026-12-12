@@ -123,6 +123,14 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	}
 
 	const route = "/api/v1/ops/workspaces/workspace/retrievals"
+	var openFailure map[string]string
+	const newOpen = "/api/v1/workspaces/default/open"
+	locationBeforeRetrieval, rejected := send("POST", newOpen, "member", portal.URL, "new-open", "", 503)
+	if err := json.Unmarshal([]byte(rejected), &openFailure); err != nil ||
+		locationBeforeRetrieval != "" || openFailure["code"] != allocationPausedCode {
+		t.Fatalf("new allocation should be blocked during retrieval: location=%q body=%s err=%v",
+			locationBeforeRetrieval, rejected, err)
+	}
 	const payload = `{"ticketId":"ORG-42","claimantVerificationRef":"verification-7","relativePath":"docs/report.pdf","reason":"approved handover"}`
 	post := func(key, body string, want int) (string, string) {
 		t.Helper()
