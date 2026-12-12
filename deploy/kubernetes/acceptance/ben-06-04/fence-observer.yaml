@@ -1,0 +1,83 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-longhorn-fence-observer
+    namespace: bento-sandbox
+rules:
+    - apiGroups: [agents.x-k8s.io]
+      resources: [sandboxes]
+      verbs: [get]
+    - apiGroups: [""]
+      resources: [pods, persistentvolumeclaims]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-longhorn-fence-observer
+    namespace: bento-sandbox
+subjects:
+    - kind: ServiceAccount
+      name: bento-fence-observer
+      namespace: bento-fence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-longhorn-fence-observer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+    name: bento-longhorn-fence-observer
+    namespace: longhorn-system
+rules:
+    - apiGroups: [longhorn.io]
+      resources: [volumes]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+    name: bento-longhorn-fence-observer
+    namespace: longhorn-system
+subjects:
+    - kind: ServiceAccount
+      name: bento-fence-observer
+      namespace: bento-fence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: bento-longhorn-fence-observer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+    name: bento-ben0604-fence-observer
+rules:
+    - apiGroups: [""]
+      resources: [namespaces]
+      resourceNames: [kube-system]
+      verbs: [get]
+    - apiGroups: [""]
+      resources: [nodes]
+      resourceNames: [ben0604-writer]
+      verbs: [get, patch]
+    - apiGroups: [""]
+      resources: [persistentvolumes]
+      verbs: [get]
+    - apiGroups: [storage.k8s.io]
+      resources: [volumeattachments]
+      verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+    name: bento-ben0604-fence-observer
+subjects:
+    - kind: ServiceAccount
+      name: bento-fence-observer
+      namespace: bento-fence
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: bento-ben0604-fence-observer
