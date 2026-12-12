@@ -213,6 +213,14 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | K8S-P08 备份与恢复           | 在隔离环境使用配对恢复点还原，核对 4 小时 RTO 和 24 小时 RPO。应用快照后的撤权与销毁记录，证据缺失时锁定。           | 部分实现 | **受阻**。B 线已通过功能演练。生产核准拓扑、独立连续日志、数据规模、备份保留和时限未验。                                            | [隔离证据](evidence/BEN-11-02-PAIRED-RECOVERY-VERIFICATION.md) · [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p08-备份配对还原和防止旧授权复活) |
 | K8S-P09 升级与运营           | 有活跃连接及未决操作时滚动升级、独立中断及恢复、后端维护暂停分配、值班告警与角色审计。                               | 待实现   | **受阻**。缺可运行的相邻版本和生产运行配置，无升级、维护及运营证据。                                                                | [验收入口](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p09-滚动升级运营告警与维护)                                                                        |
 
+### BEN-06-04 / K8S-P04 阻塞与恢复条件
+
+2026-12-12 低成本预检在共享 Docker Desktop ARM64 VM 进行。VM 共 8 GiB，检查时约有 2.65 GiB 可用。LinuxKit 7.0.14 未启用 `iscsi_tcp`、`nvme_tcp`、`ublk` 或内核 RBD，未预留 huge pages。参考集群只注册了 HostPath CSI，现有隔离证据覆盖旧节点恢复通信后确认停止、卸载和原节点重挂。共享资源和部署未调整。
+
+NBD 已编入内核，容器内可见 `/dev/nbd0`。[Ceph-CSI v3.18.2](https://github.com/ceph/ceph-csi/tree/v3.18.2) 的固定版本清单支持 `rbd-nbd`，上游还提供 [CSI-Addons NetworkFence](https://ceph.github.io/ceph-csi/csi-addons/networkfence/) 将客户端地址加入 Ceph blocklist。本轮没有可用的 Ceph 复制集群，也未验证 NetworkFence 执行结果、旧端写入被拒绝或运行时已停止。
+
+恢复执行需要隔离的多节点 Linux 环境、固定版本复制 CSI、可独立故障的沙盒和存储节点，以及可在原节点失联时核验的运行时与存储隔离。回执必须匹配原实例、绑定、卷及关停操作。按 [K8S-P04](KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p04-沙盒与存储单节点故障旧写入权回收) 从正常门户与原生 DSH 分别演练两类故障，核对回收先于重新授予、原卷跨节点重挂、入口和 Workspace 恢复时限以及已确认文件的 RPO 0。
+
 ## 按批次查看 · 其他后端独立准入
 
 | 验收组  | 本行状态覆盖的场景与部署范围                                                                                                      | 开发状态 | 验收状态与所缺证据                                                       | 验收入口                                                   |
