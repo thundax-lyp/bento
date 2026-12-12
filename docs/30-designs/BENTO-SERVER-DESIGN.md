@@ -66,7 +66,7 @@ Bento 以 OIDC 的 `(issuer, subject)` 识别成员。邮箱相同的主体分�
 
 销毁受理复核已登记的退出、授权和原存储目标，在同一事务持久化销毁锁。此时旧写入权可能仍待确认。锁立即阻止重挂、新取回和领取。销毁工作器占用原操作和 Workspace 行，核对退出释放记录以及取回任务的执行、清理和暂存状态。无取回记录时仍检查原 PVC 的 Job 和 Pod 引用。已有历史取回但缺少可验证的清理状态时继续等待。工作器先提交原 CSI 目标，再用专用身份和 PVC UID、资源版本前置条件提交删除。同一操作重试沿用已提交的目标及 Sandbox 上的证据起点。
 
-部署销毁执行需要配置 `BENTO_DESTRUCTION_EVIDENCE_NAMESPACE`、`BENTO_DESTRUCTION_KUBECONFIG` 和 `BENTO_DESTRUCTION_KUBE_CONTEXT`。读取者与删除者使用同一沙盒集群的独立权限。可信存储观察端在独立命名空间写入 ConfigMap，名称由原销毁目标和证据起点计算，`data.evidence` 含 `Observation`、`ObservedAt`、`Source`、`OnlineDeleted` 及可用的 `StorageReceipt`。读取者和删除者均无权写入回执。观察端需按部署选用的存储实现，隔离验收使用 HostPath CSI 观察端。 [销毁 RBAC](../../deploy/kubernetes/destruction/access.yaml) · [回执读取代码](../../apps/bento-server/internal/environment/destruction_receipt.go)
+部署销毁执行需要配置 `BENTO_DESTRUCTION_EVIDENCE_NAMESPACE`、`BENTO_DESTRUCTION_KUBECONFIG` 和 `BENTO_DESTRUCTION_KUBE_CONTEXT`。读取者与删除者使用同一沙盒集群的独立权限。可信存储观察端在独立命名空间写入 ConfigMap，名称由原销毁目标和证据起点计算，`data.evidence` 含 `Observation`、`ObservedAt`、`Source`、`OnlineDeleted` 及可用的 `StorageReceipt`、`CapacityReceipt`。容量回执引用同一原卷的 CSI 事件，并带观察口径和时间。工作器在在线数据确认后按原 PV UID 持久化一次容量入账。在线删除成功后仍可在原操作追踪延迟回执。读取者和删除者均无权写入回执。观察端需按部署选用的存储实现，隔离验收使用 [HostPath CSI 观察端](../../apps/bento-server/cmd/hostpath-destruction/main.go)。它读取固定驱动的非空操作删除日志与成功 RPC，并独立核实原卷目录消失。HostPath 的目录卷按原分配释放记账。共享文件系统的空闲空间波动、PVC 容量声明及备份均采用独立口径。 [销毁 RBAC](../../deploy/kubernetes/destruction/access.yaml) · [回执读取代码](../../apps/bento-server/internal/environment/destruction_receipt.go)
 
 ## A01–A03 验收与 Server 契约
 

@@ -195,6 +195,10 @@ function show(data) {
     field("在线删除", states[data.destruction.onlineDeletion]);
     field("CSI 回收", states[data.destruction.storageReclamation]);
     field("容量恢复", states[data.destruction.capacityRecovery]);
+    if (data.destruction.capacityRecoveryBasis === "hostpath_allocation_released") {
+      field("回收依据", "原 HostPath 卷分配已释放");
+      field("容量确认时间", data.destruction.capacityRecoveredAt);
+    }
     field("备份", states[data.destruction.backupState]);
   } else {
     field("销毁", "无销毁操作");

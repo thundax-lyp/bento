@@ -329,10 +329,20 @@ func TestDestructionRequestHTTP(t *testing.T) {
 		t.Fatalf("exit status did not reflect online deletion: %s", disposed)
 	}
 	tick()
-	if probe.attempts != 3 {
+	if probe.attempts != 4 {
 		t.Fatal("completed destruction called the Provider again")
 	}
-	if loc, replay := send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 202); loc != operationLocation || replay != reclaimed {
+	_, recovered := send("GET", operationLocation, "operator", "", "", "", 200)
+	if !strings.Contains(recovered, `"capacityRecovery":"confirmed"`) ||
+		!strings.Contains(recovered, `"capacityRecoveryBasis":"hostpath_allocation_released"`) ||
+		!strings.Contains(recovered, `"backupState":"pending_confirmation"`) {
+		t.Fatalf("delayed capacity evidence not reflected: %s", recovered)
+	}
+	tick()
+	if probe.attempts != 4 {
+		t.Fatal("confirmed capacity was processed again")
+	}
+	if loc, replay := send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 202); loc != operationLocation || replay != recovered {
 		t.Fatalf("replay did not return the same operation and result: %s %s", loc, replay)
 	}
 
@@ -372,9 +382,16 @@ func (p *destructionTestProvider) Destroy(_ context.Context, target environment.
 		return environment.DestructionResult{}, environment.ErrDestructionSubmissionUnconfirmed
 	}
 	result := environment.DestructionResult{OnlineDeletion: environment.DestructionConfirmed}
-	if p.attempts == 3 {
+	if p.attempts >= 3 {
 		result.StorageReclamation = environment.DestructionConfirmed
 		result.StorageReceipt = environment.CSIReclamationReceipt{OperationID: target.OperationID, EventID: "receipt"}
+	}
+	if p.attempts == 4 {
+		result.CapacityRecovery = environment.DestructionConfirmed
+		result.CapacityRecoveryKey = "original-credit"
+		result.CapacityReceipt = environment.CapacityRecoveryReceipt{
+			Basis: environment.HostPathAllocationReleased, CSIEventID: "receipt", ObservedAt: time.Now().UTC(),
+		}
 	}
 	return result, nil
 }
