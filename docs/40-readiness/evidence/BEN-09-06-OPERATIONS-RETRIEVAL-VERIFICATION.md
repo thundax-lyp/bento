@@ -2,6 +2,31 @@
 
 HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实际使用的 Provider、凭证与数据范围保留。记录尚未将每轮运行绑定至精确源码提交。
 
+## 2026-12-12 本机双 K3s 联验
+
+应用基线 `9f684b3bc237789a915022e40901db8ddb9e5046`，部署镜像 `bento-local-server:9f684b3`，镜像 ID `sha256:ac60a3f399d1d9eb6b5bf1f61cedf6e1f0731b724cb3c70c97c2ebd71c2678cf`。两份样本使用验收脚本提交 `2c2b4932d24485bb0cbe5fd95ffbe4cb7641f372`。WORKER A 取得共享时段后运行本线专用 NGINX HTTPS、Keycloak 26.8.2、PostgreSQL 17.12、Agent Sandbox 1.0.10、HostPath CSI 1.17.1 及 DSH 0.2.2-rc.5。平台与沙盒均运行 K3s `v1.34.1+k3s1`，`kube-system` UID 分别为 `f1fade84-0281-4dcf-8b61-daf7df1bdf8d` 与 `25c865b3-3045-4eb3-9aab-af6bed26d0a9`。
+
+### 复跑
+
+1. 按本机环境说明取得共享时段并启动 A 线。准备两个专用退出账号，分别用于默认留存和短留存，再准备一个普通对照账号和一个运营账号。使用单独的测试工单、领取人引用和小 PDF。
+2. 从 [退出配置示例](../../../scripts/acceptance/ben-a03-exit.example.json) 派生两份配置。以 [Kubernetes 观察器](../../../scripts/acceptance/ben-a03-kubernetes.mjs)提供写入权回执、独立原卷只读复核和 `retrieval-audit`，数据库观察使用只读事务。配置 `operationsExit.retrieval.actorId` 和 `operationsExit.retrieval.auditCommand`。通过本机 HTTPS 代理映射测试域名时，用 `BENTO_A03_BROWSER_PROXY` 为 Chromium 及其请求上下文指定同一回环 HTTP 代理，供回程入口与 API 请求使用。Chromium 信任本线入口证书的公钥指纹，Node.js 通过 `NODE_EXTRA_CA_CERTS` 信任本线 CA。
+3. 使用默认 `720h` 留存跑正常样本。再仅将 A 线 Bento Server 的 `BENTO_WORKSPACE_RETENTION` 调为 `180s` 并等待滚动部署完成。用第二个退出账号，设置 `operationsExit.retrieval.verifyExpiry: true`，以独立的 Workspace 和新证据路径重跑。等待实际截止点，保留数据库原期限。
+4. 每轮用 `node scripts/acceptance/ben-a01.mjs --operations-exit "$config" "$evidence"`。回读沙盒中带 `bento-retrieval` 标签的 Job 和 Pod，确认均已清理。完成后恢复 A 线默认配置和名单，按本机流程正常停机并交还共享时段。
+
+### 默认留存样本
+
+- 退出 `61a44766-254e-41f0-bf19-4f530a3a961f` 与回收 `85dcd6c1-5dd8-4440-9778-fe449d69f012` 指向同一 Workspace `0c50c1c6-9f06-45a6-bea8-a5c9a291c24f`。运行时和 CSI 确认旧写入端释放，原 PVC/PV UID 为 `6dcf7783-7f38-4d40-a106-59061e70ba93` / `7d6d1f63-28ff-474d-9f1c-46fd6cafeccc`。原门户会话与 Workspace 地址返回 `401`，旧票据返回 `404`，重新登录返回 `403`，旧 WebSocket 在退出提交后 22 ms 关闭。
+- 运营授权的相对路径为 `bento-a03-ac8839d3-d656-4877-8fda-1d9fcc1ec28f.pdf`。原卷只读复核、私有暂存和运营下载均为 337 字节，SHA-256 为 `64ba9509d8359fbe4f68bdf31fa46fc3ad9ff4e685de51f85e7313efdc7abfc2`。对照成员维持原绑定和文件访问，尝试授权返回 `403`，未新增取回记录。
+- 取回 `ecd282e5-e22b-4333-be28-e157c6140583` 绑定同一原退出、回收、卷、操作者、工单与授权路径。Job UID 为 `53164847-105e-4732-a80e-d4f621e4d7fc`，清理已确认且集群回读无取回 Job 或 Pod。领取 `bd1dd80e-c649-4420-98f5-c10e717f4ed2` 留有授权及完成时间，传输结果为 `server_write_completed`，外部交接为 `unconfirmed`。
+
+### 独立 180 秒留存样本
+
+- Workspace `250ff64a-9373-485f-b92e-68a0f1af9800` 的 PVC/PV UID 为 `f564e101-b9fe-400e-91a1-5a6e64df6bda` / `2283c5e2-d0f3-40f1-9f57-191a49f857aa`。退出 `e79d7a3a-90a0-4043-9268-4512234b4b02` 在 `2026-12-12T05:47:52.332249Z` 生效，截止为 `2026-12-12T05:50:52.332249Z`。原卷只读复核后成功取回和领取，PDF 为 337 字节，SHA-256 与默认留存样本一致。取回 `a6c6ffb2-ad7b-4e51-87e6-07f4d3566876` 的 Job UID 为 `f4dc24de-a0ab-40dd-8b0e-5eb43fb9769b`，集群回读无取回 Job 或 Pod。
+- 到期后原退出返回 `retention_expired`，组织取回渠道消失。使用新键提交授权和领取均返回 `409`。领取无附件，数据库仍只有原取回操作。拒绝领取 `3fed3c0f-f858-4ccb-90fb-b4695e9e7002` 的操作者与原授权一致，结果为 `eligibility_denied`，授权时间为空，拒绝时间为 `2026-12-12T05:50:53.400217Z`。
+- 首次正常样本运行在 Playwright API 请求连接处中断。显式为浏览器和请求上下文配置本机回环代理后复验通过。短留存首次启动碰到滚动部署后登录入口返回 `504`，待入口恢复到 `303` 后重跑，超期计时使用实际退出记录。
+
+本机双 K3s 的 BEN-A03 / BEN-09-06 正常运营取回、领取和超期拒绝通过。正式目标环境、组织核准渠道及真实外部接收回执仍待取证。
+
 ## BEN-A03 / BEN-09-06 组织渠道交接记录
 
 2026-12-11，在 Bento A 的 `/Volumes/storage/workspace/bento-a` 执行。起始提交为 `fa6acc74df15bb50886e032a48587a76d0f565d9`，实现提交为 `6a50fb84a40effddb043285f40f51e797099aa8c`，浏览器验收提交为 `35e19716f111d9cfec2262bf892a992f0fb53519`。测试使用本线专用的本机 PostgreSQL 17.12（UTC、独立 Unix socket）、Go 1.25.3、Node.js 22.23.2 和 Playwright 1.66.0 的 Chromium。Bento 应用通过真实 HTTPS 入口访问，Provider 使用替身，组织工单和证据引用均为合成值。真实 PVC 的证据见后续分轮记录。
