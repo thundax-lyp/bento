@@ -249,7 +249,18 @@ done`)
 	if replay, err := driver.Destroy(ctx, target); err != nil || replay != reclaimed || submissions.Load() != 2 {
 		t.Fatalf("same-operation replay changed the receipt or issued another delete: %+v %v", replay, err)
 	}
-	t.Log("original CSI reclamation receipt matched and replayed with a stable key; platform capacity remained pending")
+	capacity := d
+	capacity.Probe = k.ObserveHostPathDestruction
+	recovered, err := capacity.Destroy(ctx, target)
+	if err != nil || recovered.CapacityRecovery != DestructionConfirmed || recovered.CapacityRecoveryKey == "" ||
+		recovered.CapacityReceipt.CSIEventID != recovered.StorageReceipt.EventID {
+		t.Fatalf("original allocation release not confirmed: %+v %v", recovered, err)
+	}
+	if replay, err := capacity.Destroy(ctx, target); err != nil || replay.CapacityRecoveryKey != recovered.CapacityRecoveryKey ||
+		replay.CapacityReceipt.CSIEventID != recovered.CapacityReceipt.CSIEventID || submissions.Load() != 2 {
+		t.Fatalf("replay changed the original credit or issued another DELETE: %+v %v", replay, err)
+	}
+	t.Log("CSI and capacity receipts match the original volume, with a stable capacity credit on replay")
 	stale := d
 	stale.Probe = func(context.Context, DestructionObservation) (DestructionEvidence, error) {
 		return DestructionEvidence{Target: target, ObservedAt: time.Now().Add(-time.Minute), OnlineDeleted: true}, nil
@@ -265,7 +276,7 @@ done`)
 		uid, nextPV, err := k.boundVolume(ctx, claim, owner)
 		return err == nil && uid+"/"+nextPV.Metadata.UID != o.Volume
 	})
-	reject(d, target)
+	reject(capacity, target)
 	if _, _, err := k.boundVolume(ctx, claim, owner); err != nil {
 		t.Fatal("same-name PVC was damaged:", err)
 	}

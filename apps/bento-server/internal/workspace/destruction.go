@@ -2,11 +2,13 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
@@ -27,9 +29,12 @@ ALTER TABLE workspace_destruction_operation
  ADD COLUMN IF NOT EXISTS target jsonb,
  ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  ADD COLUMN IF NOT EXISTS online_deleted_at timestamptz,
- ADD COLUMN IF NOT EXISTS storage_receipt jsonb;
-CREATE INDEX IF NOT EXISTS workspace_destruction_due ON workspace_destruction_operation(next_attempt_at)
- WHERE online_deleted_at IS NULL OR storage_receipt IS NULL;`
+ ADD COLUMN IF NOT EXISTS storage_receipt jsonb,
+ ADD COLUMN IF NOT EXISTS capacity_receipt jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_destruction_capacity_credit
+ ON workspace_destruction_operation ((capacity_receipt->>'Key')) WHERE capacity_receipt IS NOT NULL;
+CREATE INDEX IF NOT EXISTS workspace_destruction_capacity_due ON workspace_destruction_operation(next_attempt_at)
+ WHERE online_deleted_at IS NULL OR storage_receipt IS NULL OR capacity_receipt IS NULL;`
 
 const destructionWriteReleased = `w.released AND NOT w.closing AND w.binding_mismatch_at IS NULL AND c.status = 'succeeded'
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
@@ -46,12 +51,14 @@ type destructionInput struct {
 
 type destructionResult struct {
 	operation
-	PendingChecks      []string `json:"pendingChecks,omitempty"`
-	WorkspaceState     string   `json:"workspaceState"`
-	OnlineDeletion     string   `json:"onlineDeletion"`
-	StorageReclamation string   `json:"storageReclamation"`
-	CapacityRecovery   string   `json:"capacityRecovery"`
-	BackupState        string   `json:"backupState"`
+	PendingChecks         []string   `json:"pendingChecks,omitempty"`
+	WorkspaceState        string     `json:"workspaceState"`
+	OnlineDeletion        string     `json:"onlineDeletion"`
+	StorageReclamation    string     `json:"storageReclamation"`
+	CapacityRecovery      string     `json:"capacityRecovery"`
+	CapacityRecoveryBasis string     `json:"capacityRecoveryBasis,omitempty"`
+	CapacityRecoveredAt   *time.Time `json:"capacityRecoveredAt,omitempty"`
+	BackupState           string     `json:"backupState"`
 }
 
 func lockedDestruction() destructionResult {
@@ -69,14 +76,17 @@ func (s Service) getDestruction(ctx context.Context, id string) (destructionResu
 func readDestruction(ctx context.Context, db operationReader, id string) (destructionResult, error) {
 	result := lockedDestruction()
 	var deleted, reclaimed, released bool
+	var capacityBasis sql.NullString
+	var capacityObservedAt sql.NullTime
 	err := db.QueryRowContext(ctx, `SELECT o.operation_id, o.online_deleted_at IS NOT NULL, o.storage_receipt IS NOT NULL,
+ o.capacity_receipt->>'Basis', (o.capacity_receipt->>'ObservedAt')::timestamptz,
  COALESCE(`+destructionWriteReleased+`, false)
  FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
  JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id
  LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
  WHERE o.operation_id = $1`, id).
-		Scan(&result.ID, &deleted, &reclaimed, &released)
+		Scan(&result.ID, &deleted, &reclaimed, &capacityBasis, &capacityObservedAt, &released)
 	if deleted {
 		result.Status, result.WorkspaceState, result.OnlineDeletion = "succeeded", "destroyed", "confirmed"
 	}
@@ -85,6 +95,11 @@ func readDestruction(ctx context.Context, db operationReader, id string) (destru
 	}
 	if reclaimed {
 		result.StorageReclamation = "confirmed"
+	}
+	if capacityBasis.Valid && capacityObservedAt.Valid {
+		result.CapacityRecovery = "confirmed"
+		result.CapacityRecoveryBasis = capacityBasis.String
+		result.CapacityRecoveredAt = &capacityObservedAt.Time
 	}
 	return result, err
 }

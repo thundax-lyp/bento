@@ -33,7 +33,7 @@ func (s Service) advanceDestruction(ctx context.Context) error {
  JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id AND d.workspace_id = w.workspace_id
  JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL
  JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
- WHERE (o.online_deleted_at IS NULL OR o.storage_receipt IS NULL) AND o.next_attempt_at <= now()
+ WHERE (o.online_deleted_at IS NULL OR o.storage_receipt IS NULL OR o.capacity_receipt IS NULL) AND o.next_attempt_at <= now()
  ORDER BY o.next_attempt_at, o.operation_id LIMIT 1 FOR NO KEY UPDATE OF o, w SKIP LOCKED`).
 		Scan(&id, &pinned, &stopped.OperationID, &stopped.WorkspaceID, &stopped.MemberID,
 			&stopped.Key, &stopped.Template, &stopped.Instance, &stopped.BindingVersion, &stopped.Volume, &eligible)
@@ -96,10 +96,24 @@ func (s Service) advanceDestruction(ctx context.Context) error {
 		}
 		receipt = string(data)
 	}
+	var capacity any
+	if result.OnlineDeletion == environment.DestructionConfirmed && receipt != nil &&
+		result.CapacityRecovery == environment.DestructionConfirmed && result.CapacityRecoveryKey != "" {
+		data, err := json.Marshal(struct {
+			Key string
+			environment.CapacityRecoveryReceipt
+			CSI environment.CSIReclamationReceipt
+		}{result.CapacityRecoveryKey, result.CapacityReceipt, result.StorageReceipt})
+		if err != nil {
+			return err
+		}
+		capacity = string(data)
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE workspace_destruction_operation
  SET online_deleted_at = CASE WHEN $2 THEN COALESCE(online_deleted_at, clock_timestamp()) ELSE online_deleted_at END,
- storage_receipt = COALESCE(storage_receipt, $3::jsonb) WHERE operation_id = $1`,
-		id, result.OnlineDeletion == environment.DestructionConfirmed, receipt)
+ storage_receipt = COALESCE(storage_receipt, $3::jsonb),
+ capacity_receipt = COALESCE(capacity_receipt, $4::jsonb) WHERE operation_id = $1`,
+		id, result.OnlineDeletion == environment.DestructionConfirmed, receipt, capacity)
 	if err != nil {
 		return err
 	}

@@ -38,6 +38,7 @@ type DestructionResult struct {
 	// CapacityRecoveryKey identifies a single capacity credit for the original
 	// volume. Persist it once when applying confirmed accounting evidence.
 	CapacityRecoveryKey string
+	CapacityReceipt     CapacityRecoveryReceipt
 }
 
 type DestructionState string
@@ -67,11 +68,26 @@ func (r CSIReclamationReceipt) confirms(request DestructionObservation, observed
 		!r.CompletedAt.After(observedAt)
 }
 
+// CapacityRecoveryReceipt identifies the backend accounting observation.
+type CapacityRecoveryReceipt struct {
+	Basis, CSIEventID string
+	ObservedAt        time.Time
+}
+
+const HostPathAllocationReleased = "hostpath_allocation_released"
+
+func (r CapacityRecoveryReceipt) confirms(csi CSIReclamationReceipt, observedAt time.Time) bool {
+	return r.Basis == HostPathAllocationReleased && csi.Driver == "hostpath.csi.k8s.io" &&
+		csi.EventID != "" && r.CSIEventID == csi.EventID &&
+		!r.ObservedAt.Before(csi.CompletedAt) && !r.ObservedAt.After(observedAt)
+}
+
 type DestructionEvidence struct {
-	Target                           DestructionTarget
-	ObservedAt                       time.Time
-	OnlineDeleted, CapacityRecovered bool
-	StorageReceipt                   CSIReclamationReceipt
+	Target          DestructionTarget
+	ObservedAt      time.Time
+	OnlineDeleted   bool
+	StorageReceipt  CSIReclamationReceipt
+	CapacityReceipt CapacityRecoveryReceipt
 }
 
 // DestructionProbe observes the exact backend volume and its storage accounting.
@@ -212,9 +228,10 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		result.StorageReceipt = receipt
 		result.StorageReclamation = DestructionConfirmed
 		result.StorageReclamationKey = bindingDigest([]byte(stopped.Volume))
-		if evidence.CapacityRecovered {
+		if evidence.OnlineDeleted && evidence.CapacityReceipt.confirms(receipt, evidence.ObservedAt) {
 			result.CapacityRecovery = DestructionConfirmed
-			result.CapacityRecoveryKey = result.StorageReclamationKey
+			result.CapacityRecoveryKey = bindingDigest([]byte(pvUID))
+			result.CapacityReceipt = evidence.CapacityReceipt
 		}
 	}
 	return result, nil

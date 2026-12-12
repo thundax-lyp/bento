@@ -139,13 +139,16 @@ export function destructionFlow({ portal, status, check, timeout }) {
             do {
                 result = await read(operator, operationPath);
                 check(result.operationId === operationId && result.kind === 'destroy' &&
-                    result.backupState === 'pending_confirmation' && result.capacityRecovery === 'pending_confirmation',
-                    'Destruction changed operation or reported unmeasured backup or capacity outcomes');
-                if (result.onlineDeletion === 'confirmed' && result.storageReclamation === 'confirmed') break;
+                    result.backupState === 'pending_confirmation',
+                    'Destruction changed operation or backup status');
+                if (result.onlineDeletion === 'confirmed' && result.storageReclamation === 'confirmed' &&
+                    result.capacityRecovery === 'confirmed') break;
                 await delay(500);
             } while (Date.now() < deadline);
-            check(result.onlineDeletion === 'confirmed' && result.storageReclamation === 'confirmed',
-                'Online deletion and CSI reclamation were not confirmed');
+            check(result.onlineDeletion === 'confirmed' && result.storageReclamation === 'confirmed' &&
+                result.capacityRecovery === 'confirmed' && result.capacityRecoveryBasis === 'hostpath_allocation_released' &&
+                Number.isFinite(Date.parse(result.capacityRecoveredAt)),
+                'Online deletion, CSI reclamation and original HostPath allocation release were not confirmed');
             check(result.status === 'succeeded' && result.workspaceState === 'destroyed', 'Unexpected destruction terminal state');
             return { requestId, confirmationId, ...result, lockChecks };
         },
@@ -157,7 +160,9 @@ export function destructionFlow({ portal, status, check, timeout }) {
                 result.workspaceState === 'destroyed' && result.binding?.volume === audit.pvcUid + '/' + audit.pvUid &&
                 result.exit?.operationId === audit.exitId && result.exit.writeReleased === true &&
                 destruction?.operationId === audit.operationId && destruction.onlineDeletion === 'confirmed' &&
-                destruction.storageReclamation === 'confirmed' && destruction.capacityRecovery === 'pending_confirmation' &&
+                destruction.storageReclamation === 'confirmed' && destruction.capacityRecovery === 'confirmed' &&
+                destruction.capacityRecoveryBasis === audit.capacity.Basis &&
+                Date.parse(destruction.capacityRecoveredAt) === Date.parse(audit.capacity.ObservedAt) &&
                 destruction.backupState === 'pending_confirmation' &&
                 result.operations.some(item => item.kind === 'destroy' && item.operationId === audit.operationId &&
                     item.actorId === audit.operatorId), 'Disposition does not match the original destruction audit');
@@ -168,7 +173,7 @@ export function destructionFlow({ portal, status, check, timeout }) {
                     copy.claims.some(item => item.claimId === lockChecks.deniedClaimId && item.outcome === 'eligibility_denied'),
                 'Disposition does not preserve both retrieval claims on the original exit');
             }
-            const newest = Math.max(...[audit.writeReleaseConfirmedAt, audit.onlineDeletedAt, audit.csi.CompletedAt].map(Date.parse));
+            const newest = Math.max(...[audit.writeReleaseConfirmedAt, audit.onlineDeletedAt, audit.csi.CompletedAt, audit.capacity.ObservedAt].map(Date.parse));
             check(Date.parse(lastObservedAt) === newest, 'Disposition timestamp does not match the latest durable observation');
             return lastObservedAt;
         },

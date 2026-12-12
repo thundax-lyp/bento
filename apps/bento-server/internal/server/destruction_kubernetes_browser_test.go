@@ -2,13 +2,8 @@ package server
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
@@ -22,28 +17,24 @@ func browserDestruction(t *testing.T, provider environment.Kubernetes) environme
 	if deleter.Kubeconfig == "" || deleter.Kubeconfig == provider.Kubeconfig {
 		t.Fatal("configure a separate K3s identity limited to PVC deletion")
 	}
+	observer := provider
+	observer.Kubeconfig = os.Getenv("BENTO_A03_DESTRUCTION_OBSERVER_KUBECONFIG")
+	if observer.Kubeconfig == "" || observer.Kubeconfig == deleter.Kubeconfig || observer.Kubeconfig == provider.Kubeconfig {
+		t.Fatal("configure the independent HostPath evidence publisher")
+	}
+	const namespace = "bento-destruction-evidence"
+	probe := provider.ConfigMapDestructionProbe(namespace)
 	return environment.KubernetesDestroyer{
 		Provider: provider,
 		Deleter:  deleter,
 		Probe: func(ctx context.Context, request environment.DestructionObservation) (environment.DestructionEvidence, error) {
-			handle := request.Target.VolumeHandle
-			if request.Target.Driver != "hostpath.csi.k8s.io" || strings.Contains(handle, "/") ||
-				handle == "" || handle == "." || handle == ".." {
-				return environment.DestructionEvidence{}, errors.New("expected an isolated HostPath CSI volume")
+			if evidence, err := probe(ctx, request); err == nil && evidence.CapacityReceipt != (environment.CapacityRecoveryReceipt{}) {
+				return evidence, nil
 			}
-			receipt, err := provider.ObserveHostPathReclamation(ctx, request)
-			if err != nil {
+			if err := observer.PublishHostPathDestructionReceipt(ctx, namespace, request); err != nil {
 				return environment.DestructionEvidence{}, err
 			}
-			cmd := exec.CommandContext(ctx, "kubectl", "--kubeconfig", provider.Kubeconfig, "--context", provider.Context,
-				"-n", "default", "exec", "csi-hostpathplugin-0", "-c", "hostpath", "--", "sh", "-ec",
-				`test -d /csi-data-dir && test ! -e "/csi-data-dir/$1"`, "sh", handle)
-			if data, err := cmd.CombinedOutput(); err != nil {
-				return environment.DestructionEvidence{}, fmt.Errorf("original backend path still present or unavailable: %w (%s)", err, data)
-			}
-			return environment.DestructionEvidence{
-				Target: request.Target, ObservedAt: time.Now().UTC(), OnlineDeleted: true, StorageReceipt: receipt,
-			}, nil
+			return probe(ctx, request)
 		},
 	}
 }

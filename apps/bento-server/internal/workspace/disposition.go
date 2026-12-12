@@ -73,7 +73,7 @@ func (s Service) readDisposition(ctx context.Context, id string) (disposition, e
  COALESCE(w.instance, ''), COALESCE(w.version, ''), w.closing, w.released, w.binding_mismatch_at IS NOT NULL,
  e.operation_id, d.operation_id,
  GREATEST(w.binding_mismatch_at, c.write_release_confirmed_at, d.online_deleted_at,
-          (d.storage_receipt->>'CompletedAt')::timestamptz)
+          (d.storage_receipt->>'CompletedAt')::timestamptz, (d.capacity_receipt->>'ObservedAt')::timestamptz)
  FROM default_workspace w
  LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.resumed_at IS NULL
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id

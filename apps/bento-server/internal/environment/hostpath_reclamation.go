@@ -76,3 +76,43 @@ func hostPathReclamationReceipt(logs, source string, request DestructionObservat
 	}
 	return CSIReclamationReceipt{}
 }
+
+// ObserveHostPathDestruction inspects the directory-backed HostPath fixture.
+// The pinned driver removes the volume path and deletes its allocation from
+// driver state before emitting the non-idempotent success log. The successful
+// RPC confirms that transition; the directory check ties it to online data.
+func (k Kubernetes) ObserveHostPathDestruction(ctx context.Context, request DestructionObservation) (DestructionEvidence, error) {
+	handle := request.Target.VolumeHandle
+	if request.Target.Driver != "hostpath.csi.k8s.io" || handle == "" ||
+		handle == "." || handle == ".." || strings.Contains(handle, "/") {
+		return DestructionEvidence{}, errors.New("expected a HostPath CSI volume handle")
+	}
+	k.Namespace = "default"
+	const controllerName = "csi-hostpathplugin-0"
+	controller, err := k.get(ctx, "pod", controllerName)
+	if err != nil || controller.Metadata.UID == "" {
+		return DestructionEvidence{}, errors.New("HostPath CSI controller identity unavailable")
+	}
+	receipt, err := k.ObserveHostPathReclamation(ctx, request)
+	if err != nil {
+		return DestructionEvidence{}, err
+	}
+	if _, err := k.run(ctx, nil, "exec", controllerName, "-c", "hostpath", "--", "sh", "-ec",
+		`test -d /csi-data-dir && test ! -e "/csi-data-dir/$1" && test ! -L "/csi-data-dir/$1"`, "sh", handle); err != nil {
+		return DestructionEvidence{}, err
+	}
+	current, err := k.get(ctx, "pod", controllerName)
+	if err != nil || current.Metadata.UID != controller.Metadata.UID {
+		return DestructionEvidence{}, errors.New("HostPath CSI controller changed during destruction observation")
+	}
+	at := time.Now().UTC()
+	evidence := DestructionEvidence{
+		Target: request.Target, ObservedAt: at, OnlineDeleted: true, StorageReceipt: receipt,
+	}
+	if receipt.confirms(request, at) {
+		evidence.CapacityReceipt = CapacityRecoveryReceipt{
+			Basis: HostPathAllocationReleased, CSIEventID: receipt.EventID, ObservedAt: at,
+		}
+	}
+	return evidence, nil
+}
