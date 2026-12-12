@@ -1,4 +1,4 @@
-// Worker C only. The database anchors one inventory to one private local medium.
+// Controlled retention for the isolated B source-loss and C fixtures.
 // The trusted directory and signing key belong to the isolated fixture operator.
 import { randomUUID } from 'node:crypto';
 import {
@@ -20,7 +20,7 @@ function flush(path) {
 
 export function retentionMedia({
     key, evidence, worker, sign, readSigned, writeSigned, hashFile, assert, literal,
-    postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction,
+    postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction, externalInventoryAnchor,
 }) {
     const control = join(evidence, 'worker-c-retention');
     const inventory = join(control, 'inventory.json');
@@ -56,8 +56,11 @@ export function retentionMedia({
     function catalog() {
         folder(control);
         const state = read(inventory);
-        const anchor = postgres(liveSource(), "SELECT id || '/' || head FROM bento_recovery.retention_anchor");
-        assert(anchor === state.id + '/' + sign(state, key) && state.worker === worker && state.medium === folder(state.root) &&
+        const expected = state.id + '/' + sign(state, key);
+        const sourceLost = externalInventoryAnchor && !hasDatabase(sourceDb) && !hasDatabase(fencedDb);
+        const anchored = sourceLost ? externalInventoryAnchor(expected) :
+            postgres(liveSource(), "SELECT id || '/' || head FROM bento_recovery.retention_anchor") === expected;
+        assert(anchored && state.worker === worker && state.medium === folder(state.root) &&
             JSON.stringify(state.authority) === JSON.stringify(authority()), 'Media, source or fixture does not match inventory');
         return state;
     }
@@ -99,6 +102,12 @@ export function retentionMedia({
             ...manifest.archives.map(({ identity }) => identity.handle + '.tar')]);
         assert(readdirSync(directory).every(file => allowed.has(file)), 'Backup contains an unregistered file');
         return { name, entry, manifest, directory };
+    }
+    function sourceAnchor(directory) {
+        const state = catalog();
+        verifyDirectory(state);
+        version(state, directory);
+        return state.id + '/' + sign(state, key);
     }
     function sealPath(directory) {
         const state = catalog();
@@ -231,5 +240,5 @@ export function retentionMedia({
             console.log(JSON.stringify({ operation, retainUntil, disposedAt, disposedArchives: target.length - remaining.length }));
         });
     }
-    return { init, capture, sealPath, verifyRestore, reconcile };
+    return { init, capture, sourceAnchor, sealPath, verifyRestore, reconcile };
 }
