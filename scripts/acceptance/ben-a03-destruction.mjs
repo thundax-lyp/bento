@@ -127,7 +127,8 @@ export function destructionFlow({ portal, status, check, timeout }) {
             }, 201);
             const { confirmationId } = await approval.json();
             check(confirmationId, 'Destruction confirmation did not return an ID');
-            const response = await post(operator, path + '/destroy', { confirmationId, reason }, 202, randomUUID());
+            const key = randomUUID();
+            const response = await post(operator, path + '/destroy', { confirmationId, reason }, 202, key);
             const { operationId, workspaceState, onlineDeletion } = await response.json();
             const operationPath = '/api/v1/operations/' + operationId;
             check(operationId && response.headers().location === operationPath &&
@@ -150,7 +151,13 @@ export function destructionFlow({ portal, status, check, timeout }) {
                 Number.isFinite(Date.parse(result.capacityRecoveredAt)),
                 'Online deletion, CSI reclamation and original HostPath allocation release were not confirmed');
             check(result.status === 'succeeded' && result.workspaceState === 'destroyed', 'Unexpected destruction terminal state');
-            return { requestId, confirmationId, ...result, lockChecks };
+            const replay = await post(operator, path + '/destroy', { confirmationId, reason }, 202, key);
+            const replayResult = await replay.json();
+            const stored = await read(operator, operationPath);
+            check(replay.headers().location === operationPath && replayResult.operationId === operationId &&
+                stored.capacityRecovery === 'confirmed' && stored.capacityRecoveryBasis === result.capacityRecoveryBasis &&
+                stored.capacityRecoveredAt === result.capacityRecoveredAt, 'Replay changed the original operation or capacity credit');
+            return { requestId, confirmationId, ...result, replayOperationId: replayResult.operationId, lockChecks };
         },
         async verifyDisposition(operator, audit, retrieval, lockChecks) {
             const path = '/api/v1/ops/workspaces/' + audit.workspaceId + '/disposition';

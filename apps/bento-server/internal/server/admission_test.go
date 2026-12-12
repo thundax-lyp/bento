@@ -433,6 +433,13 @@ func admissionIssuer(t *testing.T) *httptest.Server {
 
 func admissionIssuerWithFaults(t *testing.T, intercept func(http.ResponseWriter, *http.Request) bool) (*httptest.Server, func(string) bool) {
 	t.Helper()
+	server, discard := unstartedAdmissionIssuer(t, intercept)
+	server.Start()
+	return server, discard
+}
+
+func unstartedAdmissionIssuer(t *testing.T, intercept func(http.ResponseWriter, *http.Request) bool) (*httptest.Server, func(string) bool) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +448,7 @@ func admissionIssuerWithFaults(t *testing.T, intercept func(http.ResponseWriter,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return httptest.NewServer(handler), discard
+	return httptest.NewUnstartedServer(handler), discard
 }
 
 func admissionIssuerHandler(key *rsa.PrivateKey, intercept func(http.ResponseWriter, *http.Request) bool) (http.Handler, func(string) bool, error) {
