@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { retentionMedia } from './retention.mjs';
+
+test('retry purges a recorded disposal and rejects an unexplained missing archive', async t => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'bento-retention-')));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const root = join(base, 'media');
+    const evidence = join(base, 'evidence');
+    for (const directory of [root, evidence]) mkdirSync(directory, { mode: 0o700 });
+
+    const now = '2026-12-12T00:00:10.000Z';
+    const handle = 'aabbccdd-aaaa-bbbb-cccc-001122334455';
+    const row = { workspace_id: 'workspace', volume: 'volume', version: 1 };
+    const digest = value => createHash('sha256').update(value).digest('hex');
+    const sign = value => digest(JSON.stringify(value));
+    const hashFile = path => digest(readFileSync(path));
+    let failAfterMove = false;
+    const writeSigned = (path, body) => {
+        if (failAfterMove && path.includes('.moved.json.')) throw new Error('interrupted after rename');
+        writeFileSync(path, JSON.stringify({ body, signature: sign(body) }), { mode: 0o600, flag: 'wx' });
+    };
+    const readSigned = path => {
+        const { body, signature } = JSON.parse(readFileSync(path));
+        assert.equal(signature, sign(body));
+        return body;
+    };
+    let anchor;
+    let clockReads = 0;
+    let failAfterUnlink = false;
+    let projection;
+    const postgres = (db, sql) => {
+        if (sql.includes('INSERT INTO bento_recovery.retention_anchor')) {
+            anchor = sql.match(/VALUES \('([^']+)', '([^']+)'\)/).slice(1);
+        } else if (sql.includes('UPDATE bento_recovery.retention_anchor')) {
+            anchor[1] = sql.match(/SET head = '([^']+)'/)[1];
+            return anchor[0];
+        } else if (sql.startsWith('SELECT id')) {
+            return anchor.join('/');
+        } else if (sql.includes('jsonb_agg(workspace_id)')) {
+            return '[]';
+        } else if (sql.includes('SELECT jsonb_build_object')) {
+            return JSON.stringify({ operation: { workspace_id: row.workspace_id } });
+        } else if (sql.includes('clock_timestamp')) {
+            if (failAfterUnlink && ++clockReads === 2) throw new Error('database disconnected after unlink');
+            return now;
+        } else if (sql.startsWith('DELETE')) {
+            projection = undefined;
+        } else if (sql.startsWith('INSERT INTO workspace_destruction_backup')) {
+            projection = sql;
+        } else {
+            assert.fail(sql);
+        }
+    };
+
+    const media = retentionMedia({
+        evidence, worker: 'test', sign, readSigned, writeSigned, hashFile, assert,
+        literal: value => "'" + value + "'", postgres, sourceDb: 'source',
+        hasDatabase: () => false, authority: () => ({}), verifyAuthority: () => {}, replayDestruction: () => {},
+    });
+    media.init(root);
+    const capture = async (name, seconds) => {
+        const directory = join(root, name);
+        await media.capture(directory, seconds, async () => {
+            writeFileSync(join(directory, 'platform.dump'), 'database', { mode: 0o600 });
+            writeFileSync(join(directory, handle + '.tar'), 'volume', { mode: 0o600 });
+            writeSigned(join(directory, 'manifest.json'), {
+                worker: 'test', database: digest('database'), start: { time: '2026-12-12T00:00:00.000Z' },
+                archives: [{ identity: { handle }, row, sha256: digest('volume'), bytes: 6 }],
+            });
+        });
+        return join(directory, handle + '.tar');
+    };
+    const expired = await capture('expired', 1);
+    const retained = await capture('retained', 60);
+    const expiredDirectory = join(root, 'expired');
+    const manifest = readSigned(join(expiredDirectory, 'manifest.json'));
+
+    failAfterMove = true;
+    await assert.rejects(media.reconcile(root, 'operation'), /interrupted after rename/);
+    assert.equal(existsSync(expired), false);
+    assert.equal(readFileSync(expired + '.disposing', 'utf8'), 'volume');
+    assert.equal(projection, undefined);
+    await assert.rejects(media.verifyRestore(expiredDirectory, manifest), /disposal is incomplete/);
+
+    failAfterMove = false;
+    failAfterUnlink = true;
+    await assert.rejects(media.reconcile(root, 'operation'), /disconnected after unlink/);
+    assert.equal(existsSync(expired + '.disposing'), false);
+    assert.equal(projection, undefined);
+
+    failAfterUnlink = false;
+    await media.reconcile(root, 'operation');
+    assert.equal(readFileSync(retained, 'utf8'), 'volume');
+    assert.match(projection, /2026-12-12T00:01:00.000Z/);
+    const receipt = join(evidence, 'worker-c-retention', 'expired.' + handle + '.disposed.json');
+    const originalReceipt = readFileSync(receipt);
+    const disposed = await media.verifyRestore(expiredDirectory, manifest);
+    assert.equal(disposed.get(handle).operation, 'operation');
+    await media.reconcile(root, 'operation');
+    assert.deepEqual(readFileSync(receipt), originalReceipt);
+
+    unlinkSync(retained);
+    await assert.rejects(media.reconcile(root, 'operation'), /Archive is missing/);
+    assert.equal(projection, undefined);
+});

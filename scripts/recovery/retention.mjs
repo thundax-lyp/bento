@@ -115,7 +115,9 @@ export function retentionMedia({
         assert(manifest.worker === worker && sign(manifest, key) === entry.digest, 'Backup manifest differs from inventory');
         verifyAuthority(manifest);
         const allowed = new Set(['manifest.json', 'platform.dump', 'release.json',
-            ...manifest.archives.map(({ identity }) => identity.handle + '.tar')]);
+            ...manifest.archives.flatMap(({ identity }) => [
+                identity.handle + '.tar', identity.handle + '.tar.disposing',
+            ])]);
         assert(readdirSync(directory).every(file => allowed.has(file)), 'Backup contains an unregistered file');
         return { name, entry, manifest, directory };
     }
@@ -176,21 +178,38 @@ export function retentionMedia({
             retainUntil: pair.entry.retainUntil,
         };
     }
-    async function inspectArchive(state, pair, archive) {
+    async function verifyArchive(path, archive) {
+        const file = exists(path);
+        assert(file?.isFile() && file.nlink === 1 && file.size === archive.bytes &&
+            await hashFile(path) === archive.sha256, 'Archive is missing or its binding differs');
+    }
+    async function inspectArchive(state, pair, archive, operation) {
         const binding = archiveBinding(state, pair, archive);
         const path = join(pair.directory, binding.handle + '.tar');
+        const disposing = path + '.disposing';
         const receiptPath = join(control, pair.name + '.' + binding.handle + '.disposed.json');
         const intent = join(control, pair.name + '.' + binding.handle + '.intent.json');
-        const file = exists(path);
+        const movedPath = join(control, pair.name + '.' + binding.handle + '.moved.json');
         if (exists(receiptPath)) {
             const receipt = read(receiptPath);
-            assert(!file && sign(receipt.binding, key) === sign(binding, key) &&
+            assert(!exists(path) && !exists(disposing) && sign(receipt.binding, key) === sign(binding, key) &&
                 Date.parse(receipt.disposedAt) >= Date.parse(binding.retainUntil), 'Conflicting archive disposal receipt');
             return { receipt, binding };
         }
-        assert(file?.isFile() && file.nlink === 1 && file.size === archive.bytes &&
-            await hashFile(path) === binding.sha256, 'Archive is missing or its binding differs');
-        return { path, receiptPath, intent, binding };
+        const expected = { operation, binding };
+        const hasDisposing = exists(disposing);
+        const moved = exists(movedPath);
+        if (hasDisposing || moved) {
+            assert(operation && !exists(path) && exists(intent) &&
+                sign(read(intent), key) === sign(expected, key), 'Archive disposal is incomplete or conflicts with its intent');
+            if (moved) {
+                assert(sign(read(movedPath), key) === sign(expected, key), 'Archive move record differs from its intent');
+            }
+            if (hasDisposing) await verifyArchive(disposing, archive);
+        } else {
+            await verifyArchive(path, archive);
+        }
+        return { path, disposing, receiptPath, intent, movedPath, binding };
     }
     async function verifyRestore(directory, manifest) {
         return exclusive(async () => {
@@ -236,7 +255,7 @@ export function retentionMedia({
                 if (archives.length === 0) continue;
                 const [archive] = archives;
                 replayDestruction(archive.row, records);
-                target.push(await inspectArchive(state, pair, archive));
+                target.push(await inspectArchive(state, pair, archive, operation));
             }
             assert(target.length > 0, 'No matching managed archive is known');
             for (const item of target) {
@@ -249,12 +268,23 @@ export function retentionMedia({
             }
             const now = date(postgres(db, 'SELECT clock_timestamp()'));
             for (const item of target) {
-                if (item.receipt || item.binding.retainUntil > now) continue;
+                if (item.receipt) continue;
+                if (item.binding.retainUntil > now) {
+                    assert(exists(item.path), 'Disposal is in progress before the retention clock permits confirmation');
+                    continue;
+                }
                 const intent = { operation, binding: item.binding };
                 if (!exists(item.intent)) write(item.intent, intent);
-                unlinkSync(item.path);
+                // Retain the original bytes until the move is durable and recorded.
+                // This keeps an unexplained missing archive distinct from a completed purge.
+                if (exists(item.path)) renameSync(item.path, item.disposing);
+                if (!exists(item.movedPath)) {
+                    flush(dirname(item.path));
+                    write(item.movedPath, intent);
+                }
+                if (exists(item.disposing)) unlinkSync(item.disposing);
                 flush(dirname(item.path));
-                assert(!exists(item.path), 'Archive disposal could not be read back');
+                assert(!exists(item.path) && !exists(item.disposing), 'Archive disposal could not be read back');
                 item.receipt = { ...intent, disposedAt: date(postgres(db, 'SELECT clock_timestamp()')) };
                 write(item.receiptPath, item.receipt);
                 item.receipt = read(item.receiptPath);

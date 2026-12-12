@@ -24,6 +24,7 @@ if (unformatted) {
 run("go", ["-C", server, "vet", "./..."]);
 run("go", ["-C", server, "test", "./..."]);
 if (!process.argv.includes("--go-only")) {
+    run(process.execPath, ["--test", "scripts/recovery/retention.test.mjs"]);
     const npm = process.env.npm_execpath;
     if (npm) {
         run(process.execPath, [npm, "run", "format:check"]);
