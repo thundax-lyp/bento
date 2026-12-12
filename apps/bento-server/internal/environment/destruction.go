@@ -27,6 +27,7 @@ type DestructionTarget struct {
 	Released                                           StopTarget
 	OperationID, PVName, Driver, VolumeHandle, DSHHome string
 	RetrievalsDrained                                  bool
+	RBD                                                RBDVolume `json:",omitzero"`
 }
 
 type DestructionResult struct {
@@ -72,14 +73,19 @@ func (r CSIReclamationReceipt) confirms(request DestructionObservation, observed
 type CapacityRecoveryReceipt struct {
 	Basis, CSIEventID string
 	ObservedAt        time.Time
+	LogicalBytes      int64 `json:",omitempty"`
 }
 
 const HostPathAllocationReleased = "hostpath_allocation_released"
+const RBDAllocationReleased = "rbd_logical_allocation_released"
 
 func (r CapacityRecoveryReceipt) confirms(csi CSIReclamationReceipt, observedAt time.Time) bool {
-	return r.Basis == HostPathAllocationReleased && csi.Driver == "hostpath.csi.k8s.io" &&
-		csi.EventID != "" && r.CSIEventID == csi.EventID &&
-		!r.ObservedAt.Before(csi.CompletedAt) && !r.ObservedAt.After(observedAt)
+	if csi.EventID == "" || r.CSIEventID != csi.EventID ||
+		r.ObservedAt.Before(csi.CompletedAt) || r.ObservedAt.After(observedAt) {
+		return false
+	}
+	return r.Basis == HostPathAllocationReleased && csi.Driver == "hostpath.csi.k8s.io" && r.LogicalBytes == 0 ||
+		r.Basis == RBDAllocationReleased && isRBDDriver(csi.Driver) && r.LogicalBytes > 0
 }
 
 type DestructionEvidence struct {
@@ -88,6 +94,7 @@ type DestructionEvidence struct {
 	OnlineDeleted   bool
 	StorageReceipt  CSIReclamationReceipt
 	CapacityReceipt CapacityRecoveryReceipt
+	RBDAllocation   RBDAllocation
 }
 
 // DestructionProbe observes the exact backend volume and its storage accounting.
@@ -112,6 +119,7 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		stopped.WorkspaceID == "" || stopped.MemberID == "" || stopped.Key == "" ||
 		stopped.Template == "" || stopped.Template != d.Provider.Template ||
 		target.PVName == "" || target.Driver == "" || target.VolumeHandle == "" ||
+		(target.RBD != (RBDVolume{}) && (!isRBDDriver(target.Driver) || !target.RBD.valid())) ||
 		target.DSHHome != dshWorkspaceHome || !target.RetrievalsDrained ||
 		d.Provider.Namespace == "" || d.Provider.Namespace != d.Deleter.Namespace || d.Probe == nil {
 		return result, errors.New("destruction prerequisites are incomplete")
@@ -173,15 +181,23 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		ref := pv.Spec.ClaimRef
 		if pv.Metadata.UID != pvUID || ref.UID != claimUID || ref.Name != claim || ref.Namespace != k.Namespace ||
 			pv.Spec.CSI.Driver != target.Driver || pv.Spec.CSI.VolumeHandle != target.VolumeHandle ||
-			pv.Spec.PersistentVolumeReclaimPolicy != "Delete" ||
+			(pv.Spec.PersistentVolumeReclaimPolicy != "Delete" &&
+				(pv.Spec.PersistentVolumeReclaimPolicy != "Retain" || !target.RBD.valid())) ||
 			pv.Metadata.Annotations["pv.kubernetes.io/provisioned-by"] != target.Driver {
 			return result, errors.New("original PV identity or reclaim policy changed")
 		}
 	}
 	if pvc != nil && pvc.Metadata.DeletionTimestamp == nil {
 		if pv == nil || pv.Metadata.DeletionTimestamp != nil || pv.Status.Phase != "Bound" ||
-			pvc.Status.Phase != "Bound" || !slices.Contains(pv.Metadata.Finalizers, "external-provisioner.volume.kubernetes.io/finalizer") {
+			pvc.Status.Phase != "Bound" {
 			return result, errors.New("original binding is not ready for CSI reclamation")
+		}
+		protected := slices.Contains(pv.Metadata.Finalizers, "external-provisioner.volume.kubernetes.io/finalizer")
+		if pv.Spec.PersistentVolumeReclaimPolicy == "Delete" && !protected {
+			return result, errors.New("original PV is missing CSI deletion protection")
+		}
+		if target.RBD.valid() && rbdVolumeFromPV(*pv) != target.RBD {
+			return result, errors.New("original RBD volume attributes changed")
 		}
 		if err := k.confirmNoRetrievalJobs(ctx, claim); err != nil {
 			return result, err
@@ -200,6 +216,20 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 				object{"op": "add", "path": "/metadata/annotations/bento.so~1destruction-started-at", "value": time.Now().UTC().Format(time.RFC3339Nano)},
 			)
 			if err != nil {
+				return result, err
+			}
+			if target.RBD.valid() {
+				return result, nil
+			}
+		}
+		if target.RBD.valid() {
+			request := DestructionObservation{Target: target, StartedAt: startedAt}
+			evidence, err := d.Probe(ctx, request)
+			if err != nil || evidence.Target != target || !evidence.RBDAllocation.confirms(request) {
+				return result, errors.New("original RBD allocation is unconfirmed")
+			}
+			if pv.Spec.PersistentVolumeReclaimPolicy == "Retain" {
+				err := d.authorizeRBDReclamation(ctx, *pv)
 				return result, err
 			}
 		}
@@ -234,7 +264,9 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		result.StorageReceipt = receipt
 		result.StorageReclamation = DestructionConfirmed
 		result.StorageReclamationKey = bindingDigest([]byte(stopped.Volume))
-		if evidence.OnlineDeleted && evidence.CapacityReceipt.confirms(receipt, evidence.ObservedAt) {
+		if evidence.OnlineDeleted && evidence.CapacityReceipt.confirms(receipt, evidence.ObservedAt) &&
+			(!isRBDDriver(target.Driver) || (evidence.RBDAllocation.confirms(request) &&
+				evidence.RBDAllocation.LogicalBytes == evidence.CapacityReceipt.LogicalBytes)) {
 			result.CapacityRecovery = DestructionConfirmed
 			result.CapacityRecoveryKey = bindingDigest([]byte(pvUID))
 			result.CapacityReceipt = evidence.CapacityReceipt
@@ -297,11 +329,18 @@ func (d KubernetesDestroyer) PrepareDestruction(ctx context.Context, stopped Sto
 		pv.Metadata.Name == "" || pv.Spec.CSI.Driver == "" || pv.Spec.CSI.VolumeHandle == "" {
 		return DestructionTarget{}, errors.New("original CSI binding could not be verified")
 	}
-	return DestructionTarget{
+	target := DestructionTarget{
 		Released: stopped, OperationID: id, PVName: pv.Metadata.Name,
 		Driver: pv.Spec.CSI.Driver, VolumeHandle: pv.Spec.CSI.VolumeHandle,
 		DSHHome: dshWorkspaceHome, RetrievalsDrained: true,
-	}, nil
+	}
+	if isRBDDriver(target.Driver) {
+		target.RBD = rbdVolumeFromPV(pv)
+		if !target.RBD.valid() {
+			return DestructionTarget{}, errors.New("original dynamically provisioned RBD identity is incomplete")
+		}
+	}
+	return target, nil
 }
 
 // Check the Job templates as well as live Pods. A Job can still create a Pod
