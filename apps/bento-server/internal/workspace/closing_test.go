@@ -59,6 +59,14 @@ func workspaceTestConnection(t *testing.T) (*sql.DB, string) {
 	return db, database.String()
 }
 
+type releaseOnlyProvider struct {
+	environment.Provider
+}
+
+func (releaseOnlyProvider) CloseCapabilities() environment.CloseCapabilities {
+	return environment.CloseCapabilities{Release: true}
+}
+
 func TestCloseWorkspaceOperations(t *testing.T) {
 	db := workspaceTestDB(t)
 	if _, err := db.Exec(`CREATE TABLE default_workspace (
@@ -114,6 +122,28 @@ func TestCloseWorkspaceOperations(t *testing.T) {
 		if got := request("POST", base+tc.path, tc.member, tc.key, tc.origin).Code; got != tc.want {
 			t.Errorf("%+v returned %d", tc, got)
 		}
+	}
+	limited := service
+	limited.Provider = releaseOnlyProvider{}
+	limitedMux := http.NewServeMux()
+	limited.Register(limitedMux, func(r *http.Request) (auth.Session, error) {
+		return auth.Session{MemberID: r.Header.Get("X-Test-Identity")}, nil
+	})
+	for member, want := range map[string]int{"alice": 409, "bob": 404} {
+		req := httptest.NewRequest("POST", portal+base+"alice-work/stop", nil)
+		req.Header.Set("X-Test-Identity", member)
+		req.Header.Set("Idempotency-Key", "retry")
+		out := httptest.NewRecorder()
+		limitedMux.ServeHTTP(out, req)
+		if out.Code != want || (member == "alice" && !strings.Contains(out.Body.String(), "provider_operation_unsupported")) ||
+			out.Header().Get("Location") != "" {
+			t.Fatalf("unsupported stop returned %d %s to %s", out.Code, out.Body, member)
+		}
+	}
+	var changed bool
+	if err := db.QueryRow(`SELECT closing OR released OR EXISTS (SELECT 1 FROM workspace_close_operation)
+ FROM default_workspace WHERE workspace_id = 'alice-work'`).Scan(&changed); err != nil || changed || notifications.Load() != 0 {
+		t.Fatalf("unsupported stop changed Workspace state: %t, %v", changed, err)
 	}
 	results := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {

@@ -28,12 +28,19 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	if _, err := exec.LookPath("kubectl"); err != nil {
-		return errors.New("kubectl must be available on PATH")
-	}
-	kubeconfig, err := os.Stat(cfg.Kubernetes.Kubeconfig)
-	if err != nil || !kubeconfig.Mode().IsRegular() {
-		return errors.New("BENTO_KUBECONFIG must name a readable kubeconfig file")
+	if cfg.LocalProviderSocket == "" {
+		if _, err := exec.LookPath("kubectl"); err != nil {
+			return errors.New("kubectl must be available on PATH")
+		}
+		kubeconfig, err := os.Stat(cfg.Kubernetes.Kubeconfig)
+		if err != nil || !kubeconfig.Mode().IsRegular() {
+			return errors.New("BENTO_KUBECONFIG must name a readable kubeconfig file")
+		}
+	} else {
+		info, err := os.Stat(cfg.LocalProviderSocket)
+		if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0o077 != 0 {
+			return errors.New("BENTO_LOCAL_PROVIDER_SOCKET must name an owner-only Unix socket")
+		}
 	}
 
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
@@ -46,19 +53,24 @@ func Run() error {
 	defer stopWorker()
 	ctx, cancel := context.WithTimeout(workerCtx, cfg.Timeouts.Get(config.Startup))
 	defer cancel()
-	provider := kubernetesProvider(cfg)
-	retriever := kubernetesRetriever(cfg, provider)
-	if retriever != nil {
-		if err := retriever.VerifyRunnerIdentity(ctx); err != nil {
-			return err
+	spaces := workspace.Service{DB: db, Template: cfg.Kubernetes.Template}
+	if cfg.LocalProviderSocket != "" {
+		spaces.Provider = environment.NewLocalBridge(cfg.LocalProviderSocket)
+	} else {
+		provider := kubernetesProvider(cfg)
+		spaces.Provider = provider
+		retriever := kubernetesRetriever(cfg, provider)
+		if retriever != nil {
+			if err := retriever.VerifyRunnerIdentity(ctx); err != nil {
+				return err
+			}
 		}
-	}
-	spaces := workspace.Service{DB: db, Provider: provider, Template: provider.Template}
-	if cfg.Destruction != nil {
-		deleter := provider
-		deleter.Kubeconfig, deleter.Context = cfg.Destruction.Kubeconfig, cfg.Destruction.Context
-		spaces.Destroyer = environment.KubernetesDestroyer{
-			Provider: provider, Deleter: deleter, Probe: provider.ConfigMapDestructionProbe(cfg.Destruction.Namespace),
+		if cfg.Destruction != nil {
+			deleter := provider
+			deleter.Kubeconfig, deleter.Context = cfg.Destruction.Kubeconfig, cfg.Destruction.Context
+			spaces.Destroyer = environment.KubernetesDestroyer{
+				Provider: provider, Deleter: deleter, Probe: provider.ConfigMapDestructionProbe(cfg.Destruction.Namespace),
+			}
 		}
 	}
 	cancel()
@@ -99,7 +111,11 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 }
 
 func serverHandler(lifecycle context.Context, cfg config.Config, spaces *workspace.Service) (http.Handler, error) {
-	return serverHandlerWithSandboxTransport(lifecycle, cfg, spaces, sandboxTransport(cfg.Timeouts))
+	var transport http.RoundTripper = sandboxTransport(cfg.Timeouts)
+	if cfg.LocalProviderSocket != "" {
+		transport = environment.EmbedTransport{Transport: transport, Port: cfg.Kubernetes.Port, ProxyPort: cfg.LocalEmbedProxyPort}
+	}
+	return serverHandlerWithSandboxTransport(lifecycle, cfg, spaces, transport)
 }
 
 func sandboxTransport(timeouts config.Timing) *http.Transport {
@@ -112,7 +128,7 @@ func sandboxTransport(timeouts config.Timing) *http.Transport {
 	return transport
 }
 
-func serverHandlerWithSandboxTransport(lifecycle context.Context, cfg config.Config, spaces *workspace.Service, transport *http.Transport) (http.Handler, error) {
+func serverHandlerWithSandboxTransport(lifecycle context.Context, cfg config.Config, spaces *workspace.Service, transport http.RoundTripper) (http.Handler, error) {
 	ctx, cancel := context.WithTimeout(lifecycle, cfg.Timeouts.Get(config.Startup))
 	defer cancel()
 	if err := initSchema(ctx, spaces.DB); err != nil {
@@ -145,19 +161,19 @@ func serverHandlerWithSandboxTransport(lifecycle context.Context, cfg config.Con
 		s, ok := identity.LookupSession(ctx, user.SessionID)
 		return ok && gateway.Identity(s) == user
 	}
-	proxy.Ready = func(ctx context.Context, member, id string) (gateway.Binding, bool) {
+	proxy.BindingStatus = func(ctx context.Context, member, id string) (gateway.Binding, bool, bool) {
 		host := id + "." + cfg.Kubernetes.AppDomain
 		if !config.EnvironmentHost(host, cfg.Kubernetes.AppDomain) {
-			return gateway.Binding{}, false
+			return gateway.Binding{}, false, false
 		}
 		ctx, cancel := context.WithTimeout(ctx, cfg.Timeouts.Get(config.GatewayBinding))
 		defer cancel()
-		binding, ok := spaces.Ready(ctx, member, id)
+		binding, ok, unavailable := spaces.BindingStatus(ctx, member, id)
 		if !ok || binding.AppURL != "https://"+host {
-			return gateway.Binding{}, false
+			return gateway.Binding{}, false, unavailable
 		}
 		return gateway.Binding{Host: host, InstanceID: binding.Instance, Version: binding.Version,
-			BackendURL: binding.Target, LaunchToken: binding.LaunchToken}, true
+			BackendURL: binding.Target, LaunchToken: binding.LaunchToken}, true, false
 	}
 	portal := http.NewServeMux()
 	identity.Register(portal)
@@ -176,7 +192,7 @@ func serverHandlerWithSandboxTransport(lifecycle context.Context, cfg config.Con
 	spaces.CloseWorkspace = proxy.CloseWorkspace
 	spaces.CloseMember, spaces.ExitSession = proxy.CloseMember, identity.FromRequest
 	spaces.KnownMember, spaces.SharedRoles, spaces.Retention = identity.KnowsMember, true, cfg.Retention
-	if spaces.VerifyRetained == nil || cfg.Retrieval != nil {
+	if cfg.LocalProviderSocket == "" && (spaces.VerifyRetained == nil || cfg.Retrieval != nil) {
 		provider := kubernetesProvider(cfg)
 		if spaces.VerifyRetained == nil {
 			spaces.VerifyRetained = provider.VerifyRetainedVolume

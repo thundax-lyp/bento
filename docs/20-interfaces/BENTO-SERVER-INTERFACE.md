@@ -39,10 +39,12 @@ Gateway 按环境会话中的成员合并计量 SSE 和 WebSocket。已声明 SS
 
 - Workspace 摘要包含 `workspaceId`（尚未初始化时可为空）、`workspaceState`、`environmentState` 和就绪且已授权时的 `appUrl`。首次分配待确认或准备失败时，摘要还返回 `openOperationId`，用于刷新页面后继续查询已持久化的打开操作。该地址标识环境，不携带访问凭据。用户实际打开时由门户发起 `access` 取得一次性入口。内部实例引用、存储地址和启动凭据只保存在服务端。
 - Kubernetes 暂停新分配时，未初始化摘要返回 `workspaceState: uninitialized` 和 `environmentState: allocation_paused`。需要登记新 Workspace 的打开请求返回 `503` 和 JSON `{"code":"workspace_allocation_paused"}`，无 `Location`，可在恢复分配后用原键重试。已登记 Workspace 的原操作查询、重投、重开、授权访问和取回继续按原契约执行。
-- Workspace 关停期间及确认后，摘要在有对应记录时返回 `closeKind`（`stop` 或 `release`）。两种操作共用 `closing` 和 `released` 环境状态。`closing` 期间摘要返回原关停的 `closeOperationId`，门户可在回执丢失或刷新后查询同一操作。`released` 表示计算已关停且旧写入权已回收，原 Workspace 及 PVC/PV 继续保留。门户按 `closeKind` 分别显示停止和释放。 已绑定的 Workspace 在 DSH 不可达时仍可从门户发起停止或释放。绑定待核对时继续保护原绑定。
+- Workspace 关停期间及确认后，摘要在有对应记录时返回 `closeKind`（`stop` 或 `release`）。两种操作共用 `closing` 和 `released` 环境状态。`closing` 期间摘要返回原关停的 `closeOperationId`，门户可在回执丢失或刷新后查询同一操作。`released` 表示计算已关停且旧写入权已回收，原 Workspace 数据继续保留。Kubernetes 保留原 PVC/PV。门户按 `closeKind` 分别显示停止和释放。 已绑定的 Workspace 在 DSH 不可达时仍可从门户发起停止或释放。绑定待核对时继续保护原绑定。
 - 操作返回包含 `operationId`、`kind`、`status` 和适用的结果。`202` 响应带 `Location` 指向状态查询入口，表示记录已持久化。状态可为 `accepted`、`in_progress`、`pending_confirmation`、`preparation_failed`（仅首次打开）、`succeeded` 或 `failed`。打开操作返回 `succeeded` 后，门户重新读取默认 Workspace 摘要，并用返回的 `workspaceId` 发起 `access`。
 - 首次分配中，服务端读回属于原分配的 PVC/PV、Sandbox 与 Pod 挂载配置，且尚在确认运行时就绪时，Workspace 摘要和打开操作返回可选的 `preparationPhase: checking_runtime`。打开操作仍为 `pending_confirmation`。只有服务端确认实际挂载与 DSH 就绪并复核持久绑定后，用户才可取得环境入口。
 - 幂等键按调用者和操作目标归属。同一请求重投返回原操作。同一成员的多个首次打开请求（包括不同幂等键）复用当前 Workspace 和打开操作。浏览器未收到回执时，可使用原键重投，也可从 Workspace 摘要取得操作 ID 后查询。键复用但操作语义不同，或出现冲突操作时返回 `409`。后端创建响应未知时继续查询原操作。Kubernetes Provider 读回同一分配键对应的 PVC 和 Sandbox，只有确认对象不存在且原绑定允许创建时才提交原身份。读取失败、对象归属不明或原绑定不符时，打开操作保持 `pending_confirmation`，门户保留查询入口且暂不授予环境访问。
+- 本地 Provider 摘要返回 `closeCapabilities`，其中 `stop` 和 `release` 分别声明可受理的操作。不支持的请求在验证成员归属后返回 `409` 和 JSON `{"code":"provider_operation_unsupported"}`，无 `Location`，不登记操作。正常幂等回执可继续读取。
+- 已建立的本地 Provider 绑定暂时不可达时，摘要返回 `environmentState: backend_unavailable`，省略 `appUrl`。通过身份复核的访问收到 `502`。重试需通过原归属与绑定复核，随后门户发放新的入口票据。
 - Provider 观测与原分配的归属或持久绑定矛盾时，摘要返回 `environmentState: binding_pending_confirmation` 和原 `openOperationId`，省略 `appUrl`。原打开操作返回 `pending_confirmation` 和 `preparationPhase: checking_binding`。系统拒绝环境访问及新的停止、释放和销毁确认，保留原归属与绑定。重新观测到可信的原绑定且应用就绪时恢复访问。普通读取失败期间也不发布入口。
 - 关停待确认时，新的重开请求返回 `409`。原卷已由重开操作预留且新绑定尚未发布时，新的关停或另一项重开也返回 `409`，同键重投仍可读取原操作。门户遇到打开冲突时回读当前 Workspace 摘要，关停期间继续显示原操作。Worker 依据持久化的原绑定确认关停或发布重开结果。
 - 首次打开有明确准备故障证据时，操作状态和 Workspace 摘要的环境状态均为 `preparation_failed`，附带 `failureStage`。允许公开的阶段为 `backend_rejected`、`insufficient_capacity`、`volume_mount_failed` 和 `dsh_startup_failed`。门户分别提示解除后端拒绝、补足容量、恢复原卷挂载或恢复 DSH。此状态保留原操作 ID，环境入口保持关闭。故障解除后，同一成员从原入口再次提交 `open`，平台沿用同一分配键和资源归属校验。只有观测到原卷绑定、写入实例与 DSH 就绪后才发布入口。Kubernetes 事件正文和 API 错误详情仅供后端诊断。
@@ -124,7 +126,7 @@ Gateway 从运行环境读取 `BENTO_GATEWAY_TICKET_TTL`、`BENTO_GATEWAY_SESSIO
 
 ## Provider 调用边界
 
-当前 Kubernetes 实现通过 Go 进程内接口接入 Workspace 服务。分配、关停、重开分别由 [Provider](../../apps/bento-server/internal/environment/provider.go)、[StopProvider](../../apps/bento-server/internal/environment/stop.go) 和 [ReopenProvider](../../apps/bento-server/internal/environment/reopen.go) 定义。Workspace 服务按已持久化的归属、操作和绑定构造入参。
+Kubernetes 通过 Go 进程内接口接入 Workspace 服务。本地 E2B Embed 和 OpenShell 通过同一接口及私有 Unix socket 接入。分配、关停、重开分别由 [Provider](../../apps/bento-server/internal/environment/provider.go)、[StopProvider](../../apps/bento-server/internal/environment/stop.go) 和 [ReopenProvider](../../apps/bento-server/internal/environment/reopen.go) 定义。Workspace 服务按已持久化的归属、操作和绑定构造入参。
 
 | 调用                 | 入参                                                           | 结果与重试                                                                                                                                        |
 | -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
