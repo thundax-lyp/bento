@@ -56,3 +56,13 @@ DSH 扩展实验的 Bento 基线与扩展提交见下文。门户冒烟运行的
 - **重名与卷终态。** 将待导入内容对准一个已有旧 PDF 的文件名，核对返回 409 `version_mismatch`，导入返回 409 `file_exists`，原件 inode、大小和 SHA-256 保持。按扩展的逻辑配额口径，用户文件从 2 个增为 3 个，用量从 674 增为 1059 字节。重试后文件清单与 201 后盘点相同，导入暂存为 0，`inFlight: false`。取证后移除本轮新增 PDF，用户文件盘点恢复到测试前状态。
 
 复跑夹具 `ben-05-07-receipt.mjs` 和原始结果 `evidence/ben-05-07-receipt.json` 保存在 B 线运行目录。字节读回复用[原生 DSH 会话夹具](../../../scripts/acceptance/ben-a02-lifecycle.mjs)。`node --test deploy/images/dsh/pdf-import/host.test.mjs` 通过 14 项。核准目标的组织 OIDC、实际入口与 CSI 仍需复跑传输中断、写入中断和成功回执丢失三组。本机回执丢失联验通过，BEN-A04 的 BEN-05-07 仍为「已实现／受阻」。
+
+## 本机双 K3s 写入阶段中断联验
+
+2026-12-12 14:06（北京时间），B 线在上节同一门户、Keycloak、Bento Gateway、DSH 版本和 HostPath CSI RWOP 卷上补测。Server 仍为 `9f684b3bc237789a915022e40901db8ddb9e5046` 的镜像。DSH 夹具镜像从同一归档的镜像索引 `sha256:031c006a6cdf634e9939ebe5efcf26b3b201f31e07769abcae06bfc74d06274d` 派生，Pod 实际镜像 ID 为 `sha256:036db9ba0e9de134ee5ab089d6ebf608f851930884a226d5e21605b279318c3a`，Pod UID 为 `41ec0e73-abd8-4275-8a3e-de12828e48df`。Workspace、PVC 和 PV UID 与上节一致。
+
+- **写入触发点。** 浏览器经原生控件发出完整的 383 字节 PDF。夹具只启用本轮合成文件的 SHA-256，在暂存文件的 `writeFile` 内先写入前 7 字节并同步，随后等待观测。通过实际写入 Pod 的卷挂载读到 `/workspace/.bento-pdf-YMJjYb/upload` 的 7 字节前缀，SHA-256 为 `a1044a1b6491e3b7fe0fae7965d2a895a5780a5b1704b6979e59c89be32ffc49`。此时 `inFlight: true`，目标文件尚未发布。
+- **中断与回收。** 让该次暂存写入返回 `EIO`。Gateway 返回 503 `workspace_save_failed`，原生界面显示保存失败。随后 `inFlight: false`，暂存为 0，卷用户文件清单仍为 2 个文件、674 字节。旧 PDF 的大小、inode 和 SHA-256 保持。关闭原浏览器上下文并重新登录，目标版本核对返回 404。
+- **安全重试。** 重试返回 201，发布 `/workspace/ben-05-07-write-661ab98a-0501-4d4d-8976-5267d03b2de3.pdf`，383 字节，SHA-256 为 `ad7310591f7c4ea540c13346436defc13f824a56600d6bf373de480a502553c0`。原生 DSH 会话读回相同字节。同内容再次上传返回 200，inode `1308898` 保持，用户文件维持 3 个、1057 字节，暂存为 0。同名异内容核对及导入均返回 409，旧 PDF 保持。取证后删除本轮新增文件，盘点恢复到试验前。
+
+B 线私有运行目录保留复跑入口 `ben-05-07-write-run.mjs`、浏览器夹具 `ben-05-07-write.mjs`、写入钩子 `ben-05-07-write-fault.mjs` 和原始结果 `evidence/ben-05-07-write.1797055517052.json`。MASTER 发放时段后，以 `node ben-05-07-write-run.mjs --master-window-granted <当前聊天 ID>` 复跑。运行结束恢复 B 线原镜像别名、正常停机并释放本线锁。写入错误只作用于匹配摘要的一次暂存操作，DSH 写入进程继续运行。核准目标的三组浏览器与卷联合验收仍待完成，写入者进程被终止后的恢复沿用上文隔离证据。
