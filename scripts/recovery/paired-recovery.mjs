@@ -4,7 +4,8 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readFileSync, readSync, closeSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
-import { captureCommitted, freezeExternalRecord, hasExternalInventoryAnchor, initializeLedger } from './external-record.mjs';
+import { captureCommitted, freezeExternalRecord, hasExternalInventoryAnchor, initializeLedger,
+    promoteRecoveryPoint, reconcileTransactions } from './external-record.mjs';
 import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
 import { retentionMedia } from './retention.mjs';
 import { pipeline } from 'node:stream/promises';
@@ -369,8 +370,10 @@ function restrictAuthorization(manifest, sealed) {
 function freezeOldDatabase() {
     // The original remains available for local administrative reads. Refuse any
     // existing application connections before using its journal as cutover evidence.
-    const clients = postgres(sourceDb, `SELECT count(*) FROM pg_stat_activity
-      WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'`);
+    const clients = postgres(sourceDb, `SELECT
+      (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+        AND pid <> pg_backend_pid() AND backend_type = 'client backend')
+      + (SELECT count(*) FROM pg_prepared_xacts WHERE database = current_database())`);
     assert(clients === '0', 'Old platform still has database connections');
 }
 
@@ -460,6 +463,7 @@ function volumeTree(handle) {
     `, '--', live]).split(' ')[0];
 }
 
+// Preserve the planned-cutover evidence filename used by existing backups.
 const cutoverName = 'worker-b-cutover.json';
 
 function seal(directory, key, sealPath) {
@@ -487,7 +491,7 @@ function seal(directory, key, sealPath) {
     console.log(JSON.stringify({ coverageThrough: sealed.head, eventCount: sealed.events.length }));
 }
 
-function externalCutover(directory, key, sealPath, media) {
+async function externalCutover(directory, key, sealPath, media) {
     const ledger = externalLedger();
     const manifest = readSigned(join(directory, 'manifest.json'), key);
     assert(manifest.worker === worker, 'Wrong source for the backup');
@@ -500,8 +504,35 @@ function externalCutover(directory, key, sealPath, media) {
         postgres(sourceDb, sqlFile('external-capture.sql'),
             ['-v', 'stream_id=' + manifest.start.id, '-v', 'start_position=' + manifest.start.position]);
     }
-    if (action !== 'seal-external') {
-        captureCommitted(sql => postgres(sourceDb, sql), ledger, manifest, key);
+    const source = sql => postgres(sourceDb, sql);
+    if (action === 'promote-external') {
+        assert(argument, 'Supply the previous active recovery point directory');
+        platformOffline();
+        noWriters();
+        freezeOldDatabase();
+        const previousDirectory = realpathSync(argument);
+        media.sourceAnchor(previousDirectory);
+        const previous = readSigned(join(previousDirectory, 'manifest.json'), key);
+        const disposed = await media.verifyRestore(directory, manifest);
+        assert(disposed.size === 0 && await hashFile(join(directory, 'platform.dump')) === manifest.database,
+            'Candidate recovery point has incomplete paired media');
+        for (const { row, identity, tree } of manifest.archives) {
+            assert(JSON.stringify(volumeIdentity(row)) === JSON.stringify(identity) && volumeTree(identity.handle) === tree,
+                'Candidate recovery point volume has changed');
+        }
+        platformOffline();
+        noWriters();
+        freezeOldDatabase();
+        promoteRecoveryPoint(source, ledger, previous, manifest, key, media.sourceAnchor(directory));
+        console.log(JSON.stringify({ recoveryPoint: manifest.start }));
+        return;
+    }
+    if (action === 'capture-external') {
+        console.log(JSON.stringify(reconcileTransactions(source, ledger, manifest, key)));
+        return;
+    }
+    if (action === 'arm-external') {
+        captureCommitted(source, ledger, manifest, key);
         return;
     }
     platformOffline();
@@ -510,7 +541,13 @@ function externalCutover(directory, key, sealPath, media) {
     assert(!hasDatabase(fencedDb), 'Planned-cutover source is still present');
     const sealed = freezeExternalRecord(ledger, manifest, key);
     verifyCoverage(manifest, sealed);
-    writeSigned(sealPath, sealed, key);
+    try {
+        writeSigned(sealPath, sealed, key);
+    } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        assert(sign(readSigned(sealPath, key), key) === sign(sealed, key),
+            'Existing cutover evidence differs from the sealed ledger');
+    }
     console.log(JSON.stringify({ coverageThrough: sealed.head, eventCount: sealed.events.length }));
 }
 
@@ -521,6 +558,10 @@ function hasDatabase(db) {
 function requireFencedSource() {
     assert(postgres('postgres', `SELECT count(*) FROM pg_database WHERE datname = '${sourceDb}'`) === '0',
         'The original platform database alias still accepts connections');
+    if (sourceLoss) {
+        assert(run(['ps', '-q', '--filter', 'volume=' + worker + '-source']) === '',
+            'The original source data volume still has a running consumer');
+    }
 }
 
 async function verifyManagedDisposals(media, directory, manifest, destroyed, records) {
@@ -674,11 +715,11 @@ async function open(directory, key, sealPath, media) {
 }
 
 try {
-    const externalActions = ['arm-external', 'capture-external', 'seal-external'];
+    const externalActions = ['arm-external', 'capture-external', 'promote-external', 'seal-external'];
     const actions = ['init', 'backup', 'restore', 'open', ...(sourceLoss ? externalActions : ['seal'])];
     if (managedMedia) actions.push('reconcile');
     assert(suppliedDirectory && suppliedKey && actions.includes(action),
-        'Usage: node scripts/recovery/worker-b.mjs init|backup|seal|restore|open|reconcile|arm-external|capture-external|seal-external DIRECTORY TRUSTED_KEY_FILE [RETENTION_SECONDS|OPERATION_ID]');
+        'Usage: node scripts/recovery/paired-recovery.mjs init|backup|seal|restore|open|reconcile|arm-external|capture-external|promote-external|seal-external DIRECTORY TRUSTED_KEY_FILE [RETENTION_SECONDS|OPERATION_ID|PREVIOUS_POINT]');
     const path = resolve(suppliedDirectory);
     const directory = action === 'backup' ? join(realpathSync(dirname(path)), path.split('/').at(-1)) :
         action === 'reconcile' ? path : realpathSync(path);
@@ -701,13 +742,17 @@ try {
         postgres(sourceDb, sqlFile('journal.sql'));
         if (media) media.init(directory);
     } else if (action === 'backup') {
-        if (media) await media.capture(directory, argument, () => backup(directory, key));
-        else {
+        if (media) {
+            platformOffline();
+            noWriters();
+            freezeOldDatabase();
+            await media.capture(directory, argument, () => backup(directory, key));
+        } else {
             mkdirSync(directory, { mode: 0o700 });
             await backup(directory, key);
         }
     } else if (externalActions.includes(action)) {
-        externalCutover(directory, key, sealPath, media);
+        await externalCutover(directory, key, sealPath, media);
     } else if (action === 'seal') {
         seal(directory, key, sealPath);
     } else if (action === 'restore') {

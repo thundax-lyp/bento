@@ -24,6 +24,7 @@ export function retentionMedia({
 }) {
     const control = join(evidence, 'worker-c-retention');
     const inventory = join(control, 'inventory.json');
+    const stagedInventory = join(control, 'inventory.next.json');
     const lock = join(evidence, 'worker-c-retention.lock');
     const liveSource = () => hasDatabase(fencedDb) ? fencedDb : sourceDb;
     const read = path => {
@@ -53,13 +54,24 @@ export function retentionMedia({
             rmdirSync(lock);
         }
     }
-    function catalog() {
+    function catalog(repair = false) {
         folder(control);
-        const state = read(inventory);
-        const expected = state.id + '/' + sign(state, key);
+        let state = read(inventory);
+        const anchor = value => value.id + '/' + sign(value, key);
         const sourceLost = externalInventoryAnchor && !hasDatabase(sourceDb) && !hasDatabase(fencedDb);
-        const anchored = sourceLost ? externalInventoryAnchor(expected) :
-            postgres(liveSource(), "SELECT id || '/' || head FROM bento_recovery.retention_anchor") === expected;
+        const liveAnchor = sourceLost ? undefined :
+            postgres(liveSource(), "SELECT id || '/' || head FROM bento_recovery.retention_anchor");
+        if (!sourceLost && anchor(state) !== liveAnchor && exists(stagedInventory)) {
+            const staged = read(stagedInventory);
+            if (anchor(staged) === liveAnchor) {
+                if (repair) {
+                    renameSync(stagedInventory, inventory);
+                    flush(control);
+                }
+                state = staged;
+            }
+        }
+        const anchored = sourceLost ? externalInventoryAnchor(anchor(state)) : liveAnchor === anchor(state);
         assert(anchored && state.worker === worker && state.medium === folder(state.root) &&
             JSON.stringify(state.authority) === JSON.stringify(authority()), 'Media, source or fixture does not match inventory');
         return state;
@@ -80,9 +92,13 @@ export function retentionMedia({
         write(inventory, state);
     }
     function advanceCatalog(state) {
-        write(inventory, state);
-        postgres(sourceDb, `UPDATE bento_recovery.retention_anchor SET head = ${literal(sign(state, key))}
-          WHERE id = ${literal(state.id)}`);
+        write(stagedInventory, state);
+        const updated = postgres(sourceDb, `SET synchronous_commit = on;
+          UPDATE bento_recovery.retention_anchor SET head = ${literal(sign(state, key))}
+          WHERE id = ${literal(state.id)} RETURNING id`);
+        assert(updated === state.id, 'Inventory anchor update did not reach the source');
+        renameSync(stagedInventory, inventory);
+        flush(control);
     }
     function versionName(state, directory) {
         const name = directory.slice(state.root.length + 1);
@@ -114,25 +130,38 @@ export function retentionMedia({
         const pair = version(state, directory);
         return join(control, 'seal-' + pair.name + '.json');
     }
-    function verifyDirectory(state) {
-        assert(JSON.stringify(readdirSync(state.root).sort()) === JSON.stringify(Object.keys(state.versions).sort()) &&
-            Object.values(state.versions).every(entry => entry.digest), 'Inventory coverage is incomplete or contains unknown versions');
+    function verifyDirectory(state, retryName) {
+        const versions = Object.entries(state.versions).filter(([name]) => name !== retryName);
+        const files = readdirSync(state.root).filter(name => name !== retryName).sort();
+        assert(JSON.stringify(files) === JSON.stringify(versions.map(([name]) => name).sort()) &&
+            versions.every(([, entry]) => entry.digest), 'Inventory coverage is incomplete or contains unknown versions');
     }
     async function capture(directory, seconds, backup) {
         await exclusive(async () => {
             const duration = Number(seconds);
             assert(Number.isSafeInteger(duration) && duration > 0 && duration <= 30 * 86400, 'Supply test retention in seconds (1–2592000)');
-            const state = catalog();
-            verifyDirectory(state);
+            const state = catalog(true);
             const name = versionName(state, directory);
-            assert(!Object.hasOwn(state.versions, name), 'Backup version already registered');
-            // Register before creating any bytes. An interrupted capture blocks
-            // conclusions until the isolated operator reconciles the medium.
-            Object.defineProperty(state.versions, name, { value: {}, writable: true, enumerable: true });
-            advanceCatalog(state);
+            const registered = Object.hasOwn(state.versions, name);
+            assert(!registered || !state.versions[name].digest, 'Backup version already registered');
+            verifyDirectory(state, registered ? name : undefined);
+            // A retry preserves any partially written bytes outside the enrolled medium.
+            if (registered && exists(directory)) {
+                folder(directory);
+                renameSync(directory, join(control, 'interrupted-' + name + '-' + randomUUID()));
+                flush(control);
+                flush(state.root);
+            }
+            if (!registered) {
+                Object.defineProperty(state.versions, name, { value: {}, writable: true, enumerable: true });
+                advanceCatalog(state);
+            }
             mkdirSync(directory, { mode: 0o700 });
             await backup();
             const manifest = read(join(directory, 'manifest.json'));
+            for (const file of readdirSync(directory)) flush(join(directory, file));
+            flush(directory);
+            flush(state.root);
             const retainUntil = date(Date.parse(manifest.start.time) + duration * 1000);
             state.versions[name] = { digest: sign(manifest, key), retainUntil };
             advanceCatalog(state);

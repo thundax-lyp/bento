@@ -11,6 +11,11 @@ const fixtures = {
         subnet: '198.19.249', sandboxNode: 'c-sandbox',
         managedMedia: true, sourceLoss: false,
     },
+    'c-loss': {
+        name: 'bento-c-p08-test', domain: 'bento-c-p08.test', port: 18208,
+        subnet: '198.19.252', sandboxNode: 'c-p08-sandbox',
+        managedMedia: true, sourceLoss: true,
+    },
     'b-loss': {
         name: 'bento-b-p08-test', domain: 'bento-b-p08.test', port: 18207,
         subnet: '198.19.251', sandboxNode: 'b-p08-sandbox',
@@ -24,7 +29,7 @@ export function recoveryFixture(name = process.env.BENTO_RECOVERY_FIXTURE ?? 'b'
 }
 
 export function recoveryDockerContext(fixture, context = process.env.BENTO_RECOVERY_DOCKER_CONTEXT ?? 'desktop-linux') {
-    assert(context === 'desktop-linux' || (fixture.sourceLoss && context === 'bento-b-p08-lima'),
+    assert(context === 'desktop-linux' || (fixture.sourceLoss && context === fixture.name.replace(/-test$/, '-lima')),
         'Unexpected Docker context for recovery fixture');
     return context;
 }
