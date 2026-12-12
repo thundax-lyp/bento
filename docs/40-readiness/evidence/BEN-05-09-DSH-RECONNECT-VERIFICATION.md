@@ -87,3 +87,33 @@ node --env-file=/Volumes/storage/workspace/bento-worker-stacks/c/accounts.env \
 复验后再次正常释放 Alice 的 Workspace，清理操作 `df5f48ca-b286-405e-bc7b-9e7af0412644` 回读为 `succeeded`。已恢复 C 线原有镜像配置、移除夹具服务并正常停机，四只 C 线容器均确认停止后交还联调锁。原件为 `cleanup-release.jsonl` 和 `stack-stop.log`。
 
 本轮补齐隔离环境中正常释放后恢复完整模型回复的证据。关页、显式停止、节点失联、配置与附件仍沿用上文既有验收记录。本轮历史查询通过浏览器内的原生 DSH RPC 完成，原生侧栏的历史选择操作未复测。A04 核准环境、目标 CSI 跨节点恢复及恢复时限、生产模型访问仍待验收。
+
+## 2026-12-12 补测关页、显式停止与侧栏历史
+
+北京时间 14:18:15–14:19:13，C 线在 PR #127 的候选 `fde1bce193f1f48911fd3c433ec54db9697bc2ab` 上完成五项检查。复用上节双 K3s、原生 DSH `0.2.2-rc.5`、HostPath CSI 和 #126 确定性模型夹具。两只 Pod 的实际夹具镜像 ID 与上节相同。浏览器分别在初次进入、关页重进、停止后重开看到原生首页 `200` 和 mux `101`。
+
+- **关页**：关闭唯一的原生 DSH 标签页，确认零标签页后 Workspace 仍为 `ready`，没有关停操作。经门户重进仍使用同一 Workspace、PVC、PV 和 Pod。在原生侧栏展开「Ungrouped」并点击原会话，页面显示原提示和包含末段的完整固定回复。
+- **显式停止**：门户显示可能中断 DSH 任务的提示。取消后 Workspace 仍为 `ready`，原 Pod 与卷绑定保持。确认后收到 `202`，停止操作进入 `succeeded`。可信 CRI/CSI 回执匹配原 Pod 和卷，只读观察器确认旧 Pod 消失，原卷可写 Pod 数为 0。
+- **停止后重开**：以新的 Chromium 上下文登录，从门户重开后挂载原 Workspace 的同一 PVC/PV，Pod UID 已变化。再次通过原生侧栏选择同一会话。两次侧栏选中后渲染的原提示与完整回复逐字相同，未重发提示。本轮两次 `session/events` 的整体摘要不同，浏览器渲染的对话摘要一致。整体事件变化未作归因。
+
+| 对象                       | 实测值                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| Workspace ID               | `7094a03a-9302-49a8-927f-1735280cb62f`                                          |
+| PVC UID / PV UID           | `f075cadd-d1ce-41e3-bc04-1887550e5bd2` / `e4aeadaf-2b23-468b-8f2b-9de715a5cdfa` |
+| 初次与关页重进 Pod UID     | `e14f65aa-0fd0-45d4-89cc-37194e2a4b9f`                                          |
+| 停止后重开的 Pod UID       | `d4744c07-188e-4ecf-9cdc-c39e502cbc46`                                          |
+| 显式停止操作 ID            | `33d13506-437c-464c-8977-b73ed35ca4ef`                                          |
+| 侧栏选中的 DSH 会话 ID     | `session-241cd99f-6725-4643-b8d0-77fe3d092d4f`                                  |
+| 两次侧栏读回的对话 SHA-256 | `d5eda2073fd045319d12a32e2a493c5aeaec90408ad51cdbaf3d7adeda4a3f06`              |
+
+C 线在自己的联调时段内启动并安装夹具。首次门户登录出现 `504`，正常停机后重试。后续探测确认登录入口返回 `303`，并按镜像内的原生侧栏实现补齐「Ungrouped」路径。通过轮使用已就绪的同一 C 栈，在仓库根执行下列命令。其中 `run` 为 `/Volumes/storage/workspace/bento-worker-stacks/c/ben-05-09`。
+
+```sh
+PATH="/Volumes/storage/workspace/bento-worker-stacks/c/ben-03-01/bin:$PATH" \
+node --env-file=/Volumes/storage/workspace/bento-worker-stacks/c/accounts.env \
+  "$run/followup/reconnect-ui.mjs" --native-dsh "$run/config.json" "$run/followup/new-evidence.json"
+```
+
+脱敏原件为 `followup/attempt.YCL8KfQ4/evidence.json`，SHA-256 为 `a1b286f30c6077ac97c6788365a94761c49d63974308ea0538630b040e0836d8`。本机复跑脚本 `followup/reconnect-ui.mjs` 的 SHA-256 为 `05986c128d78a6849d86e1cf4247bbccb5870eb727b702bc3a9d4e838cb49b19`。复验结束后再次正常释放，操作 `2deb6685-e40e-4073-99e8-d337858cee22` 回读为 `succeeded`。恢复镜像配置并移除夹具服务，四只 C 线容器确认停止后归还本线联调锁。
+
+本轮覆盖本机正常操作、重挂与侧栏读回。节点失联、配置与附件沿用既有记录。A04 核准目标、目标 CSI 跨节点重挂与恢复时限、生产模型访问仍待验收，BEN-05-09 保持「已实现／受阻」。
