@@ -42,3 +42,17 @@ DSH 扩展实验的 Bento 基线与扩展提交见下文。门户冒烟运行的
 `node --test deploy/images/dsh/pdf-import/host.test.mjs` 在独立临时目录复现了传输以有效 PDF 前缀提前结束、流式传输报错、暂存写入 7 字节后子进程被 SIGKILL、以及保存成功后丢弃回执。重开后核对 404 或匹配的版本、原文件内容、inode 和暂存清理。 [故障回归测试](../../../deploy/images/dsh/pdf-import/host.test.mjs)
 
 核准目标的 A04 验收从 HTTPS 门户登录原生 DSH Web，在专用测试卷上分别中断上传连接、在暂存写入期间终止写入者、拦下成功响应。每次重开后通过「核对 PDF 版本」选择原始 PDF，记录界面状态、文件路径、卷上 SHA-256 和暂存目录列表，再重试同一个文件。第三组另用同名不同内容的 PDF 核对 409 和原文件校验值。最终核对未完成文件不可见、成功重试保留同一原件、临时数据清空。核准目标的三组浏览器与卷联合验收仍待完成。
+
+## 本机双 K3s 回执丢失联验
+
+[PR #125 的本机证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#本机双-k3s-上传中断与安全重试)覆盖发送 64 字节后断开并安全重试。本轮验证的故障点是文件已发布、浏览器尚未收到成功回执。任务基线为 `3883ff3432836b90e0f0aa58fede650941ac5fc2`。本线部署镜像的构建基线为 `9f684b3bc237789a915022e40901db8ddb9e5046`，两提交之间的差异仅为 #125 的验收文档。
+
+故障注入限定为原生「导入 PDF」发出的一个匹配文件名和 SHA-256 的 POST。夹具使用此浏览器会话和环境 Origin，经 B 线回环 HTTPS 入口转发完整请求，读取实际 Bento Gateway 返回的 201 后丢弃回执，并让原浏览器请求收到连接重置。回查和重试均由原生 DSH 控件发起，卷盘点从实际写入 Pod 的挂载执行。
+
+2026-12-12 13:54（北京时间），Chromium 158.0.8127.108 从回环 HTTPS 门户经 Keycloak 26.8.2 登录，经 NGINX 和 Bento Gateway 进入 DSH 0.2.2-rc.5（Node.js 24.19.0）。Server 镜像 ID 为 `sha256:ac60a3f399d1d9eb6b5bf1f61cedf6e1f0731b724cb3c70c97c2ebd71c2678cf`，DSH 镜像 ID 为 `sha256:190ed1fcfcded52895877dc01024d9cc9c30a247946e0b74bac0354b5b2a29ec`。Workspace `7ad00f18-db67-4e27-bfe0-372fe49fb952` 使用 HostPath CSI 1 GiB RWOP 卷，Pod、PVC、PV UID 分别为 `61b1c033-20bc-4b7b-a85b-06fa7a9bf256`、`8bf7d765-379b-4703-bba7-ec6b89b828dc`、`e857ec53-0443-40f5-a2a9-25cdb7919f3f`。导入限制为单文件 262144 字节、Workspace 1048576 字节、同时 1 笔。
+
+- **回执丢失。** Gateway 返回 201，浏览器收到 `net::ERR_CONNECTION_RESET`，界面提示未收到导入回执。卷中只新增 `/workspace/ben-05-07-f20a3953-07f7-4293-b8fa-5561ea2a7d47.pdf`，385 字节，inode `1050227`，SHA-256 为 `a45777ace64344a857ccd42318f52eeabca09a9d01ab1f2a695444a301d45f2c`。
+- **重新进入和重试。** 关闭原浏览器上下文，重新登录并打开同一 Workspace。「核对 PDF 版本」返回 200，路径、大小和摘要与被丢弃的回执一致。原生 DSH 会话读回文件字节并验证了同一 SHA-256。「导入 PDF」重选同名同内容返回 200，回执及卷上 inode 保持一致。
+- **重名与卷终态。** 将待导入内容对准一个已有旧 PDF 的文件名，核对返回 409 `version_mismatch`，导入返回 409 `file_exists`，原件 inode、大小和 SHA-256 保持。按扩展的逻辑配额口径，用户文件从 2 个增为 3 个，用量从 674 增为 1059 字节。重试后文件清单与 201 后盘点相同，导入暂存为 0，`inFlight: false`。取证后移除本轮新增 PDF，用户文件盘点恢复到测试前状态。
+
+复跑夹具 `ben-05-07-receipt.mjs` 和原始结果 `evidence/ben-05-07-receipt.json` 保存在 B 线运行目录。字节读回复用[原生 DSH 会话夹具](../../../scripts/acceptance/ben-a02-lifecycle.mjs)。`node --test deploy/images/dsh/pdf-import/host.test.mjs` 通过 14 项。核准目标的组织 OIDC、实际入口与 CSI 仍需复跑传输中断、写入中断和成功回执丢失三组。本机回执丢失联验通过，BEN-A04 的 BEN-05-07 仍为「已实现／受阻」。
