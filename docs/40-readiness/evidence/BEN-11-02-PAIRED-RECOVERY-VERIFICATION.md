@@ -74,7 +74,7 @@ npm run check
 
 ### 双 K3s 接入
 
-Worker B 恢复入口支持 `arm-external`、`capture-external` 和 `seal-external`，沿用原有 `restore` 和 `open`。这三个动作使用同一份配对备份和可信密钥。源库丢失演练固定使用 `BENTO_RECOVERY_FIXTURE=b-loss`。沿用 [C 线介质复跑顺序](BEN-10-05-BACKUP-RETENTION-VERIFICATION.md#复跑顺序)的受控备份与回执约定，以一个登记版本完成源库丢失试验。
+Worker B 恢复入口支持 `arm-external`、`capture-external` 和 `seal-external`，沿用原有 `restore` 和 `open`。这三个动作使用同一份配对备份和可信密钥。源库丢失演练固定使用 `BENTO_RECOVERY_FIXTURE=b-loss`。使用专用 Lima Docker guest 时，另设 `BENTO_RECOVERY_DOCKER_CONTEXT=bento-b-p08-lima` 并将端口 18207 转发到 macOS 回环地址。沿用 [C 线介质复跑顺序](BEN-10-05-BACKUP-RETENTION-VERIFICATION.md#复跑顺序)的受控备份与回执约定，以一个登记版本完成源库丢失试验。
 
 1. 创建 B 专用桥接网络 `bento-b-p08-test`（`198.19.251.0/28`），网络和容器使用 `bento.run=bento-b-p08-test` 标签。平台、沙盒、数据库、Keycloak、独立 PostgreSQL 17 的容器名分别以 `-platform`、`-sandbox`、`-db`、`-keycloak`、`-recovery-ledger` 结尾，固定地址末位分别为 2–6。平台 HTTP 入口绑定 `127.0.0.1:18207` 转发至容器 `30443/tcp`，域名使用 `bento-b-p08.test` 的隔离测试子域，沙盒节点名为 `b-p08-sandbox`。禁止复用 B 计划切换夹具、C 夹具或其数据。
 2. 专用 Docker 卷以 `bento-b-p08-test-` 开头。两个 K3s 的 `/var/lib/rancher/k3s` 分别使用 `platform`、`sandbox` 后缀，`/var/lib/kubelet` 使用对应的 `platform-kubelet`、`sandbox-kubelet`。Keycloak 数据卷用 `keycloak`。源数据库、目标数据库、独立数据库分别用 `source`、`target`、`ledger`，后者容器另标记 `bento.recovery=external-ledger`。按上节安装独立库及源端服务文件。运营连接使用容器内 `postgres` 的本地套接字。

@@ -22,3 +22,9 @@ export function recoveryFixture(name = process.env.BENTO_RECOVERY_FIXTURE ?? 'b'
     assert(Object.hasOwn(fixtures, name), 'Unknown recovery fixture');
     return Object.freeze(fixtures[name]);
 }
+
+export function recoveryDockerContext(fixture, context = process.env.BENTO_RECOVERY_DOCKER_CONTEXT ?? 'desktop-linux') {
+    assert(context === 'desktop-linux' || (fixture.sourceLoss && context === 'bento-b-p08-lima'),
+        'Unexpected Docker context for recovery fixture');
+    return context;
+}

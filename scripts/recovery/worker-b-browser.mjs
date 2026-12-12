@@ -11,10 +11,12 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-import { recoveryFixture } from './fixtures.mjs';
+import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
 import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from '../acceptance/ben-a03-destruction.mjs';
 
-const { name: worker, domain, port, managedMedia, sourceLoss } = recoveryFixture();
+const fixtureConfig = recoveryFixture();
+const { name: worker, domain, port, managedMedia, sourceLoss } = fixtureConfig;
+const dockerContext = recoveryDockerContext(fixtureConfig);
 const operator = managedMedia && process.env.BENTO_A01_OPERATOR_USER ? 'OPERATOR' : 'ALICE';
 const issuer = `https://login.${domain}:${port}/realms/${worker}`;
 const [phase, fixture, statePath, playwright] = process.argv.slice(2);
@@ -22,7 +24,7 @@ assert(['prepare', 'active', 'release', 'release-restored', 'mutate', 'verify', 
     'Usage: worker-b-browser.mjs prepare|active|release|release-restored|mutate|verify|disposition FIXTURE_DIR PRIVATE_STATE PLAYWRIGHT_MODULE');
 if (sourceLoss) {
     const [platform] = JSON.parse(execFileSync('docker',
-        ['--context', 'desktop-linux', 'inspect', worker + '-platform'], { encoding: 'utf8' }));
+        ['--context', dockerContext, 'inspect', worker + '-platform'], { encoding: 'utf8' }));
     const ingress = platform.HostConfig.PortBindings['30443/tcp'] ?? [];
     assert(platform.State.Running && platform.Config.Labels['bento.run'] === worker &&
         Object.keys(platform.NetworkSettings.Networks).join() === worker &&
@@ -105,7 +107,7 @@ async function enter(account) {
 }
 
 function postgres(sql) {
-    const args = ['--context', 'desktop-linux', 'exec', worker + '-db', 'psql',
+    const args = ['--context', dockerContext, 'exec', worker + '-db', 'psql',
         '-U', 'bento', '-d', phase === 'release-restored' ? 'bento_recovery' : 'bento', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-c', sql];
     const output = execFileSync('docker', args, { encoding: 'utf8', timeout }).trim();
     return output && JSON.parse(output);
@@ -117,7 +119,7 @@ function binding(workspaceId) {
 }
 
 function sandboxCommand(...args) {
-    return execFileSync('docker', ['--context', 'desktop-linux', 'exec',
+    return execFileSync('docker', ['--context', dockerContext, 'exec',
         worker + '-sandbox', 'kubectl', ...args], { encoding: 'utf8', timeout }).trim();
 }
 
@@ -145,7 +147,7 @@ async function observeDestruction(operationPath) {
             const sandbox = JSON.parse(sandboxCommand('-n', 'bento-sandbox', 'get', 'sandbox', name, '-o', 'json'));
             const started = sandbox.metadata.annotations[annotation];
             assert.ok(started, 'Sandbox destruction checkpoint missing');
-            execFileSync('docker', ['--context', 'desktop-linux', 'exec', '-i',
+            execFileSync('docker', ['--context', dockerContext, 'exec', '-i',
                 '-e', 'BENTO_KUBECONFIG=/etc/rancher/k3s/k3s.yaml', '-e', 'BENTO_KUBE_CONTEXT=default',
                 '-e', 'BENTO_KUBE_NAMESPACE=bento-sandbox',
                 '-e', 'BENTO_DESTRUCTION_EVIDENCE_NAMESPACE=bento-destruction-evidence',
@@ -172,7 +174,7 @@ async function waitOperation(account, id, workspaceId) {
         const close = result.closeOperationId ?? (result.kind === 'exit' ? null : id);
         if (close) {
             try {
-                execFileSync('docker', ['--context', 'desktop-linux', 'exec', '-i',
+                execFileSync('docker', ['--context', dockerContext, 'exec', '-i',
                     '-e', 'BENTO_KUBECONFIG=/tmp/bento-local-fence.json', '-e', 'BENTO_KUBE_CONTEXT=default',
                     '-e', 'BENTO_KUBE_NAMESPACE=bento-sandbox', '-e', 'BENTO_FENCE_EVIDENCE_NAMESPACE=bento-fence',
                     worker + '-sandbox', '/tmp/hostpath-fence'], {

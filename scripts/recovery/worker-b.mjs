@@ -5,17 +5,18 @@ import { createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, re
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { captureCommitted, freezeExternalRecord, initializeLedger } from './external-record.mjs';
-import { recoveryFixture } from './fixtures.mjs';
+import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
 import { retentionMedia } from './retention.mjs';
 import { pipeline } from 'node:stream/promises';
 
-const { name: worker, subnet, sandboxNode, managedMedia, sourceLoss, port } = recoveryFixture();
+const fixtureConfig = recoveryFixture();
+const { name: worker, subnet, sandboxNode, managedMedia, sourceLoss, port } = fixtureConfig;
 const sourceDb = 'bento';
 const fencedDb = 'bento_recovery_source';
 const targetDb = 'bento_recovery';
 const ns = 'bento-sandbox';
 const [action, suppliedDirectory, suppliedKey, argument] = process.argv.slice(2);
-const docker = ['--context', 'desktop-linux'];
+const docker = ['--context', recoveryDockerContext(fixtureConfig)];
 const volumes = '/var/lib/csi-hostpath-data';
 const sqlFile = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const sha = value => createHash('sha256').update(value).digest('hex');
