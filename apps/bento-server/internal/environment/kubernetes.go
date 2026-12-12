@@ -11,11 +11,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 )
 
 const sandboxResource = "sandboxes.agents.x-k8s.io"
+const kubernetesRequestTimeout = 5 * time.Second
 
 var ErrStorageUnavailable = errors.New("workspace volume unavailable")
 
@@ -92,7 +94,7 @@ func (k Kubernetes) command(ctx context.Context, args ...string) (*exec.Cmd, err
 	if k.Kubeconfig == "" || k.Context == "" || k.Namespace == "" {
 		return nil, errors.New("sandbox kubeconfig, context and namespace must be explicit")
 	}
-	flags := []string{"--kubeconfig", k.Kubeconfig, "--context", k.Context, "--namespace", k.Namespace, "--request-timeout=5s"}
+	flags := []string{"--kubeconfig", k.Kubeconfig, "--context", k.Context, "--namespace", k.Namespace, "--request-timeout=" + kubernetesRequestTimeout.String()}
 	return exec.CommandContext(ctx, "kubectl", append(flags, args...)...), nil
 }
 
@@ -369,7 +371,11 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 		return observation, errors.New("sandbox readiness not confirmed")
 	}
 	_, name, _ := names(a)
-	token, err := k.run(ctx, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
+	// A streaming exec can wait on an unreachable kubelet beyond the API
+	// request timeout. Bound the local process so the portal can recover.
+	probe, cancel := context.WithTimeout(ctx, kubernetesRequestTimeout)
+	token, err := k.run(probe, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
+	cancel()
 	launchToken := strings.TrimSpace(string(token))
 	current, readErr := k.get(ctx, "pod", name)
 	if readErr == nil && current.Metadata.UID != pod.Metadata.UID {

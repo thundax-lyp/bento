@@ -2,7 +2,9 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 
-export async function workspaceFixtureProxy(portal) {
+export async function workspaceFixtureProxy(portal, { appDomain = "env.test", proxyPortal = false } = {}) {
+    const portalURL = new URL(portal);
+    const appSuffix = "." + appDomain + ":443";
     // Send only synthetic Workspace hosts to the local Bento TLS listener.
     const proxy = createServer();
     const sockets = new Set();
@@ -11,11 +13,13 @@ export async function workspaceFixtureProxy(portal) {
         socket.on("close", () => sockets.delete(socket));
     });
     proxy.on("connect", (request, client, head) => {
-        if (!/^[a-f0-9-]+\.env\.test:443$/.test(request.url)) {
+        const workspaceHost = request.url.endsWith(appSuffix) &&
+            /^[a-f0-9-]+$/.test(request.url.slice(0, -appSuffix.length));
+        if (!workspaceHost && !(proxyPortal && request.url === portalURL.host)) {
             client.destroy();
             return;
         }
-        const target = connect(Number(new URL(portal).port), "127.0.0.1", () => {
+        const target = connect(Number(portalURL.port), "127.0.0.1", () => {
             client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
             if (head.length) target.write(head);
             client.pipe(target).pipe(client);
