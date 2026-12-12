@@ -48,12 +48,17 @@ function preparationMessage(phase) {
   if (phase === "checking_binding") return bindingPending;
   return phase === "checking_runtime" ? "正在确认 Workspace 挂载和 DSH 就绪" : "Workspace 创建结果待确认";
 }
+function closeTarget() {
+  if (workspace?.workspaceState === "available" && ["ready", "provisioning"].includes(workspace.environmentState)) {
+    return workspace.workspaceId;
+  }
+}
 function controls() {
   const locked = !workspace || workspace.workspaceState === "destruction_locked";
   const paused = workspace?.environmentState === "allocation_paused";
   open.disabled = !!busy || locked || paused || workspace.environmentState === "closing";
   for (const { button } of Object.values(closeActions)) {
-    button.hidden = !ready || locked;
+    button.hidden = !closeTarget() || locked;
     button.disabled = !!busy || button.hidden;
   }
   refreshButton.hidden = !locked && !paused && workspace.environmentState !== "closing";
@@ -76,7 +81,7 @@ function show(value) {
   const action = workspace.closeKind === "stop" ? "停止" : workspace.closeKind === "release" ? "释放" : "关停";
   const closing = workspace.environmentState === "closing";
   const closed = workspace.environmentState === "released";
-  if (!ready) closeKeys.clear();
+  if (!closeTarget()) closeKeys.clear();
   status.textContent = workspace.environmentState === "allocation_paused" ? allocationPaused : closing ? `正在确认 Workspace ${action}` :
     closed ? `Workspace 已${action}，原文件保留` : workspace.environmentState === "binding_pending_confirmation" ? bindingPending : operation ? preparationMessage(workspace.preparationPhase) : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
@@ -208,12 +213,13 @@ open.onclick = async () => {
 };
 async function closeWorkspace(kind) {
   const { button, label, confirmation } = closeActions[kind];
-  if (!ready || busy || button.hidden || !window.confirm(confirmation)) return;
+  const target = closeTarget();
+  if (!target || busy || button.hidden || !window.confirm(confirmation)) return;
   busy = true;
   controls();
   try {
     if (!closeKeys.has(kind)) closeKeys.set(kind, crypto.randomUUID());
-    const response = await request(`/api/v1/workspaces/${encodeURIComponent(ready)}/${kind}`, {
+    const response = await request(`/api/v1/workspaces/${encodeURIComponent(target)}/${kind}`, {
       method: "POST", headers: { "Idempotency-Key": closeKeys.get(kind) },
     });
     const receipt = await response.json();
