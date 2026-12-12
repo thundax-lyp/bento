@@ -114,6 +114,7 @@ PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`�
 - 登记交付须有该单文件的授权领取记录和服务端传输完成记录，并在 Workspace 行锁下复核保留期、销毁状态、绑定及 Provider 保留证据。交接证据由运营核验并登记，组织渠道执行交付。每条领取审计只接受一个交接结果，首次登记和原记录人以原内容重投均返回 `204`，重投不更改记录时间。工单错配、试图覆盖结果或交付资格失效返回 `409`。
 - 领取审计 GET 回读 `externalHandoff` 及适用的 `handoffActorId`、`handoffRecordedAt`、`handoffReason`。审计响应不含文件内容、文件路径、工单、身份核验引用和交接证据引用。
 - 后续物理删除执行器持有同一 `default_workspace` 行锁时，按 `workspace_id` 查询 `workspace_retrieval_operation`。存在 `accepted`、`running`、`cleanup_pending`，或 `cleanup_status = 'pending_confirmation'`，或 `staging_bytes IS NOT NULL` 时，继续等待。对于启动过的任务，可回读 `job_uid`、`cleanup_status` 和 `finished_at`。暂存清空是 PostgreSQL 逻辑删除，数据库备份和底层存储清理按对应存储策略处置。
+- 原销毁操作及其申请结论分别返回 `onlineDeletion` 和 `backupState`。受控介质内仍有经核实的有效版本时，`backupState: retained` 可带 `backupRetainUntil`（最后一个有效版本的期限）。任一版本到达下次核对期限时，结论恢复为 `pending_confirmation`，等待介质核对。只有全部适用归档均有可信处置回执且介质确认缺失时，才返回 `expired_disposed` 和 `backupDisposedAt`。没有可信覆盖、回执、绑定或可核对归档时，保持 `pending_confirmation`。证据中的路径、内部卷标识和签名不进入用户响应。
 - 审计记录关联操作者、目标、原因、授权范围、申请或工单、操作 ID、时间和结果。对外结果区分在线删除、容量回收与备份状态。内部卷标识、领取身份核验材料和交付凭据按用途限制访问。
 - 待验证：目标环境的运营角色配置、工单和交付渠道、确认有效期、临时只读任务权限与清理、PVC 及底层存储处置证据。
 
