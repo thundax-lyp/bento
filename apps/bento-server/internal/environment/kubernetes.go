@@ -56,9 +56,14 @@ type fields struct {
 	Spec struct {
 		VolumeName, NodeName, OperatingMode string
 		PersistentVolumeReclaimPolicy       string
-		CSI                                 struct{ Driver, VolumeHandle string }
-		ClaimRef                            struct{ Name, Namespace, UID string }
-		Volumes                             []struct {
+		CSI                                 struct {
+			Driver, VolumeHandle string
+			VolumeAttributes     struct {
+				ClusterID, Pool, RadosNamespace, ImageName, StaticVolume string
+			}
+		}
+		ClaimRef struct{ Name, Namespace, UID string }
+		Volumes  []struct {
 			Name                  string
 			PersistentVolumeClaim struct {
 				ClaimName string

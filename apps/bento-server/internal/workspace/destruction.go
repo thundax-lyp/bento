@@ -57,16 +57,17 @@ type destructionInput struct {
 
 type destructionResult struct {
 	operation
-	PendingChecks         []string   `json:"pendingChecks,omitempty"`
-	WorkspaceState        string     `json:"workspaceState"`
-	OnlineDeletion        string     `json:"onlineDeletion"`
-	StorageReclamation    string     `json:"storageReclamation"`
-	CapacityRecovery      string     `json:"capacityRecovery"`
-	CapacityRecoveryBasis string     `json:"capacityRecoveryBasis,omitempty"`
-	CapacityRecoveredAt   *time.Time `json:"capacityRecoveredAt,omitempty"`
-	BackupState           string     `json:"backupState"`
-	BackupRetainUntil     *time.Time `json:"backupRetainUntil,omitempty"`
-	BackupDisposedAt      *time.Time `json:"backupDisposedAt,omitempty"`
+	PendingChecks          []string   `json:"pendingChecks,omitempty"`
+	WorkspaceState         string     `json:"workspaceState"`
+	OnlineDeletion         string     `json:"onlineDeletion"`
+	StorageReclamation     string     `json:"storageReclamation"`
+	CapacityRecovery       string     `json:"capacityRecovery"`
+	CapacityRecoveryBasis  string     `json:"capacityRecoveryBasis,omitempty"`
+	CapacityRecoveredBytes *int64     `json:"capacityRecoveredBytes,omitempty"`
+	CapacityRecoveredAt    *time.Time `json:"capacityRecoveredAt,omitempty"`
+	BackupState            string     `json:"backupState"`
+	BackupRetainUntil      *time.Time `json:"backupRetainUntil,omitempty"`
+	BackupDisposedAt       *time.Time `json:"backupDisposedAt,omitempty"`
 }
 
 func lockedDestruction() destructionResult {
@@ -85,9 +86,11 @@ func readDestruction(ctx context.Context, db operationReader, id string) (destru
 	result := lockedDestruction()
 	var deleted, reclaimed, released bool
 	var capacityBasis sql.NullString
+	var capacityBytes sql.NullInt64
 	var capacityObservedAt, backupRetainUntil, backupDisposedAt sql.NullTime
 	err := db.QueryRowContext(ctx, `SELECT o.operation_id, o.online_deleted_at IS NOT NULL, o.storage_receipt IS NOT NULL,
- o.capacity_receipt->>'Basis', (o.capacity_receipt->>'ObservedAt')::timestamptz,
+ o.capacity_receipt->>'Basis', (o.capacity_receipt->>'LogicalBytes')::bigint,
+ (o.capacity_receipt->>'ObservedAt')::timestamptz,
  COALESCE(`+destructionWriteReleased+`, false),
  CASE WHEN b.next_due > statement_timestamp() THEN b.retain_until END, b.disposed_at
  FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
@@ -96,7 +99,7 @@ func readDestruction(ctx context.Context, db operationReader, id string) (destru
  LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
  WHERE o.operation_id = $1`, id).
-		Scan(&result.ID, &deleted, &reclaimed, &capacityBasis, &capacityObservedAt, &released, &backupRetainUntil, &backupDisposedAt)
+		Scan(&result.ID, &deleted, &reclaimed, &capacityBasis, &capacityBytes, &capacityObservedAt, &released, &backupRetainUntil, &backupDisposedAt)
 	if deleted {
 		result.Status, result.WorkspaceState, result.OnlineDeletion = "succeeded", "destroyed", "confirmed"
 		switch {
@@ -118,6 +121,9 @@ func readDestruction(ctx context.Context, db operationReader, id string) (destru
 		result.CapacityRecovery = "confirmed"
 		result.CapacityRecoveryBasis = capacityBasis.String
 		result.CapacityRecoveredAt = &capacityObservedAt.Time
+		if capacityBytes.Valid && capacityBytes.Int64 > 0 {
+			result.CapacityRecoveredBytes = &capacityBytes.Int64
+		}
 	}
 	return result, err
 }

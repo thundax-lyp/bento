@@ -87,6 +87,14 @@ func TestDestructionReconciliationKubernetesHTTPS(t *testing.T) {
 	testDestructionKubernetesHTTPS(t, kubeconfig, "bento-c-ben1004", os.Getenv("BENTO_BEN1004_DATABASE_URL"), "ben1004", "reconciliation")
 }
 
+func TestDestructionRBDKubernetesHTTPS(t *testing.T) {
+	kubeconfig := os.Getenv("BENTO_BEN1004_RBD_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("set BENTO_BEN1004_RBD_KUBECONFIG for the disposable RBD stack")
+	}
+	testDestructionKubernetesHTTPS(t, kubeconfig, "bento-b-ben1004-rbd", os.Getenv("BENTO_BEN1004_RBD_DATABASE_URL"), "ben1004", "rbd")
+}
+
 func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture, stage string) {
 	t.Helper()
 	if dsn == "" {
@@ -150,6 +158,11 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			return environment.FenceEvidence{}, fmt.Errorf("fence observer: %w: %s", err, out)
 		}
 		return kube.ConfigMapFenceProbe(namespace)(ctx, target)
+	}
+	if stage == "rbd" {
+		kube.ProbeFence = func(ctx context.Context, target environment.FenceTarget) (environment.FenceEvidence, error) {
+			return observeRBDTestFence(ctx, kubeconfig, namespace, node, target)
+		}
 	}
 	var observations atomic.Int32
 	barrier := &destructionBindingBarrier{KubernetesDestroyer: environment.KubernetesDestroyer{
@@ -247,7 +260,7 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			}
 		}
 	}
-	type volume struct{ claim, uid, pv, pvUID, handle string }
+	type volume struct{ claim, uid, pv, pvUID, handle, image string }
 	getVolume := func(claim string) volume {
 		t.Helper()
 		v := volume{claim: claim}
@@ -255,6 +268,9 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		v.pv = run("", "get", "pvc", claim, "-o", "jsonpath={.spec.volumeName}")
 		v.pvUID = run("", "get", "pv", v.pv, "-o", "jsonpath={.metadata.uid}")
 		v.handle = run("", "get", "pv", v.pv, "-o", "jsonpath={.spec.csi.volumeHandle}")
+		if stage == "rbd" {
+			v.image = run("", "get", "pv", v.pv, "-o", "jsonpath={.spec.csi.volumeAttributes.imageName}")
+		}
 		if v.uid == "" || v.pvUID == "" || v.handle == "" {
 			t.Fatal("missing CSI identity")
 		}
@@ -493,7 +509,9 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		if replacement.uid == original.uid || replacement.pvUID == original.pvUID || replacement.handle == original.handle {
 			t.Fatal("fixture did not replace the original binding")
 		}
-		disk("sh", "-ec", `printf replacement-proof > "/csi-data-dir/$1/proof"`, "sh", replacement.handle)
+		if stage != "rbd" {
+			disk("sh", "-ec", `printf replacement-proof > "/csi-data-dir/$1/proof"`, "sh", replacement.handle)
+		}
 		return replacement
 	}
 	assertAudit := func(actor string) {
@@ -527,6 +545,144 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			t.Fatalf("expected exactly one PVC DELETE by %s, found %d", actor, deletes)
 		}
 	}
+	if stage == "rbd" {
+		role := namespace + "-original-pv"
+		run("", "create", "clusterrole", role, "--verb=get,patch", "--resource=persistentvolumes", "--resource-name="+original.pv)
+		run("", "create", "clusterrolebinding", role, "--clusterrole="+role, "--serviceaccount="+namespace+":"+deleterName)
+		var observation atomic.Pointer[environment.DestructionObservation]
+		probe := kube.ConfigMapDestructionProbe(namespace)
+		barrier.Probe = func(ctx context.Context, request environment.DestructionObservation) (environment.DestructionEvidence, error) {
+			observation.Store(&request)
+			return probe(ctx, request)
+		}
+		cephExec := func(input []byte, args ...string) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", node + "-ceph"}, args...)...)
+			cmd.Stdin = bytes.NewReader(input)
+			return cmd.CombinedOutput()
+		}
+		keyPath := "/tmp/" + namespace + "-observer.json"
+		run("", "create", "serviceaccount", "rbd-observer")
+		run("", "create", "role", "rbd-evidence", "--verb=get,create", "--resource=configmaps")
+		run("", "create", "rolebinding", "rbd-evidence", "--role=rbd-evidence", "--serviceaccount="+namespace+":rbd-observer")
+		run("", "create", "clusterrole", namespace+"-read-pv", "--verb=get", "--resource=persistentvolumes", "--resource-name="+original.pv)
+		run("", "create", "clusterrolebinding", namespace+"-read-pv", "--clusterrole="+namespace+"-read-pv", "--serviceaccount="+namespace+":rbd-observer")
+		configText := strings.Replace(string(credentialConfig), credential, run("", "create", "token", "rbd-observer"), 1)
+		var observerConfig map[string]any
+		if err := json.Unmarshal([]byte(configText), &observerConfig); err != nil {
+			t.Fatal(err)
+		}
+		observerConfig["clusters"].([]any)[0].(map[string]any)["cluster"].(map[string]any)["server"] = "https://" + node + ":6443"
+		configBytes, err := json.Marshal(observerConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := cephExec(configBytes, "sh", "-ec", `umask 077; cat > "$1"`, "sh", keyPath); err != nil {
+			t.Fatalf("install observer config: %v (%s)", err, out)
+		}
+		publish := func() error {
+			request := observation.Load()
+			raw, err := json.Marshal(request)
+			if err != nil {
+				return err
+			}
+			out, err := cephExec(raw, "env", "CEPH_ARGS=--id bento-observer",
+				"BENTO_KUBECONFIG="+keyPath, "BENTO_KUBE_CONTEXT=default", "BENTO_KUBE_NAMESPACE="+namespace,
+				"BENTO_DESTRUCTION_EVIDENCE_NAMESPACE="+namespace, "BENTO_RBD_CLUSTER_ID="+request.Target.RBD.ClusterID,
+				"BENTO_RBD_FSID="+request.Target.RBD.ClusterID, "BENTO_RBD_POOL=bento", "/tmp/rbd-destruction")
+			if err != nil {
+				return fmt.Errorf("RBD observer: %w (%s)", err, out)
+			}
+			return nil
+		}
+
+		operation = destroy(ops, "fresh", fresh, 202)["operationId"].(string)
+		path := "/api/v1/operations/" + operation
+		const pending = "pending_confirmation"
+		barrier.ready.Store(true)
+		close(startDestroyWorker)
+		wait("original RBD checkpoint with missing allocation evidence", func() bool { return observation.Load() != nil })
+		if run("", "get", "pv", original.pv, "-o", "jsonpath={.spec.persistentVolumeReclaimPolicy}") != "Retain" ||
+			send(ops, "GET", path, "", nil, 200)["capacityRecovery"] != pending {
+			t.Fatal("operation advanced without RBD allocation evidence")
+		}
+		barrier.ready.Store(false)
+		if err := publish(); err != nil {
+			t.Fatal(err)
+		}
+		if err := publish(); err == nil || !strings.Contains(err.Error(), "original RBD PV removal is unconfirmed") {
+			t.Fatalf("original RBD volume still bound but publication was not blocked: %v", err)
+		}
+		barrier.ready.Store(true)
+		wait("real DeleteVolume for original RBD allocation", func() bool {
+			return run("", "get", "pvc", original.claim, "--ignore-not-found", "-o", "name") == "" &&
+				run("", "get", "pv", original.pv, "--ignore-not-found", "-o", "name") == ""
+		})
+		assertAudit(deleterName)
+		replacement := createReplacement()
+		if out, err := cephExec(nil, "rbd", "image-meta", "set", "bento/"+replacement.image, "bento-fixture-proof", "replacement-proof"); err != nil {
+			t.Fatalf("mark replacement RBD image: %v (%s)", err, out)
+		}
+		if send(ops, "GET", path, "", nil, 200)["onlineDeletion"] != pending {
+			t.Fatal("original PV absence alone completed online deletion")
+		}
+		wait("original RBD allocation absent from active and trash pools", func() bool {
+			if err := publish(); err != nil {
+				t.Log(err)
+				return false
+			}
+			return true
+		})
+		wait("real RBD capacity credit", func() bool {
+			return send(ops, "GET", path, "", nil, 200)["capacityRecovery"] == "confirmed"
+		})
+		got := send(ops, "GET", path, "", nil, 200)
+		reported := send(ops, "GET", opsPath+"/disposition", "", nil, 200)["destruction"].(map[string]any)
+		for _, state := range []map[string]any{got, reported, destroy(ops, "fresh", fresh, 202)} {
+			if state["operationId"] != operation || state["onlineDeletion"] != "confirmed" ||
+				state["storageReclamation"] != "confirmed" || state["capacityRecovery"] != "confirmed" ||
+				state["capacityRecoveryBasis"] != environment.RBDAllocationReleased ||
+				state["capacityRecoveredBytes"] != float64(1<<30) || state["backupState"] != pending ||
+				state["capacityRecoveredAt"] != got["capacityRecoveredAt"] {
+				t.Fatalf("incorrect original RBD disposition: %v", state)
+			}
+		}
+		var credits int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM workspace_destruction_operation
+ WHERE capacity_receipt->'CSI'->>'PVUID' = $1
+ AND capacity_receipt->'CSI'->>'VolumeHandle' = $2 AND operation_id = $3`,
+			original.pvUID, original.handle, operation).Scan(&credits); err != nil || credits != 1 {
+			t.Fatalf("original RBD allocation was not credited once: %d (%v)", credits, err)
+		}
+		if err := publish(); err != nil {
+			t.Fatal(err)
+		}
+		if getVolume(original.claim) != replacement || getVolume(neighbor.claim) != neighbor {
+			t.Fatal("original operation changed replacement or neighboring binding")
+		}
+		for _, image := range []string{replacement.image, neighbor.image} {
+			if out, err := cephExec(nil, "rbd", "info", "bento/"+image); err != nil {
+				t.Fatalf("replacement or neighbor image missing: %v (%s)", err, out)
+			}
+		}
+		if out, err := cephExec(nil, "rbd", "image-meta", "get", "bento/"+replacement.image, "bento-fixture-proof"); err != nil ||
+			strings.TrimSpace(string(out)) != "replacement-proof" {
+			t.Fatalf("replacement RBD image changed: %v (%s)", err, out)
+		}
+		var neighborWriter string
+		if err := db.QueryRowContext(ctx, "SELECT instance FROM default_workspace WHERE workspace_id=$1", neighborID).Scan(&neighborWriter); err != nil {
+			t.Fatal(err)
+		}
+		neighborPod := run("", "get", "pods", "-o", "jsonpath={.items[?(@.metadata.uid=='"+neighborWriter+"')].metadata.name}")
+		if neighborPod == "" {
+			t.Fatal("neighbor writer is unavailable")
+		}
+		if got := run("", "exec", neighborPod, "-c", "dsh", "--", "cat", "/workspace/proof"); got != "neighbor-proof" {
+			t.Fatal("neighbor RBD data changed")
+		}
+		assertAudit(deleterName)
+		t.Logf("operation %s original PV %s; 1 GiB credited once after same-name replacement %s", operation, original.pvUID, replacement.pvUID)
+		return
+	}
 	if stage == "reconciliation" {
 		// The worker cannot reach the fixture until ready is published. Pin the
 		// test scope and install the transport and evidence gates before admission.
@@ -543,6 +699,9 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			stage := evidenceStage.Load()
 			if stage == 0 {
 				return environment.DestructionEvidence{}, context.DeadlineExceeded
+			}
+			if stage == 3 {
+				return kube.ObserveHostPathDestruction(ctx, request)
 			}
 			cmd := exec.CommandContext(ctx, "kubectl", "--kubeconfig", kubeconfig, "--context", kube.Context,
 				"-n", "default", "exec", "csi-hostpathplugin-0", "-c", "hostpath", "--", "sh", "-ec",
@@ -568,7 +727,7 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		}
 		close(startDestroyWorker)
 		operation = destroy(ops, "fresh", fresh, 202)["operationId"].(string)
-		assertDisposition := func(wantState, online, storage string) {
+		assertDisposition := func(wantState, online, storage, capacity string) {
 			t.Helper()
 			disposition := send(ops, "GET", opsPath+"/disposition", "", nil, 200)
 			status := send(ops, "GET", "/api/v1/operations/"+operation, "", nil, 200)
@@ -589,7 +748,7 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			}
 			for field, want := range map[string]string{
 				"operationId": operation, "workspaceState": wantState, "onlineDeletion": online, "storageReclamation": storage,
-				"status": operationStatus, "capacityRecovery": "pending_confirmation", "backupState": "pending_confirmation",
+				"status": operationStatus, "capacityRecovery": capacity, "backupState": "pending_confirmation",
 			} {
 				if status[field] != want || reported[field] != want {
 					t.Fatalf("%s: operation=%v disposition=%v want=%q", field, status[field], reported[field], want)
@@ -603,13 +762,13 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		const locked = "destruction_locked"
 		send(bob, "GET", opsPath+"/disposition", "", nil, 403)
 		send(bob, "GET", "/api/v1/operations/"+operation, "", nil, 404)
-		assertDisposition(locked, pending, pending)
+		assertDisposition(locked, pending, pending, pending)
 		barrier.ready.Store(true)
 		wait("DELETE dropped before forwarding", func() bool { return submissions.Load() == 1 && barrier.attempts.Load() >= 1 })
 		if run("", "get", "pvc", original.claim, "-o", "jsonpath={.metadata.deletionTimestamp}") != "" || getVolume(original.claim) != original {
 			t.Fatal("unforwarded request changed the original PVC")
 		}
-		assertDisposition(locked, pending, pending)
+		assertDisposition(locked, pending, pending, pending)
 		send(ops, "POST", "/api/v1/ops/member-exits/"+exit["operationId"].(string)+"/restore", "",
 			map[string]string{"issuer": issuer.URL, "subject": "alice", "reason": "check destruction lock"}, 200)
 		restored := isolationLogin(t, portal, issuer.URL, "alice", "", 200)
@@ -621,7 +780,7 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			t.Fatal("original PVC is not terminating after the accepted DELETE")
 		}
 		assertAudit(deleterName)
-		assertDisposition(locked, pending, pending)
+		assertDisposition(locked, pending, pending, pending)
 		wait("durable retry while original PVC is terminating", func() bool { return barrier.attempts.Load() >= 3 })
 		if observations.Load() != 0 {
 			t.Fatal("attempted to confirm online deletion while the original PVC was terminating")
@@ -636,13 +795,13 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			}
 		}
 		wait("missing PVC/PV with observation timeout", func() bool { return observations.Load() > 0 })
-		assertDisposition(locked, pending, pending)
+		assertDisposition(locked, pending, pending, pending)
 		t.Log("observation timeout after PVC and PV disappeared left online deletion pending")
 		evidenceStage.Store(1)
 		wait("online deletion confirmed by original backend path", func() bool {
 			return send(ops, "GET", "/api/v1/operations/"+operation, "", nil, 200)["onlineDeletion"] == "confirmed"
 		})
-		assertDisposition("destroyed", "confirmed", pending)
+		assertDisposition("destroyed", "confirmed", pending, pending)
 		var onlineDeletedAt time.Time
 		if err := db.QueryRowContext(ctx, "SELECT online_deleted_at FROM workspace_destruction_operation WHERE operation_id=$1",
 			operation).Scan(&onlineDeletedAt); err != nil {
@@ -652,7 +811,7 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 		wait("separate original CSI receipt recorded", func() bool {
 			return send(ops, "GET", "/api/v1/operations/"+operation, "", nil, 200)["storageReclamation"] == "confirmed"
 		})
-		assertDisposition("destroyed", "confirmed", "confirmed")
+		assertDisposition("destroyed", "confirmed", "confirmed", pending)
 		var pinnedTarget, storageReceipt []byte
 		var stable bool
 		if err := db.QueryRowContext(ctx, `SELECT target, storage_receipt, online_deleted_at = $2
@@ -671,14 +830,30 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 			t.Fatal("persisted target or receipt did not identify original CSI volume")
 		}
 		replacement := createReplacement()
-		assertDisposition("destroyed", "confirmed", "confirmed")
+		assertDisposition("destroyed", "confirmed", "confirmed", pending)
+		evidenceStage.Store(3)
+		wait("late original allocation release after same-name replacement", func() bool {
+			status := send(ops, "GET", "/api/v1/operations/"+operation, "", nil, 200)
+			return status["capacityRecovery"] == "confirmed" &&
+				status["capacityRecoveryBasis"] == environment.HostPathAllocationReleased
+		})
+		assertDisposition("destroyed", "confirmed", "confirmed", "confirmed")
+		var credited bool
+		if err := db.QueryRowContext(ctx, `SELECT CASE WHEN capacity_receipt IS NULL THEN false ELSE
+ capacity_receipt->>'Key' = $2 AND capacity_receipt->'CSI' = storage_receipt
+ AND storage_receipt = $3::jsonb AND online_deleted_at = $4
+ AND (SELECT count(*) FROM workspace_destruction_operation WHERE capacity_receipt IS NOT NULL) = 1 END
+ FROM workspace_destruction_operation WHERE operation_id=$1`, operation, fmt.Sprintf("%x", sha256.Sum256([]byte(original.pvUID))),
+			string(storageReceipt), onlineDeletedAt).Scan(&credited); err != nil || !credited {
+			t.Fatalf("late capacity credit did not match the original CSI receipt exactly once: %v (%v)", credited, err)
+		}
 		if submissions.Load() != 2 || getVolume(original.claim) != replacement || getVolume(neighbor.claim) != neighbor ||
 			disk("cat", "/csi-data-dir/"+replacement.handle+"/proof") != "replacement-proof" ||
 			disk("cat", "/csi-data-dir/"+neighbor.handle+"/proof") != "neighbor-proof" {
 			t.Fatal("replay submitted another DELETE or damaged the replacement or neighbor")
 		}
 		assertAudit(deleterName)
-		t.Logf("Workspace %s, operation %s, original %s/%s, replacement %s/%s; 2 submissions, 1 API DELETE; online and CSI confirmed separately, capacity and backup pending",
+		t.Logf("Workspace %s, operation %s, original %s/%s, replacement %s/%s; 2 submissions, 1 API DELETE; online, CSI and capacity confirmed separately, backup pending",
 			workspaceID, operation, original.uid, original.pvUID, replacement.uid, replacement.pvUID)
 		return
 	}
@@ -720,4 +895,45 @@ func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture
 	assertAudit("fixture administrator")
 	t.Logf("Workspace %s, operation %q, original %s/%s, replacement %s/%s, neighbor %s/%s, bytes intact, worker attempts %d, worker DELETE requests 0",
 		workspaceID, operation, original.uid, original.pvUID, replacement.uid, replacement.pvUID, neighbor.uid, neighbor.pvUID, barrier.attempts.Load())
+}
+
+// The disposable single-node fixture checks the real container runtime and RBD
+// watchers. Production release continues to require its configured observer.
+func observeRBDTestFence(ctx context.Context, kubeconfig, namespace, node string, target environment.FenceTarget) (environment.FenceEvidence, error) {
+	_, pvUID, _ := strings.Cut(target.Volume, "/")
+	cmd := exec.CommandContext(ctx, "kubectl", "--kubeconfig", kubeconfig, "-n", namespace,
+		"get", "pv", "-o", "jsonpath={.items[?(@.metadata.uid=='"+pvUID+"')].spec.csi.volumeAttributes.imageName}")
+	image, err := cmd.Output()
+	if err != nil || len(image) == 0 {
+		return environment.FenceEvidence{}, errors.New("original RBD image is unavailable")
+	}
+	cmd = exec.CommandContext(ctx, "docker", "exec", node, "crictl", "--runtime-endpoint", "unix:///run/k3s/containerd/containerd.sock", "pods", "-q")
+	active, err := cmd.Output()
+	if err != nil {
+		return environment.FenceEvidence{}, err
+	}
+	for _, id := range strings.Fields(string(active)) {
+		inspect, err := exec.CommandContext(ctx, "docker", "exec", node, "crictl", "--runtime-endpoint",
+			"unix:///run/k3s/containerd/containerd.sock", "inspectp", id).Output()
+		if err != nil {
+			return environment.FenceEvidence{}, err
+		}
+		var pod struct {
+			Status struct {
+				State    string
+				Metadata struct{ UID string }
+			}
+		}
+		if json.Unmarshal(inspect, &pod) != nil || (pod.Status.Metadata.UID == target.Instance && pod.Status.State != "SANDBOX_NOTREADY") {
+			return environment.FenceEvidence{}, errors.New("original runtime still owns the RBD image")
+		}
+	}
+	out, err := exec.CommandContext(ctx, "docker", "exec", node+"-ceph", "rbd", "--format", "json", "status", "bento/"+string(image)).Output()
+	var status struct{ Watchers []json.RawMessage }
+	if err != nil || json.Unmarshal(out, &status) != nil || status.Watchers == nil || len(status.Watchers) != 0 {
+		return environment.FenceEvidence{}, errors.New("original RBD image has not finished unmapping")
+	}
+	now := time.Now()
+	return environment.FenceEvidence{Target: target, ObservedAt: now, StorageObservedAt: now,
+		RuntimeStopped: true, StorageFenced: true, Source: "fixture-cri/ceph-rbd"}, nil
 }
