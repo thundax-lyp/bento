@@ -210,8 +210,15 @@ try {
     }
     const { chromium } = await import(pathToFileURL(resolve(config.playwrightModule)).href);
     if (fixtureSubjects) fixture = await fixtureBrowser(config, portal, idp, check);
+    const loopbackProxy = process.env.BENTO_A03_BROWSER_PROXY;
+    if (loopbackProxy) {
+        check(operationsExit && config.isolated === true && !fixture &&
+            /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(loopbackProxy),
+        'An explicit browser proxy requires an isolated operations exit run and a loopback HTTP proxy');
+    }
     browser = await chromium.launch({
-        executablePath: config.chromiumPath, headless: config.headless ?? true, proxy: fixture?.proxy,
+        executablePath: config.chromiumPath, headless: config.headless ?? true,
+        proxy: loopbackProxy ? { server: loopbackProxy } : fixture?.proxy,
     });
     const route = {
         summary: '/api/v1/workspaces/default',
