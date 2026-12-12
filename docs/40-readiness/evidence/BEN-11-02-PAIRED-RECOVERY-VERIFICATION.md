@@ -57,3 +57,21 @@ npm run check
 - `active` 打开 Alice 的真实 Sandbox 后将 Bento Server 缩至 0，直接运行 `backup`，应得到存储未静默拒绝。恢复平台后运行浏览器 `release`。等待 Pod、附件和 CSI 挂载消失。
 - 平台下线且沙盒静默时，在源库为 Alice 的 Workspace 插入一条具有唯一测试 ID、默认 `accepted` 状态的 `workspace_close_operation`。确认 `backup` 返回未决操作，删除本次合成记录，再生成正式备份。
 - 封口后分别暂移私有可信记录，或复制可信记录并移去一条事件后用本次隔离密钥重新签名。运行 `restore` 确认保持锁定。还原原可信记录后，用 Kubernetes 临时改错对照 PVC 的 `bento-owner`，复验拒绝，再恢复原标签。每次检查无目标库、无 `release.json`、平台副本数为 0。
+
+## 封口前源 PostgreSQL 丢失的隔离候选
+
+这里验证独立记录的捕获、封闭和读回。既有双 K3s 路径的源库改名封口是上文的计划切换证据。源库丢失候选的双 K3s、应用及浏览器复验待共享入口联调，生产 K8S-P08 仍受阻。
+
+### 适用配置与操作顺序
+
+1. 使用上文隔离配对备份入口，保持平台及旧写入端关闭，从冻结的源库取得并签名 `manifest.json`。连续记录候选每个源日志 ID 绑定一个恢复点。同一日志 ID 禁止更换恢复点或重开。
+2. 在独立于源 PostgreSQL 数据目录及恢复快照的 PostgreSQL 17 上安装 `scripts/recovery/external-ledger.sql`。保持 `fsync=on`。为源端专用登录授予 `bento_external` 的 `USAGE`，以及 `bento_external.admit(uuid,bigint,uuid,jsonb)` 和 `bento_external.identity(uuid)` 的 `EXECUTE`，不授予表写入权限。源服务账号使用仅自身可读的 libpq 服务文件中的 `bento-recovery-ledger`。运营端使用 `bento-recovery-operator` 连接同一独立实例，`bento-recovery-source` 连接原始源库。固定源端与运营端的连接身份和实例，凭据放在环境私有配置。
+3. 运行 `node scripts/recovery/external-record.mjs init MANIFEST KEY`。在放行源写入前，用运营账号在源端执行 `psql -v ON_ERROR_STOP=1 -v stream_id=ID -v start_position=POSITION -f scripts/recovery/external-capture.sql`。安装前须核实原有五类记录触发器仍存在且为 `ENABLE ALWAYS`。安装脚本核对源日志 ID 和当前位置。保持停写，首次运行 `capture`，核实源日志 ID、捕获触发器和流的随机捕获标识后激活独立流。源端通过登记连接读取此标识，运营端必须从同一独立流读到相同值。先确认激活成功、源只连接指定独立实例，再放行写入。未激活的流无法登记或签发恢复凭据。
+4. 在源服务期间运行 `node scripts/recovery/external-record.mjs capture MANIFEST KEY`，它只确认能从源已提交视图读到、且与独立库登记完全一致的事件。登记在源事务写入日志时发生，独立数据库持久提交后源事务才可继续。登记、确认和封闭通过独立流同一行上的锁串行执行。源事务回滚或提交后尚未确认，都留下未决记录。源事务回滚后该位置不可复用。本候选对此保持锁定，尚无在线对账与重新建立恢复点的流程。
+5. 在确认源丢失且隔离旧入口、旧卷写入端后运行 `node scripts/recovery/external-record.mjs freeze MANIFEST KEY CUTOVER_OUTPUT`。它只访问独立数据库。封闭先持久提交，之后检查恢复点签名绑定、位置连续性、全部登记已确认、销毁投影和封闭后的末端。失败时无签名产物，流保持封闭。切换凭据格式可供现有恢复投影读取。恢复与开放仍需验证停写、绑定和产物完整性。
+
+可信边界包括两个实例的独占运营权限，源捕获安装后的数据库 DDL、触发器、连接配置不可旁路，独立数据库及其信任配置不得回滚、克隆、替换或与源及配对快照共同丢失。签名证明产物来源与绑定，独立数据库上的同步登记及冻结协议提供最终覆盖证据。生产仍需核准独立故障域、凭据及传输认证、权限隔离和变更管控、介质防回滚及高可用、未决事件处置、恢复点滚动、负载、保留及 RTO/RPO。只把异步采集任务跑完当作检查点无法证明最终覆盖。
+
+### PostgreSQL 17 独立介质演练
+
+从仓库根运行 `node scripts/recovery/external-record-smoke.mjs`。它在 `desktop-linux` 的专用无入口网络运行源、独立记录及目标三个 PostgreSQL 17 容器，清理仅作用于本次命名空间。演练在真实源库生成逻辑备份及配对文件清单，再提交撤权、销毁受理与在线删除，最后物理移除源容器和其数据卷。在无源方式下冻结并核对位置 1–3。读回目标数据库验证已有会话清空、撤权及销毁成员无法再次登录、对照成员能登录并按原绑定核对本地夹具文件摘要。未激活的流、覆盖不全的已提交撤权、回滚未决、冻结后的新登记、签名无效、事件缺口和清单错绑均拒绝。此处的数据和登录验证使用 PostgreSQL 夹具、现有恢复登录门禁与本地文件，不包含 Kubernetes、生产数据库模式、CSI 或浏览器。
