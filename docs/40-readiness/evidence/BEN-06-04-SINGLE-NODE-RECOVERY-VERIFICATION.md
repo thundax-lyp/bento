@@ -66,7 +66,7 @@ go -C apps/bento-server test -run '^TestNativeDSHSingleNodeRecovery$' -count=1 -
 
 两类单节点故障均通过独立 Lima 部署复验。门槛为故障到门户入口 ≤60 秒、故障到 Workspace 原生文件读回 ≤10 分钟、已确认文件 RPO 0。每轮真实停止一台 Lima guest，保持控制面和另外两台 worker 可达。使用本文所列 K3s、Agent Sandbox、Longhorn、DSH、Chromium 及 Go 版本。OIDC 使用签名测试身份，PostgreSQL 使用本线独立 schema。
 
-验证基线为 `25f2c433ba348229b2ae833e84d6b699bd031309`，使用本任务分支的观察器、checkpoint、RBAC 和浏览器改动。实际 Darwin ARM64 观察器用 Go 1.25.3 从 [命令源码](../../../apps/bento-server/cmd/lima-longhorn-fence/main.go) 构建，二进制 SHA-256 为 `77e79f7e5cac2cc952d352ebed7ecaad64b7bc02a030f5fbd50231ad7002b7bd`。构建和复跑入口见 [观察器部署](#观察器部署) 与 [浏览器入口](../../../scripts/acceptance/ben-06-04-single-node-recovery.mjs)。首轮部署预跑通过了沙盒故障路径。锁定完整原关停目标后，停止了已启动但尚未注入故障的旧构建试跑，清理合成对象，用最终构建从健康基线重新执行两轮。
+验证基线为 `25f2c433ba348229b2ae833e84d6b699bd031309`，使用本任务分支的观察器、checkpoint、RBAC 和浏览器改动，验证完成后对应实现提交为 `de25bf8c65830864861fcafbb281a639d428c1aa`。实际 Darwin ARM64 观察器用 Go 1.25.3 从 [命令源码](../../../apps/bento-server/cmd/lima-longhorn-fence/main.go) 构建，二进制 SHA-256 为 `77e79f7e5cac2cc952d352ebed7ecaad64b7bc02a030f5fbd50231ad7002b7bd`。构建和复跑入口见 [观察器部署](#观察器部署) 与 [浏览器入口](../../../scripts/acceptance/ben-06-04-single-node-recovery.mjs)。首轮部署预跑通过了沙盒故障路径。锁定完整原关停目标后，停止了已启动但尚未注入故障的旧构建试跑，清理合成对象，用最终构建从健康基线重新执行两轮。
 
 | 观测                                | 沙盒节点失效                                                                    | 存储节点失效                                                                    |
 | ----------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
