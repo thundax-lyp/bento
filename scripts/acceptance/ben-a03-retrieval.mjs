@@ -9,10 +9,10 @@ export async function verifyExitRetrieval({
     const endpoint = portal + '/api/v1/ops/workspaces/' + workspaceId + '/retrievals';
     const volume = pvcUid + '/' + pvUid;
     const authorization = {
-        ticketId: 'BEN-09-03-' + randomUUID(),
+        ticketId: 'BEN-09-06-' + randomUUID(),
         claimantVerificationRef: 'isolated-verified-claimant',
         relativePath: source.name,
-        reason: 'BEN-09-03 隔离验收',
+        reason: 'BEN-09-06 隔离验收',
     };
 
     await step('active ordinary member cannot authorize retrieval or create a record', async () => {
@@ -126,11 +126,29 @@ export async function verifyExitRetrieval({
                 headers: { Origin: portal, 'Idempotency-Key': randomUUID() }, data: authorization,
             });
             status(denied.status(), [409]);
+            const claimPath = '/api/v1/ops/retrievals/' + operation.operation_id + '/claims';
+            const deniedClaim = await page.request.post(portal + claimPath, {
+                headers: { Origin: portal, 'Idempotency-Key': randomUUID() },
+                data: {
+                    ticketId: authorization.ticketId,
+                    claimantVerificationRef: authorization.claimantVerificationRef,
+                },
+            });
+            status(deniedClaim.status(), [409]);
+            check(!deniedClaim.headers()['content-disposition'], 'The expired claim returned an attachment');
+            const location = deniedClaim.headers().location ?? '';
+            const claimId = location.split('/').at(-1);
+            check(claimId && location === claimPath + '/' + claimId, 'Missing expired claim audit location');
             const records = await audit(workspaceId);
             check(records.length === 1 && records[0].operation_id === operation.operation_id,
                 'Expired authorization changed the persisted retrieval operations');
+            const denial = records[0].claims.find(row => row.claim_id === claimId);
+            check(denial?.actor_id === actorId && denial.outcome === 'eligibility_denied' &&
+                denial.authorized_at === null && Date.parse(denial.finished_at) >= Date.parse(expired.retainUntil),
+            'The expired claim did not persist the expected denial audit');
             return { operationId: exit.operationId, retainUntil: expired.retainUntil,
-                observedAt: new Date().toISOString(), status: denied.status(), records: records.length };
+                observedAt: new Date().toISOString(), status: denied.status(), records: records.length,
+                claimStatus: deniedClaim.status(), deniedClaimId: claimId, deniedClaimFinishedAt: denial.finished_at };
         });
     }
     return { ...claimed, authorization, authorizationKey };
