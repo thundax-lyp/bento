@@ -16,7 +16,7 @@ const workspace = "/api/v1/workspaces/default";
 const opening = workspace + "/open";
 const operation = "/api/v1/operations/original";
 const access = "/api/v1/workspaces/member-workspace/access";
-const ready = { workspaceId: "member-workspace", environmentState: "ready" };
+const ready = { workspaceId: "member-workspace", workspaceState: "available", environmentState: "ready" };
 
 async function portal(responses, confirm = () => true) {
     const open = {};
@@ -24,13 +24,24 @@ async function portal(responses, confirm = () => true) {
     const stop = {};
     const release = {};
     const refresh = {};
+    const closeLimits = {};
+    const confirmations = { closest: () => ({ addEventListener() {} }) };
     const requests = [];
     const navigation = [];
     let keys = 0;
     runInNewContext(script, {
         crypto: { randomUUID: () => `generated-${++keys}` },
         document: {
-            querySelector: (selector) => ({ "#open": open, "#status": status, "#stop": stop, "#release": release, "#refresh": refresh })[selector],
+            querySelector: (selector) => ({
+                "#open": open,
+                "#status": status,
+                "#stop": stop,
+                "#release": release,
+                "#refresh": refresh,
+                "#close-limits": closeLimits,
+                "#confirmation-status": {},
+                "#confirmations": confirmations,
+            })[selector],
         },
         window: { confirm },
         location: { assign: (address) => navigation.push(address) },
