@@ -8,22 +8,82 @@ A 线目标为 MASTER 核准的独立 Linux 演练环境，以 `4d2dfab36d69bbf2
 - DSH `0.2.2-rc.5`，两台沙盒候选节点导入同一个 ARM64 镜像，索引摘要 `sha256:031c006a6cdf634e9939ebe5efcf26b3b201f31e07769abcae06bfc74d06274d`。Go 1.25.3 构建实际 Bento Handler，Playwright 1.66.0 驱动 Chromium 158.0.8127.108，通过签名的隔离 OIDC 身份登录实际门户。Gateway 经控制 VM 到 Provider 解析的确切 Pod IP。浏览器在 DSH 源内调用真实 PDF 导入入口并核对 201 回执，再用原生 `workspaceFiles/readBytes` 计算回读 SHA-256。
 - 本轮演练覆盖独立 Linux VM 单故障。生产双集群、物理宿主与存储故障域，以及长期运行的带外隔离控制器仍须在正式环境核准和联验。
 
-## 复跑
+## 观察器部署
 
-1. 在专用 Lima 私网启动 `ben0604-control`、`ben0604-writer`、`ben0604-standby`、`ben0604-storage`。三个 worker 测得可运行 iSCSI。只给这三个 worker 标注 `node.longhorn.io/create-default-disk=true`，并只给原写入 worker 标注 `ben0604-dsh=true`。在核对明确的专用 kubeconfig 和控制面 UID 后，用 `kubectl apply -k deploy/kubernetes/acceptance/ben-06-04` 安装候选配置，并应用 [Provider 权限](../../../deploy/kubernetes/sandbox/access.yaml) 和 [回执权限](../../../deploy/kubernetes/fence/receipts.yaml)。等待所有节点的 Longhorn CSI 注册。
-2. 对每轮使用空 `bento-sandbox` 和回执命名空间及独立数据库 schema，确认故障前原卷在三个 worker 上各有一份运行副本。测试运行器在专用 Lima 环境断电，由 Kubernetes 观测原卷解绑并通过受信的一侧发布回执。沙盒节点失联轮先观察 `pending_confirmation` 与重开 409，确认节点断电后才加 `out-of-service` 污点。存储节点失联轮先观察卷降级及原实例仍可读，再通过门户停止该写入端。
-3. 沙盒轮根据专用 VZ 实例的停机状态与匹配的 Longhorn 卷解绑判定回收。存储轮同时核对旧 Pod 的 CRI 容器消失、旧 CSI 挂载路径已移除、后端已解绑。回执绑定原关停操作、原节点 UID、实例、卷和绑定版本。门户关停成功后才为接替节点启用 DSH 调度，重开并读回原文件。独立核对 PostgreSQL 已落盘的回收时间与引用同一关停的成功重开代次。
-4. 每轮复核目标节点仍停机和控制面身份未变。先清理本轮合成 Workspace 并等待卷解绑，再恢复故障 VM、撤去本轮污点、恢复写入节点标签，清理本轮 PVC、PV、Longhorn 卷与对应回执。下一轮重新确认四节点 Ready、三个副本可用后执行。
+写入节点名与 Lima 实例名一一对应。运维侧负责保持失效写入客体停机，直到写入权回收落盘、原卷重挂和重新调度完成。
+
+### 安装
+
+1. 在任务分支和独占 kubeconfig 下先应用 [Provider 权限](../../../deploy/kubernetes/sandbox/access.yaml) 和 [回执权限](../../../deploy/kubernetes/fence/receipts.yaml)，建立沙盒及回执命名空间，再应用 [Longhorn 和 Sandbox 清单](../../../deploy/kubernetes/acceptance/ben-06-04/kustomization.yaml)。清单包含 [观察器权限](../../../deploy/kubernetes/acceptance/ben-06-04/fence-observer.yaml)。确认三份运行副本分布在三个 worker，沙盒调度只允许原写入端。
+2. 用仓库锁定的 Go 版本在 Lima 主机上构建观察器。为 `bento-fence/bento-fence-observer` 签发限时凭据，放入独立 kubeconfig。Bento Provider 使用 `bento-sandbox/bento-provider` 凭据，配置 `BENTO_FENCE_EVIDENCE_NAMESPACE=bento-fence`。确认 Provider 对回执只有 `get`，观察器只能读取绑定对象、修改指定写入节点和发布回执。注意 Kubernetes 的节点 `patch` 权限由资源名限定，观察器凭据只能交给受信的 Lima 运维主机。
+3. 核对独占 `LIMA_HOME` 中的实例映射和集群 UID。观察器会比较同一 kubeconfig 读取到的 `kube-system` UID 与控制客体内看到的 UID。
+
+```sh
+go -C apps/bento-server build -o /absolute/path/lima-longhorn-fence ./cmd/lima-longhorn-fence
+```
+
+### 恢复单个 Workspace
+
+1. 从门户发起关停或释放，记录原 Sandbox 名和返回的操作 ID，等待 Provider 写入关停 checkpoint。沙盒节点失效时，从独占 Lima 主机执行或核实原写入 VM 断电，关闭任何自动重启。只对完成这项操作的原写入客体使用 `-power-off-held`。存储节点失效但写入节点仍正常时，等操作触发常规关停，执行同一命令并省略该参数。
+2. 使用观察器自己的凭据运行命令。断电分支再次核对实例停机，按 Kubernetes Node UID 和资源版本加 `out-of-service:NoExecute` 污点。在线分支核对原节点启动 ID、旧 Pod UID 的 CRI 状态和原 CSI 挂载路径。两条路径都等到当前 Sandbox 已确认挂起、原 Pod 不存在、Longhorn V1 后端已解绑且原 PV 的 Kubernetes VolumeAttachment 消失。
+3. 如果退出时仍待确认，核对原因后用同一 Sandbox 和操作 ID 重跑。只在门户操作变为 `succeeded` 后将沙盒调度迁到健康节点并重开。核对原 PVC/PV 和新 Pod 身份，从原路径读回已确认文件。演练完成后先清理本轮合成 Workspace，再恢复试验 VM、清理污点和还原调度标签。
 
 ```sh
 LIMA_HOME=<独占 Lima 目录> \
-BENTO_BEN0604_KUBECONFIG=<独占 kubeconfig> \
+BENTO_KUBECONFIG=<观察器 kubeconfig> \
+BENTO_KUBE_CONTEXT=default \
+BENTO_KUBE_NAMESPACE=bento-sandbox \
+BENTO_FENCE_EVIDENCE_NAMESPACE=bento-fence \
+/absolute/path/lima-longhorn-fence -sandbox "$sandbox" -operation "$operation" \
+  -control ben0604-control -writer ben0604-writer -power-off-held
+```
+
+回执匹配原操作、节点名和 UID、Pod UID、PVC/PV UID、CSI driver/handle 和绑定版本。无证据或绑定不匹配时操作保留 `pending_confirmation`。该观察器要求记录完整关停目标的 Longhorn checkpoint。升级前已写入的旧格式 checkpoint 仍可由原观察路径确认。Bento 从回执确认回收后把回收时间写入 PostgreSQL，随后才允许发起原卷重开。
+
+## 复跑
+
+当前入口使用 [观察器部署](#观察器部署) 安装观察器及其独立权限。下文 16 时的两轮是测试内观察器的基线记录。部署版使用同一个浏览器入口，Provider 通过只读凭据收取独立观察器发布的回执。
+
+1. 启动独占 `ben0604-control`、`ben0604-writer`、`ben0604-standby`、`ben0604-storage`。按 Runbook 配置三副本、初始调度与观察器，核对独占 kubeconfig 及控制面 UID。每轮使用空沙盒命名空间及独立数据库 schema，确认三份运行副本。
+2. 浏览器导入确认文件后，测试运行器仅停止当轮目标 VM。沙盒节点失效轮验证原写入节点仍断电。存储节点失效轮先核对降级、原运行实例和文件，然后发起门户关停。两轮均在发布回执前验证重开返回 409，并向部署的观察器提交一次错误的操作 ID。存储轮另验证运行中的写入 VM 不符合断电分支。
+3. 从 Lima 主机运行真实观察器处理原关停。门户收到回执并显示关停成功后，才为接替节点启用 DSH 调度。验证新实例挂载原 PVC/PV，使用浏览器从相同路径读回原文件并计算 SHA-256。独立查询 PostgreSQL 的回收时间、新绑定版本和引用同一关停的成功重开代次。
+4. 每轮复核故障节点仍停机及控制面 UID 不变。先清理本轮合成 Workspace 并等待卷解绑，再恢复故障 VM，撤去本轮污点，恢复写入节点标签，并清理本轮 PVC、PV、Longhorn 卷与对应回执。下一轮重新核对四节点 Ready。
+
+```sh
+LIMA_HOME=<独占 Lima 目录> \
+BENTO_BEN0604_KUBECONFIG=<独占集群管理 kubeconfig> \
+BENTO_BEN0604_FENCE_KUBECONFIG=<独立回执观察器 kubeconfig> \
+BENTO_BEN0604_PROVIDER_KUBECONFIG=<只读回执 Provider kubeconfig> \
+BENTO_BEN0604_FENCE_BIN=<构建后的观察器绝对路径> \
 BENTO_BEN0604_FAULT=<sandbox 或 storage> \
 BENTO_AUTH_TEST_DATABASE_URL=<独占 PostgreSQL DSN> \
 BENTO_TEST_PLAYWRIGHT_MODULE=<playwright-core/index.mjs 绝对路径> \
 BENTO_TEST_CHROMIUM=<Chromium 可执行文件> \
 go -C apps/bento-server test -run '^TestNativeDSHSingleNodeRecovery$' -count=1 -v ./internal/server
 ```
+
+## 2026-12-12 独立观察器复验
+
+两类单节点故障均通过独立 Lima 部署复验。门槛为故障到门户入口 ≤60 秒、故障到 Workspace 原生文件读回 ≤10 分钟、已确认文件 RPO 0。每轮真实停止一台 Lima guest，保持控制面和另外两台 worker 可达。使用本文所列 K3s、Agent Sandbox、Longhorn、DSH、Chromium 及 Go 版本。OIDC 使用签名测试身份，PostgreSQL 使用本线独立 schema。
+
+验证基线为 `25f2c433ba348229b2ae833e84d6b699bd031309`，使用本任务分支的观察器、checkpoint、RBAC 和浏览器改动，验证完成后对应实现提交为 `de25bf8c65830864861fcafbb281a639d428c1aa`。实际 Darwin ARM64 观察器用 Go 1.25.3 从 [命令源码](../../../apps/bento-server/cmd/lima-longhorn-fence/main.go) 构建，二进制 SHA-256 为 `77e79f7e5cac2cc952d352ebed7ecaad64b7bc02a030f5fbd50231ad7002b7bd`。构建和复跑入口见 [观察器部署](#观察器部署) 与 [浏览器入口](../../../scripts/acceptance/ben-06-04-single-node-recovery.mjs)。首轮部署预跑通过了沙盒故障路径。锁定完整原关停目标后，停止了已启动但尚未注入故障的旧构建试跑，清理合成对象，用最终构建从健康基线重新执行两轮。
+
+| 观测                                | 沙盒节点失效                                                                    | 存储节点失效                                                                    |
+| ----------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 门户入口 / Workspace 原路径读回     | 5.268 秒 / 99.666 秒                                                            | 0.381 秒 / 102.609 秒                                                           |
+| 原关停操作                          | `02a9aefa-eed0-4cbc-8275-c3256ce7e813`                                          | `e2db9b8d-be70-4a6f-9a05-1b0e2b1367db`                                          |
+| 观察器来源                          | `lima-poweroff/longhorn-v1`                                                     | `lima-cri/longhorn-v1`                                                          |
+| PostgreSQL 回收落盘时间（北京时间） | 18:48:11.633057                                                                 | 18:51:06.506759                                                                 |
+| 新重开代次                          | `4c9a8f01-fc34-41d4-bb10-81968e1aba66`                                          | `00e0f0f3-72cd-44b6-8d18-4040516e37b5`                                          |
+| 原 Pod UID → 接替 Pod UID           | `f72c0d96-9902-4cdb-9d4b-d4b269327aa6` → `6cb096cc-a8c6-4253-a61e-22d038fe509a` | `dfe1ff01-72e3-4c92-b04f-80e7179630db` → `58013ce8-a677-44a7-be36-07567cedd10e` |
+| 重挂保持的 PVC UID / PV UID         | `0a69153c-e158-418e-94d1-df8375e4ce72` / `a816d290-7bf9-4264-86b3-3805a0c1b2dd` | `2aaa1123-afed-4a99-8935-b48d9b6683ab` / `ed96e0b3-2bb0-40af-9148-fb3b46e16250` |
+| 原文件 SHA-256，均为 62 字节        | `f1f9ef6c36004d45c8c4e9970e720ce7e5e62bf5d232f3568481383dc4987bc7`              | `ec44160b1beee4c0166111192714f24c995b2eb2ecd8f2d165e3a4b6a3a9251f`              |
+
+两轮均验证缺回执时保持 `pending_confirmation`、重开返回 409、错误关停 ID 被观察器拒绝。存储轮在副本降级时从旧实例读回原字节，并验证仍在线的写入 VM 无法通过断电分支。部署后的回执由独立凭据发布，并逐项与关停 checkpoint、原节点、实例和卷匹配。两轮数据库均记录已回收的关停操作及引用它的成功重开，新 Pod 调度到 `ben0604-standby`。两轮读回均来自原路径，故障 VM 在读回时仍停机，已确认文件丢失 0/1。
+
+`npm run check` 与 `kubectl kustomize deploy/kubernetes/acceptance/ben-06-04` 通过。集群权限探测确认 Provider 可读回执、无回执写权限。观察器仅能修改指定的试验写入节点。复验产物名为 `browser-deployed-sandbox-final.log` 和 `browser-deployed-storage-final.log`，原始产物存于 A 线独占环境。
+
+复验支持运维触发的 Lima VZ、K3s、独立 Agent Sandbox 与 Longhorn V1 路径。目标生产双集群、真实宿主与存储故障域、带外持续断电隔离和正式凭据生命周期仍待核准和联验。
 
 ## 沙盒节点失效
 
