@@ -1,0 +1,16 @@
+name: bento-c-e2b-workspace
+services:
+    archives:
+        image: nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+        entrypoint: ["/bin/sh", "-c", "exec sleep infinity"]
+        network_mode: none
+        read_only: true
+        cap_drop: [ALL]
+        security_opt: [no-new-privileges:true]
+        restart: unless-stopped
+        volumes:
+            - type: bind
+              source: ${BENTO_LOCAL_WORKSPACE_DATA:?set the private Workspace data directory}
+              target: /archives
+              bind:
+                  create_host_path: false

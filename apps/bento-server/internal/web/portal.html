@@ -45,20 +45,22 @@ function showFailure(stage) {
   if (failure) status.textContent = failure;
 }
 const allocationPaused = "环境维护中，暂时无法分配新的 Workspace。";
+const backendUnavailable = "环境后端暂不可用，请刷新状态后重试。";
 const bindingPending = "Workspace 绑定待核对，暂时无法访问或处置。";
 function preparationMessage(phase) {
   if (phase === "checking_binding") return bindingPending;
   return phase === "checking_runtime" ? "正在确认 Workspace 挂载和 DSH 就绪" : "Workspace 创建结果待确认";
 }
 function closeTarget() {
-  if (workspace?.workspaceState === "available" && ["ready", "provisioning"].includes(workspace.environmentState)) {
+  if (workspace?.workspaceState === "available" && ["ready", "provisioning", "backend_unavailable"].includes(workspace.environmentState)) {
     return workspace.workspaceId;
   }
 }
 function controls() {
   const locked = !workspace || workspace.workspaceState === "destruction_locked";
   const paused = workspace?.environmentState === "allocation_paused";
-  open.disabled = !!busy || locked || paused || workspace.environmentState === "closing";
+  const unavailableBackend = workspace?.environmentState === "backend_unavailable";
+  open.disabled = !!busy || locked || paused || unavailableBackend || workspace.environmentState === "closing";
   const unavailable = [];
   for (const [kind, { button, label }] of Object.entries(closeActions)) {
     const supported = workspace?.closeCapabilities?.[kind] !== false;
@@ -68,7 +70,7 @@ function controls() {
   }
   closeLimits.hidden = unavailable.length === 0;
   closeLimits.textContent = unavailable.length ? `当前环境后端不支持${unavailable.join("、")}操作。` : "";
-  refreshButton.hidden = !locked && !paused && workspace.environmentState !== "closing";
+  refreshButton.hidden = !locked && !paused && !unavailableBackend && workspace.environmentState !== "closing";
   refreshButton.disabled = !!busy;
   open.textContent = ready ? "进入 DSH" : failure ? "重试准备" : operation ? "继续查询" : "打开 Workspace";
 }
@@ -89,7 +91,8 @@ function show(value) {
   const closing = workspace.environmentState === "closing";
   const closed = workspace.environmentState === "released";
   if (!closeTarget()) closeKeys.clear();
-  status.textContent = workspace.environmentState === "allocation_paused" ? allocationPaused : closing ? `正在确认 Workspace ${action}` :
+  status.textContent = workspace.environmentState === "backend_unavailable" ? backendUnavailable :
+    workspace.environmentState === "allocation_paused" ? allocationPaused : closing ? `正在确认 Workspace ${action}` :
     closed ? `Workspace 已${action}，原文件保留` : workspace.environmentState === "binding_pending_confirmation" ? bindingPending : operation ? preparationMessage(workspace.preparationPhase) : [workspace.workspaceId, workspace.workspaceState, workspace.environmentState]
     .filter(Boolean).join(" · ") || "尚未初始化";
   showFailure(workspace.failureStage);

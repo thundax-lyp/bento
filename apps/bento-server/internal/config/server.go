@@ -20,6 +20,8 @@ type Config struct {
 	Members                                 map[Identity]string
 	Operators                               map[string]bool
 	Kubernetes                              Kubernetes
+	LocalProviderSocket                     string
+	LocalEmbedProxyPort                     int
 	GatewayTiming                           GatewayTiming
 	ConnectionLimit                         int
 	AlertAllocationThreshold                int
@@ -96,8 +98,21 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	}
 	required := strings.Fields(`BENTO_PORTAL_ORIGIN BENTO_ENV_DOMAIN BENTO_DATABASE_URL
 		BENTO_OIDC_ISSUER BENTO_OIDC_CLIENT_ID BENTO_OIDC_CLIENT_SECRET BENTO_MEMBERS_FILE
-		BENTO_KUBECONFIG BENTO_KUBE_CONTEXT BENTO_KUBE_NAMESPACE BENTO_SANDBOX_TEMPLATE
-		BENTO_DSH_IMAGE BENTO_STORAGE_CLASS BENTO_WORKSPACE_CAPACITY`)
+		BENTO_SANDBOX_TEMPLATE`)
+	socket := getenv("BENTO_LOCAL_PROVIDER_SOCKET")
+	if socket == "" {
+		required = append(required, strings.Fields(`BENTO_KUBECONFIG BENTO_KUBE_CONTEXT BENTO_KUBE_NAMESPACE
+			BENTO_DSH_IMAGE BENTO_STORAGE_CLASS BENTO_WORKSPACE_CAPACITY`)...)
+	} else if !strings.HasPrefix(socket, "/") {
+		return Config{}, errors.New("BENTO_LOCAL_PROVIDER_SOCKET must be an absolute Unix socket path")
+	}
+	embedPort := 3002
+	if raw := getenv("BENTO_LOCAL_EMBED_PROXY_PORT"); raw != "" {
+		embedPort, err = strconv.Atoi(raw)
+		if err != nil || socket == "" || embedPort < 1 || embedPort > 65535 {
+			return Config{}, errors.New("BENTO_LOCAL_EMBED_PROXY_PORT requires a local provider and a valid port")
+		}
+	}
 	for _, key := range required {
 		if strings.TrimSpace(getenv(key)) == "" {
 			return Config{}, fmt.Errorf("%s is required", key)
@@ -243,7 +258,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	cfg := Config{Timeouts: timeouts,
 		Listen: listen, DatabaseURL: getenv("BENTO_DATABASE_URL"), Origin: origin, PortalHost: u.Host,
 		Issuer: issuer, ClientID: getenv("BENTO_OIDC_CLIENT_ID"), ClientSecret: getenv("BENTO_OIDC_CLIENT_SECRET"), Members: members,
-		Operators: operators,
+		Operators: operators, LocalProviderSocket: socket, LocalEmbedProxyPort: embedPort,
 		Kubernetes: Kubernetes{FenceNamespace: fenceNamespace,
 			Kubeconfig: getenv("BENTO_KUBECONFIG"), Context: getenv("BENTO_KUBE_CONTEXT"), Namespace: getenv("BENTO_KUBE_NAMESPACE"),
 			Template: getenv("BENTO_SANDBOX_TEMPLATE"), Image: getenv("BENTO_DSH_IMAGE"), RuntimeClass: getenv("BENTO_RUNTIME_CLASS"),
@@ -267,6 +282,9 @@ func loadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, errors.New("destruction requires a separate evidence namespace and a deleter kubeconfig/context")
 		}
 		cfg.Destruction = &Destruction{Namespace: namespace, Kubeconfig: kubeconfig, Context: kubeContext}
+	}
+	if socket != "" && (cfg.Retrieval != nil || cfg.Destruction != nil) {
+		return Config{}, errors.New("Kubernetes retrieval and destruction require the Kubernetes provider")
 	}
 	return cfg, nil
 }

@@ -35,6 +35,7 @@ type Gateway struct {
 	Identity        func(*http.Request) (Identity, bool)
 	Active          func(context.Context, Identity) bool
 	Ready           func(ctx context.Context, memberID, workspaceID string) (Binding, bool)
+	BindingStatus   func(ctx context.Context, memberID, workspaceID string) (binding Binding, ready, unavailable bool)
 	ObserveUpstream func(context.Context, string, string, bool, time.Time)
 	Transport       http.RoundTripper
 	Quota           *ConnectionQuota
@@ -74,12 +75,24 @@ func (g *Gateway) closeConnections(matches func(*connection) bool) {
 	})
 }
 
-func (g *Gateway) current(r *http.Request, value grant) (Binding, bool) {
-	if !time.Now().Before(value.expires) {
-		return Binding{}, false
+func (g *Gateway) lookup(ctx context.Context, member, id string) (Binding, bool, bool) {
+	if g.BindingStatus != nil {
+		return g.BindingStatus(ctx, member, id)
 	}
-	binding, ready := g.Ready(r.Context(), value.user.MemberID, value.workspace)
-	return binding, ready && bytes.Equal(bindingHash(binding), value.binding) && g.Active(r.Context(), value.user)
+	binding, ready := g.Ready(ctx, member, id)
+	return binding, ready, false
+}
+
+func (g *Gateway) current(r *http.Request, value grant) (Binding, bool, bool) {
+	if !time.Now().Before(value.expires) {
+		return Binding{}, false, false
+	}
+	binding, ready, unavailable := g.lookup(r.Context(), value.user.MemberID, value.workspace)
+	matches := ready && bytes.Equal(bindingHash(binding), value.binding)
+	if (matches || unavailable) && g.Active(r.Context(), value.user) {
+		return binding, matches, unavailable
+	}
+	return Binding{}, false, false
 }
 
 func backendURL(binding Binding) (*url.URL, bool) {
@@ -102,7 +115,11 @@ func (g *Gateway) Access(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace := r.PathValue("workspaceId")
-	binding, ok := g.Ready(r.Context(), user.MemberID, workspace)
+	binding, ok, unavailable := g.lookup(r.Context(), user.MemberID, workspace)
+	if unavailable {
+		writeUpstreamUnavailable(w)
+		return
+	}
 	if !ok || binding.Host == "" || binding.Host == r.Host {
 		http.NotFound(w, r)
 		return
@@ -167,7 +184,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Recheck after registration so concurrent logout either sees this request
 	// or invalidates it before it reaches the backend.
 	r = r.WithContext(ctx)
-	binding, current := g.current(r, value)
+	binding, current, unavailable := g.current(r, value)
+	if unavailable {
+		writeUpstreamUnavailable(w)
+		return
+	}
 	if !current {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -239,7 +260,11 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	binding, current := g.current(r, value)
+	binding, current, unavailable := g.current(r, value)
+	if unavailable {
+		writeUpstreamUnavailable(w)
+		return
+	}
 	if !current {
 		http.NotFound(w, r)
 		return
@@ -270,7 +295,7 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, cookie := range res.Cookies() {
 		if res.StatusCode == http.StatusSeeOther && res.Header.Get("Location") == "./" && strings.HasPrefix(cookie.Name, "dsh-auth-") && cookie.Value != "" {
-			if _, current := g.current(req, value); !current {
+			if _, current, _ := g.current(req, value); !current {
 				break
 			}
 			key, err := g.Store.put(ctx, false, r.Host, value, cmp.Or(g.Timing.SessionTTL, config.DefaultSessionTTL))

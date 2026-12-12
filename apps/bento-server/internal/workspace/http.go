@@ -157,6 +157,8 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 				state.EnvironmentState, state.OpenOperationID = "binding_pending_confirmation", r.operationID
 			} else if ready {
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
+			} else if r.instance.Valid && checkingRuntime {
+				state.EnvironmentState = "backend_unavailable"
 			}
 			if r.destructionLocked {
 				state.WorkspaceState = "destruction_locked"

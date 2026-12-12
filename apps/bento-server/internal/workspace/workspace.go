@@ -173,11 +173,6 @@ func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) en
 	return stage
 }
 
-func (s Service) observe(ctx context.Context, r record) (environment.Binding, bool) {
-	binding, ready, _, _, _ := s.inspect(ctx, r)
-	return binding, ready
-}
-
 // A mismatch belongs to the exact persisted binding that was inspected.
 func (r record) mismatches(o environment.Observation, err error) bool {
 	return errors.Is(err, environment.ErrBindingMismatch) ||
@@ -222,7 +217,7 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 			}
 			return empty, false, stage, stage == "" && o.ConfirmsWriteBinding(r.Allocation), false
 		}
-		return empty, false, "", false, pending
+		return empty, false, "", r.instance.Valid && errors.Is(err, environment.ErrBackendUnavailable), pending
 	}
 	if !r.instance.Valid || pending {
 		_, err = s.DB.ExecContext(ctx, `UPDATE default_workspace
@@ -247,11 +242,19 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 
 // Ready is called with a member already authenticated by the caller.
 func (s Service) Ready(ctx context.Context, member, workspaceID string) (environment.Binding, bool) {
+	binding, ready, _ := s.BindingStatus(ctx, member, workspaceID)
+	return binding, ready
+}
+
+// BindingStatus distinguishes a temporary provider failure for an established
+// binding from an absent Workspace or a binding that cannot be authorized.
+func (s Service) BindingStatus(ctx context.Context, member, workspaceID string) (environment.Binding, bool, bool) {
 	r, err := s.load(ctx, member)
 	if err != nil || r.WorkspaceID != workspaceID {
-		return environment.Binding{}, false
+		return environment.Binding{}, false, false
 	}
-	return s.observe(ctx, r)
+	binding, ready, _, checkingRuntime, pending := s.inspect(ctx, r)
+	return binding, ready, r.instance.Valid && checkingRuntime && !pending
 }
 
 func missing(err error) bool { return errors.Is(err, sql.ErrNoRows) }

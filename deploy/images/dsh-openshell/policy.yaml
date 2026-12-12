@@ -1,0 +1,8 @@
+version: 1
+filesystem_policy:
+    include_workdir: true
+    read_only:
+        [/bin, /usr, /lib, /proc, /dev/urandom, /etc, /var/log, /opt/bento]
+    read_write: [/tmp, /dev/null, /workspace]
+landlock:
+    compatibility: best_effort

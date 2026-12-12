@@ -30,6 +30,8 @@ var yamlConfigFields = map[string]map[string]string{
 		"auth_query_timeout":   "BENTO_AUTH_QUERY_TIMEOUT",
 	},
 	"workspace": {
+		"local_provider_socket":     "BENTO_LOCAL_PROVIDER_SOCKET",
+		"local_embed_proxy_port":    "BENTO_LOCAL_EMBED_PROXY_PORT",
 		"kubeconfig":                "BENTO_KUBECONFIG",
 		"kube_context":              "BENTO_KUBE_CONTEXT",
 		"kube_namespace":            "BENTO_KUBE_NAMESPACE",

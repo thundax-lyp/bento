@@ -1,0 +1,71 @@
+# 在本机运行 Bento 外部 Provider
+
+此配置适用于单机开发验证。每种 Provider 使用独立的 Bento PostgreSQL 数据库和私有状态目录。现有 Kubernetes 实例可以继续使用自己的数据库和配置。Portal 与 Workspace 入口沿用 HTTPS 和独立主机名，OIDC 使用正常 Bento 登录链路。
+
+## 配置 Bento
+
+在原有平台、OIDC、成员和数据库配置基础上选择工作目录下的私有 socket：
+
+```sh
+export BENTO_LOCAL_PROVIDER_SOCKET=/absolute/private/path/bridge.sock
+export BENTO_ENV_DOMAIN=env.test
+export BENTO_DSH_PORT=3000
+```
+
+启动相应的桥接进程，再启动 `go -C apps/bento-server run .`。本地 Provider 使用正常 Workspace 和 Gateway 路由。Kubernetes 的取回和销毁配置只用于 Kubernetes Provider。桥接进程及 Bento Server 在同一可信开发机上运行，回环端口和 Docker socket 由本机管理员管理。
+
+## E2B Embed
+
+复用同机 Docker 中的 Embed。API 和应用代理分别监听回环端口 3000 和 3002。在 Worker C，`../e2b-workspace` 是归档的数据根目录。归档容器与桥接进程共用同一个宿主机数据目录。
+
+```sh
+export BENTO_LOCAL_WORKSPACE_DATA="$(cd ../e2b-workspace/data && pwd)"
+docker --context desktop-linux compose -f deploy/local-providers/compose.yaml up -d
+export BENTO_E2B_WORKSPACE_DIR="$BENTO_LOCAL_WORKSPACE_DATA"
+export BENTO_SANDBOX_TEMPLATE=base
+```
+
+用已构建的本地 ARM64 DSH 镜像准备 DSH 运行时：
+
+```sh
+docker --context desktop-linux run --rm --pull=never --network none --entrypoint tar "$BENTO_DSH_IMAGE" \
+  -czf - -C / usr/local/bin/node usr/local/bin/dsh usr/local/lib/node_modules/@deepseek-ai/dsh opt/bento \
+  > ../e2b-workspace/runtime.tar.gz.part &&
+mv ../e2b-workspace/runtime.tar.gz.part ../e2b-workspace/runtime.tar.gz
+export BENTO_E2B_RUNTIME_ARCHIVE="$(cd ../e2b-workspace && pwd)/runtime.tar.gz"
+```
+
+`BENTO_E2B_SDK_MODULE` 指向本机已安装的 E2B SDK 2.67.1 模块绝对路径。`E2B_API_KEY` 由本地 Embed 安装生成，通过私有环境注入。启动：
+
+```sh
+node scripts/providers/e2b-embed.mjs
+```
+
+释放先停止专用 DSH 用户下的进程，把 Workspace 与 `.dsh` 写入带校验值的归档并确认落盘，再销毁原沙盒。重开通过持久操作和分配键找回原归档，在新沙盒恢复后发布入口。开发配置上限为 32 MiB 压缩归档、单个桥接进程和一小时计算实例寿命。没有受控归档的意外计算丢失、主机或磁盘故障需要独立恢复方案。
+
+## OpenShell
+
+复用 Worker C 回环 Gateway 0.1.6。从本地 DSH 镜像构建 OpenShell 镜像：
+
+```sh
+docker --context desktop-linux build --pull=false --build-arg DSH_IMAGE="$BENTO_DSH_IMAGE" \
+  -t bento-c-dsh-openshell:ben08 deploy/images/dsh-openshell
+export BENTO_SANDBOX_TEMPLATE=openshell-local-dsh
+export BENTO_OPENSHELL_ENDPOINT=http://127.0.0.1:18226
+export BENTO_OPENSHELL_IMAGE=bento-c-dsh-openshell:ben08
+export BENTO_OPENSHELL_POLICY="$PWD/deploy/images/dsh-openshell/policy.yaml"
+node scripts/providers/openshell.mjs
+```
+
+`BENTO_OPENSHELL_CLI` 指向本地 0.1.6 客户端，`BENTO_OPENSHELL_STATE_DIR` 指向该 Gateway 专用的私有状态目录。释放调用 Gateway 停止计算并保留 Workspace，重开复核原沙盒归属、Workspace 标识和新的运行代次。应用流量通过回环 gRPC 转发，Provider 在原绑定复核后可重建转发。
+
+## 浏览器验收
+
+`BENTO_AUTH_TEST_DATABASE_URL` 指向本地一次性 PostgreSQL。浏览器使用真实 Bento 门户、签名测试 OIDC 发行者和真实 DSH，运行环境变量与上述 Provider 相同。测试还需配置 `BENTO_TEST_PLAYWRIGHT_MODULE` 和本机 Chromium 可执行文件 `BENTO_TEST_CHROMIUM`。将 `BENTO_LOCAL_WORKSPACE_DATA` 指向已经部署的私有目录，再分别执行：
+
+```sh
+node scripts/acceptance/run-ben-08-local.mjs embed
+node scripts/acceptance/run-ben-08-local.mjs openshell
+```
+
+故障注入只切断该次测试桥接进程的转发。运行器结束后核对并清理本次探测的计算资源，保留日志和归档证据。结果用于 BEN-08 开发验证，BEN-P04 的正式准入独立判定。

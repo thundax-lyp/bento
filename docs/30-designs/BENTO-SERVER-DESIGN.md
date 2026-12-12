@@ -12,15 +12,15 @@ Bento Server 管理登录会话、成员准入、Workspace 归属、环境访问
 
 当前 Go 包按以下职责划分。
 
-| 包                     | 职责                                                                   |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `internal/web`         | 门户、运营页面及平台 HTTP 入口，调用身份和业务服务。                   |
-| `internal/auth`        | OIDC 登录、会话、成员和角色授权。                                      |
-| `internal/gateway`     | 解析已授权环境，代理原生 DSH Web 请求和长连接。                        |
-| `internal/environment` | 定义 Provider 契约，执行 Kubernetes 生命周期操作并核对后端绑定和回执。 |
-| `internal/workspace`   | 管理归属、存储绑定和持久操作，推进分配、关停、重开、取回和销毁。       |
+| 包                     | 职责                                                             |
+| ---------------------- | ---------------------------------------------------------------- |
+| `internal/web`         | 门户、运营页面及平台 HTTP 入口，调用身份和业务服务。             |
+| `internal/auth`        | OIDC 登录、会话、成员和角色授权。                                |
+| `internal/gateway`     | 解析已授权环境，代理原生 DSH Web 请求和长连接。                  |
+| `internal/environment` | 定义 Provider 契约，执行生命周期操作并核对后端绑定和回执。       |
+| `internal/workspace`   | 管理归属、存储绑定和持久操作，推进分配、关停、重开、取回和销毁。 |
 
-启动入口装配 PostgreSQL、Kubernetes Provider 和各后台工作器。身份、Gateway 和 Workspace 各自持久化所负责的状态，Workspace 在事务中约束同一资产的冲突操作。文件与 DSH 持久数据由同一 Workspace PVC 承载，挂载于 `/workspace`，运行时的 `DSH_HOME` 为 `/workspace/.dsh`。
+启动入口默认装配 PostgreSQL、Kubernetes Provider 和各后台工作器。本地开发可选择独立的 E2B Embed 或 OpenShell Provider。配置见 [本地 Provider 部署](../../deploy/local-providers/RUNBOOK.md)。身份、Gateway 和 Workspace 各自持久化所负责的状态，Workspace 在事务中约束同一资产的冲突操作。文件与 DSH 持久数据由同一 Workspace PVC 承载，挂载于 `/workspace`，运行时的 `DSH_HOME` 为 `/workspace/.dsh`。
 
 ## MVP 主流程
 
