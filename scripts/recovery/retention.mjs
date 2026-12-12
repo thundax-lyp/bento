@@ -1,0 +1,232 @@
+// Worker C only. The database anchors one inventory to one private local medium.
+// The trusted directory and signing key belong to the isolated fixture operator.
+import { randomUUID } from 'node:crypto';
+import {
+    closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+
+const exists = path => lstatSync(path, { throwIfNoEntry: false });
+const date = value => new Date(value).toISOString();
+
+function flush(path) {
+    const fd = openSync(path, 'r');
+    try {
+        fsyncSync(fd);
+    } finally {
+        closeSync(fd);
+    }
+}
+
+export function retentionMedia({
+    key, evidence, worker, sign, readSigned, writeSigned, hashFile, assert, literal,
+    postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction,
+}) {
+    const control = join(evidence, 'worker-c-retention');
+    const inventory = join(control, 'inventory.json');
+    const lock = join(evidence, 'worker-c-retention.lock');
+    const liveSource = () => hasDatabase(fencedDb) ? fencedDb : sourceDb;
+    const read = path => {
+        const stat = exists(path);
+        assert(stat?.isFile() && stat.nlink === 1 && (stat.mode & 0o077) === 0, 'Untrusted evidence file');
+        return readSigned(path, key);
+    };
+    const write = (path, value) => {
+        const tmp = path + '.' + randomUUID();
+        writeSigned(tmp, value, key);
+        flush(tmp);
+        renameSync(tmp, path);
+        flush(dirname(path));
+    };
+    const folder = path => {
+        const stat = exists(path);
+        assert(stat?.isDirectory() && realpathSync(path) === path && (stat.mode & 0o077) === 0,
+            'Expected a private canonical media directory');
+        return [stat.dev, stat.ino].join('/');
+    };
+    async function exclusive(work) {
+        folder(evidence);
+        mkdirSync(lock, { mode: 0o700 });
+        try {
+            return await work();
+        } finally {
+            rmdirSync(lock);
+        }
+    }
+    function catalog() {
+        folder(control);
+        const state = read(inventory);
+        const anchor = postgres(liveSource(), "SELECT id || '/' || head FROM bento_recovery.retention_anchor");
+        assert(anchor === state.id + '/' + sign(state, key) && state.worker === worker && state.medium === folder(state.root) &&
+            JSON.stringify(state.authority) === JSON.stringify(authority()), 'Media, source or fixture does not match inventory');
+        return state;
+    }
+    function init(root) {
+        folder(evidence);
+        assert(root !== evidence && !root.startsWith(evidence + '/') && !evidence.startsWith(root + '/') &&
+            readdirSync(root).length === 0, 'Inventory requires an empty medium separate from trusted evidence');
+        const medium = folder(root);
+        mkdirSync(control, { mode: 0o700 });
+        const id = randomUUID();
+        const prior = JSON.parse(postgres(sourceDb, "SELECT coalesce(jsonb_agg(workspace_id), '[]') FROM default_workspace"));
+        const state = { worker, id, root, medium, authority: authority(), prior, versions: {} };
+        postgres(sourceDb, `BEGIN;
+          CREATE TABLE bento_recovery.retention_anchor (id text PRIMARY KEY, head text NOT NULL);
+          INSERT INTO bento_recovery.retention_anchor VALUES (${literal(id)}, ${literal(sign(state, key))});
+          COMMIT;`);
+        write(inventory, state);
+    }
+    function advanceCatalog(state) {
+        write(inventory, state);
+        postgres(sourceDb, `UPDATE bento_recovery.retention_anchor SET head = ${literal(sign(state, key))}
+          WHERE id = ${literal(state.id)}`);
+    }
+    function versionName(state, directory) {
+        const name = directory.slice(state.root.length + 1);
+        assert(directory === join(state.root, name) && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name),
+            'Backup must be a named child of the enrolled medium');
+        return name;
+    }
+    function version(state, directory) {
+        const name = versionName(state, directory);
+        const entry = state.versions[name];
+        assert(Object.hasOwn(state.versions, name) && entry?.digest, 'Unknown or incomplete backup version');
+        folder(directory);
+        const manifest = read(join(directory, 'manifest.json'));
+        assert(manifest.worker === worker && sign(manifest, key) === entry.digest, 'Backup manifest differs from inventory');
+        verifyAuthority(manifest);
+        return { name, entry, manifest, directory };
+    }
+    function sealPath(directory) {
+        const state = catalog();
+        const pair = version(state, directory);
+        return join(control, 'seal-' + pair.name + '.json');
+    }
+    function verifyDirectory(state) {
+        assert(JSON.stringify(readdirSync(state.root).sort()) === JSON.stringify(Object.keys(state.versions).sort()) &&
+            Object.values(state.versions).every(entry => entry.digest), 'Inventory coverage is incomplete or contains unknown versions');
+    }
+    async function capture(directory, seconds, backup) {
+        await exclusive(async () => {
+            const duration = Number(seconds);
+            assert(Number.isSafeInteger(duration) && duration > 0 && duration <= 30 * 86400, 'Supply test retention in seconds (1–2592000)');
+            const state = catalog();
+            verifyDirectory(state);
+            const name = versionName(state, directory);
+            assert(!Object.hasOwn(state.versions, name), 'Backup version already registered');
+            // Register before creating any bytes. An interrupted capture blocks
+            // conclusions until the isolated operator reconciles the medium.
+            Object.defineProperty(state.versions, name, { value: {}, writable: true, enumerable: true });
+            advanceCatalog(state);
+            mkdirSync(directory, { mode: 0o700 });
+            await backup();
+            const manifest = read(join(directory, 'manifest.json'));
+            const retainUntil = date(Date.parse(manifest.start.time) + duration * 1000);
+            state.versions[name] = { digest: sign(manifest, key), retainUntil };
+            advanceCatalog(state);
+        });
+    }
+    function archiveBinding(state, pair, archive) {
+        const { identity, row, sha256 } = archive;
+        assert(/^[0-9a-f-]{36}$/.test(identity.handle), 'Invalid archive handle');
+        return {
+            inventory: state.id, version: pair.name, manifest: pair.entry.digest, workspace: row.workspace_id,
+            volume: row.volume, bindingVersion: row.version, handle: identity.handle, sha256,
+            retainUntil: pair.entry.retainUntil,
+        };
+    }
+    async function inspectArchive(state, pair, archive) {
+        const binding = archiveBinding(state, pair, archive);
+        const path = join(pair.directory, binding.handle + '.tar');
+        const receiptPath = join(control, pair.name + '.' + binding.handle + '.disposed.json');
+        const intent = join(control, pair.name + '.' + binding.handle + '.intent.json');
+        const file = exists(path);
+        if (exists(receiptPath)) {
+            const receipt = read(receiptPath);
+            assert(!file && sign(receipt.binding, key) === sign(binding, key) &&
+                Date.parse(receipt.disposedAt) >= Date.parse(binding.retainUntil), 'Conflicting archive disposal receipt');
+            return { receipt, binding };
+        }
+        assert(file?.isFile() && file.nlink === 1 && file.size === archive.bytes &&
+            await hashFile(path) === binding.sha256, 'Archive is missing or its binding differs');
+        return { path, receiptPath, intent, binding };
+    }
+    async function verifyRestore(directory, manifest) {
+        return exclusive(async () => {
+            const state = catalog();
+            verifyDirectory(state);
+            const pair = version(state, directory);
+            assert(pair.entry.digest === sign(manifest, key), 'Wrong inventory backup');
+            const missing = new Map();
+            for (const archive of manifest.archives) {
+                const record = await inspectArchive(state, pair, archive);
+                if (record.receipt) missing.set(record.binding.handle, record.receipt);
+            }
+            return missing;
+        });
+    }
+    function destruction(db, operation) {
+        const raw = postgres(db, `SELECT jsonb_build_object(
+          'operation', to_jsonb(d), 'confirmation', to_jsonb(c), 'request', to_jsonb(r))
+          FROM workspace_destruction_operation d JOIN workspace_destruction_confirmation c USING (confirmation_id)
+          JOIN workspace_destruction_request r USING (request_id)
+          WHERE d.operation_id = ${literal(operation)} AND d.online_deleted_at IS NOT NULL`);
+        assert(raw, 'No verified online deletion for this operation');
+        return JSON.parse(raw);
+    }
+    async function reconcile(root, operation) {
+        assert(operation, 'Supply original destruction operation ID');
+        await exclusive(async () => {
+            const db = hasDatabase(targetDb) ? targetDb : liveSource();
+            postgres(db, `DELETE FROM workspace_destruction_backup WHERE operation_id = ${literal(operation)}`);
+            const state = catalog();
+            assert(state.root === root, 'Wrong retention medium');
+            verifyDirectory(state);
+            const records = destruction(db, operation);
+            const workspace = records.operation.workspace_id;
+            assert(!state.prior.includes(workspace), 'Workspace predates the controlled inventory');
+            const target = [];
+            for (const name of Object.keys(state.versions)) {
+                const pair = version(state, join(root, name));
+                assert(await hashFile(join(pair.directory, 'platform.dump')) === pair.manifest.database,
+                    'Paired platform dump differs from inventory');
+                const archives = pair.manifest.archives.filter(({ row }) => row.workspace_id === workspace);
+                assert(archives.length <= 1, 'Conflicting Workspace archive entries');
+                if (archives.length === 0) continue;
+                const [archive] = archives;
+                replayDestruction(archive.row, records);
+                target.push(await inspectArchive(state, pair, archive));
+            }
+            assert(target.length > 0, 'No matching managed archive is known');
+            const now = date(postgres(db, 'SELECT clock_timestamp()'));
+            for (const item of target) {
+                if (item.receipt) {
+                    assert(item.receipt.operation === operation, 'Archive already bound to another destruction');
+                    continue;
+                }
+                if (item.binding.retainUntil > now) continue;
+                const intent = { operation, binding: item.binding };
+                if (exists(item.intent)) {
+                    assert(sign(read(item.intent), key) === sign(intent, key), 'Conflicting disposal intent');
+                } else {
+                    write(item.intent, intent);
+                }
+                unlinkSync(item.path);
+                flush(dirname(item.path));
+                assert(!exists(item.path), 'Archive disposal could not be read back');
+                item.receipt = { ...intent, disposedAt: date(postgres(db, 'SELECT clock_timestamp()')) };
+                write(item.receiptPath, item.receipt);
+                item.receipt = read(item.receiptPath);
+            }
+            const remaining = target.filter(item => !item.receipt);
+            const retainUntil = remaining.map(item => item.binding.retainUntil).sort().at(-1);
+            const nextDue = remaining.map(item => item.binding.retainUntil).sort()[0];
+            const disposedAt = retainUntil ? undefined : target.map(item => item.receipt.disposedAt).sort().at(-1);
+            const sqlDate = value => value ? literal(value) + '::timestamptz' : 'NULL';
+            postgres(db, `INSERT INTO workspace_destruction_backup (operation_id, retain_until, next_due, disposed_at)
+              VALUES (${literal(operation)}, ${sqlDate(retainUntil)}, ${sqlDate(nextDue)}, ${sqlDate(disposedAt)})`);
+            console.log(JSON.stringify({ operation, retainUntil, disposedAt, disposedArchives: target.length - remaining.length }));
+        });
+    }
+    return { init, capture, sealPath, verifyRestore, reconcile };
+}

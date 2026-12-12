@@ -30,12 +30,14 @@ type destructionRequest struct {
 // Keep the applicant view restricted to the outcome and the independently
 // verified deletion states. Operator audit metadata is projected elsewhere.
 type destructionRequestConclusion struct {
-	OperationID        string `json:"operationId"`
-	Status             string `json:"status"`
-	OnlineDeletion     string `json:"onlineDeletion"`
-	StorageReclamation string `json:"storageReclamation"`
-	CapacityRecovery   string `json:"capacityRecovery"`
-	BackupState        string `json:"backupState"`
+	OperationID        string     `json:"operationId"`
+	Status             string     `json:"status"`
+	OnlineDeletion     string     `json:"onlineDeletion"`
+	StorageReclamation string     `json:"storageReclamation"`
+	CapacityRecovery   string     `json:"capacityRecovery"`
+	BackupState        string     `json:"backupState"`
+	BackupRetainUntil  *time.Time `json:"backupRetainUntil,omitempty"`
+	BackupDisposedAt   *time.Time `json:"backupDisposedAt,omitempty"`
 }
 
 func (s Service) submitDestructionRequest(ctx context.Context, member, workspace, key, reason string) (destructionRequest, error) {
@@ -95,7 +97,8 @@ func (s Service) getDestructionRequest(ctx context.Context, member, workspace, i
 		result.Disposition = &destructionRequestConclusion{
 			OperationID: conclusion.ID, Status: conclusion.Status, OnlineDeletion: conclusion.OnlineDeletion,
 			StorageReclamation: conclusion.StorageReclamation, CapacityRecovery: conclusion.CapacityRecovery,
-			BackupState: conclusion.BackupState,
+			BackupState: conclusion.BackupState, BackupRetainUntil: conclusion.BackupRetainUntil,
+			BackupDisposedAt: conclusion.BackupDisposedAt,
 		}
 	}
 	return result, tx.Commit()

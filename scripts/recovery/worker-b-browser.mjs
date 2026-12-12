@@ -13,22 +13,32 @@ import { pathToFileURL } from 'node:url';
 
 import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from '../acceptance/ben-a03-destruction.mjs';
 
+assert([undefined, 'b', 'c'].includes(process.env.BENTO_RECOVERY_FIXTURE), 'Unknown recovery fixture');
+const workerC = process.env.BENTO_RECOVERY_FIXTURE === 'c';
+const line = workerC ? 'c' : 'b';
+const port = workerC ? 18188 : 18187;
+const domain = `bento-${line}.test`;
+const worker = `bento-${line}-test`;
+const operator = workerC && process.env.BENTO_A01_OPERATOR_USER ? 'OPERATOR' : 'ALICE';
+const issuer = `https://login.${domain}:${port}/realms/${worker}`;
 const [phase, fixture, statePath, playwright] = process.argv.slice(2);
-assert(['prepare', 'active', 'release', 'release-restored', 'mutate', 'verify'].includes(phase) && fixture && statePath && playwright,
-    'Usage: worker-b-browser.mjs prepare|active|release|release-restored|mutate|verify FIXTURE_DIR PRIVATE_STATE PLAYWRIGHT_MODULE');
+assert(['prepare', 'active', 'release', 'release-restored', 'mutate', 'verify', 'disposition'].includes(phase) && fixture && statePath && playwright,
+    'Usage: worker-b-browser.mjs prepare|active|release|release-restored|mutate|verify|disposition FIXTURE_DIR PRIVATE_STATE PLAYWRIGHT_MODULE');
 const { chromium } = await import(pathToFileURL(playwright).href);
-const portal = 'https://portal.bento-b.test:18187';
+const portal = `https://portal.${domain}:${port}`;
 const timeout = 120_000;
 const check = (value, description) => assert.ok(value, description);
 const status = (actual, expected) => check(expected.includes(actual), `HTTP ${actual}, expected ${expected.join('/')}`);
 const flow = destructionFlow({ portal, status, check, timeout });
 const proxy = createServer();
 proxy.on('connect', (request, client, head) => {
-    if (!/^(?:(?:portal|login)\.bento-b\.test:18187|[a-z0-9-]+\.apps\.bento-b\.test:443)$/.test(request.url)) {
+    const address = request.url.match(/^([a-z0-9.-]+):(\d+)$/);
+    if (!address || !(((address[1] === `portal.${domain}` || address[1] === `login.${domain}`) &&
+        address[2] === String(port)) || (address[1].endsWith(`.apps.${domain}`) && address[2] === '443'))) {
         client.destroy();
         return;
     }
-    const server = connect(18187, '127.0.0.1', () => {
+    const server = connect(port, '127.0.0.1', () => {
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         server.write(head);
         client.pipe(server).pipe(client);
@@ -45,7 +55,7 @@ const browser = await chromium.launch({
     proxy: proxyConfig,
     executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     args: [
-        '--host-resolver-rules=MAP *.bento-b.test 127.0.0.1:18187',
+        `--host-resolver-rules=MAP *.${domain} 127.0.0.1:${port}`,
         '--ignore-certificate-errors-spki-list=' + readFileSync(join(fixture, 'tls-spki.txt'), 'utf8').trim(),
     ],
 });
@@ -85,12 +95,12 @@ async function summary(account) {
 async function enter(account) {
     await account.page.goto(portal + '/');
     await account.page.getByRole('button', { name: /打开 Workspace|进入 DSH|open workspace|continue/i }).click();
-    await account.page.waitForURL(url => url.hostname.endsWith('.apps.bento-b.test'), { timeout });
+    await account.page.waitForURL(url => url.hostname.endsWith(`.apps.${domain}`), { timeout });
     return new URL(account.page.url()).origin;
 }
 
 function postgres(sql) {
-    const args = ['--context', 'desktop-linux', 'exec', 'bento-b-test-db', 'psql',
+    const args = ['--context', 'desktop-linux', 'exec', worker + '-db', 'psql',
         '-U', 'bento', '-d', phase === 'release-restored' ? 'bento_recovery' : 'bento', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-c', sql];
     const output = execFileSync('docker', args, { encoding: 'utf8', timeout }).trim();
     return output && JSON.parse(output);
@@ -103,7 +113,7 @@ function binding(workspaceId) {
 
 function sandboxCommand(...args) {
     return execFileSync('docker', ['--context', 'desktop-linux', 'exec',
-        'bento-b-test-sandbox', 'kubectl', ...args], { encoding: 'utf8', timeout }).trim();
+        worker + '-sandbox', 'kubectl', ...args], { encoding: 'utf8', timeout }).trim();
 }
 
 function setDestructionReclaimPolicy(subject) {
@@ -134,7 +144,7 @@ async function observeDestruction(operationPath) {
                 '-e', 'BENTO_KUBECONFIG=/etc/rancher/k3s/k3s.yaml', '-e', 'BENTO_KUBE_CONTEXT=default',
                 '-e', 'BENTO_KUBE_NAMESPACE=bento-sandbox',
                 '-e', 'BENTO_DESTRUCTION_EVIDENCE_NAMESPACE=bento-destruction-evidence',
-                'bento-b-test-sandbox', '/tmp/hostpath-destruction'], {
+                worker + '-sandbox', '/tmp/hostpath-destruction'], {
                 input: JSON.stringify({ Target: target, StartedAt: started }), timeout,
                 stdio: ['pipe', 'ignore', 'inherit'],
             });
@@ -160,7 +170,7 @@ async function waitOperation(account, id, workspaceId) {
                 execFileSync('docker', ['--context', 'desktop-linux', 'exec', '-i',
                     '-e', 'BENTO_KUBECONFIG=/tmp/bento-local-fence.json', '-e', 'BENTO_KUBE_CONTEXT=default',
                     '-e', 'BENTO_KUBE_NAMESPACE=bento-sandbox', '-e', 'BENTO_FENCE_EVIDENCE_NAMESPACE=bento-fence',
-                    'bento-b-test-sandbox', '/tmp/hostpath-fence'], {
+                    worker + '-sandbox', '/tmp/hostpath-fence'], {
                     timeout: 28_000, stdio: ['pipe', 'ignore', 'ignore'],
                     input: JSON.stringify({ WorkspaceID: workspaceId, MemberID: row.member_id,
                         Key: row.allocation_key, Template: row.template, OperationID: close, Instance: row.instance,
@@ -192,11 +202,19 @@ async function rpc(account, origin, method, args) {
 }
 
 async function prepare() {
+    const admin = await login(operator);
+    if (workerC && operator === 'OPERATOR') {
+        for (const label of ['ALICE', 'BOB']) {
+            await post(admin, '/api/v1/ops/members', {
+                issuer, subject: process.env['BENTO_P08_' + label + '_SUBJECT'], reason: 'P08 synthetic Workspace',
+            }, 200);
+        }
+    }
     const alice = await login('ALICE');
     const bob = await login('BOB');
     const third = JSON.parse(readFileSync(join(fixture, 'realm.json'))).users.find(user => user.username === 'unadmitted');
-    const member = await post(alice, '/api/v1/ops/members', {
-        issuer: 'https://login.bento-b.test:18187/realms/bento-b-test', subject: third.id, reason: 'P08 fixture',
+    const member = await post(admin, '/api/v1/ops/members', {
+        issuer, subject: third.id, reason: 'P08 fixture',
     }, 200);
     const revoked = await login('DENIED');
     const subjects = {};
@@ -227,7 +245,7 @@ async function prepare() {
 }
 
 async function mutate(state) {
-    const alice = await login('ALICE');
+    const alice = await login(operator);
     const bob = await login('BOB');
     const { subjects } = state;
     await flow.request(bob.context, subjects.bob.workspaceId);
@@ -263,7 +281,8 @@ async function verify(state) {
     const read = await readWorkspacePdf(alice, origin, subjects.alice.source, status, check, timeout);
     const settings = (await rpc(alice, origin, 'settings/describe', {})).namespaces.find(item => item.ns === 'ui-theme');
     assert.equal(settings.user.textFontFamily, subjects.alice.marker);
-    const response = await alice.context.request.get(portal + '/api/v1/operations/' + destruction.operationId);
+    const admin = operator === 'ALICE' ? alice : await login(operator);
+    const response = await admin.context.request.get(portal + '/api/v1/operations/' + destruction.operationId);
     status(response.status(), [200]);
     const restored = await response.json();
     assert.equal(restored.workspaceState, 'destroyed');
@@ -287,7 +306,17 @@ try {
         console.log(JSON.stringify({ releasedWorkspace: workspaceId, operationId: release.operationId }));
     } else {
         const state = JSON.parse(readFileSync(statePath));
-        await (phase === 'mutate' ? mutate(state) : verify(state));
+        if (phase === 'disposition') {
+            const alice = await login(operator);
+            const response = await alice.context.request.get(portal + '/api/v1/operations/' + state.destruction.operationId);
+            status(response.status(), [200]);
+            const { onlineDeletion, backupState, backupRetainUntil, backupDisposedAt } = await response.json();
+            assert.equal(onlineDeletion, 'confirmed');
+            assert.equal(backupState, process.env.BENTO_EXPECT_BACKUP_STATE);
+            console.log(JSON.stringify({ onlineDeletion, backupState, backupRetainUntil, backupDisposedAt }));
+        } else {
+            await (phase === 'mutate' ? mutate(state) : verify(state));
+        }
     }
 } catch (error) {
     // Playwright's request call log can include test cookies.

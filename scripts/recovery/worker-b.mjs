@@ -1,16 +1,19 @@
-// BEN-11-02 acceptance utility. It only operates on the explicitly named Worker B fixture.
+// BEN-11-02 acceptance utility. It only operates on the explicitly named Worker B or C fixture.
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readFileSync, readSync, closeSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
+import { retentionMedia } from './retention.mjs';
 import { pipeline } from 'node:stream/promises';
 
-const worker = 'bento-b-test';
+const workerC = process.env.BENTO_RECOVERY_FIXTURE === 'c';
+const worker = workerC ? 'bento-c-test' : 'bento-b-test';
 const sourceDb = 'bento';
 const fencedDb = 'bento_recovery_source';
 const targetDb = 'bento_recovery';
 const ns = 'bento-sandbox';
-const [action, suppliedDirectory, suppliedKey] = process.argv.slice(2);
+const [action, suppliedDirectory, suppliedKey, argument] = process.argv.slice(2);
 const docker = ['--context', 'desktop-linux'];
 const volumes = '/var/lib/csi-hostpath-data';
 const sqlFile = name => readFileSync(new URL(name, import.meta.url), 'utf8');
@@ -61,7 +64,7 @@ function fixture() {
     for (const role of ['db', 'sandbox', 'platform']) {
         const state = JSON.parse(run(['inspect', worker + '-' + role]))[0];
         assert(state.State.Running && state.Config.Labels['bento.run'] === worker &&
-            Object.keys(state.NetworkSettings.Networks).join() === worker, `Unexpected Worker B ${role}`);
+            Object.keys(state.NetworkSettings.Networks).join() === worker, `Unexpected recovery fixture ${role}`);
     }
 }
 
@@ -123,7 +126,7 @@ function volumeIdentity(row) {
     const annotations = sandbox.metadata.annotations;
     const stopped = JSON.parse(annotations['bento.so/stop']);
     const version = [sandbox.metadata.uid, annotations['bento.so/reopen']].filter(Boolean).join('/');
-    const node = resources('sandbox', 'node', 'b-sandbox');
+    const node = resources('sandbox', 'node', workerC ? 'c-sandbox' : 'b-sandbox');
     assert(row.released && !row.closing && !row.binding_mismatch_at && row.release_operation &&
         [pvc, pv, sandbox, node].every(resource => !resource.metadata.deletionTimestamp) &&
         pvc.status.phase === 'Bound' && pv.status.phase === 'Bound' &&
@@ -178,7 +181,33 @@ function cursor(db) {
 }
 
 const dump = ['exec', worker + '-db', 'pg_dump', '-U', 'bento', '-Fc', '--no-owner',
-    '--exclude-schema=bento_recovery', sourceDb];
+    '--exclude-schema=bento_recovery', ...(workerC ? ['--exclude-table-data=workspace_destruction_backup'] : []), sourceDb];
+
+async function dumpWithoutStaging(directory) {
+    const client = spawn('docker', [...docker, 'exec', '-i', worker + '-db', 'psql',
+        '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'bento', '-d', sourceDb], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const exit = new Promise((resolve, reject) => {
+        client.once('error', reject);
+        client.once('close', code => code === 0 ? resolve() : reject(new Error('Backup snapshot connection failed')));
+    });
+    // The snapshot's lifetime is bounded by the dump, even when the export fails.
+    exit.catch(() => {});
+    const lines = createInterface({ input: client.stdout });
+    try {
+        client.stdin.write(`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+          SELECT pg_export_snapshot() WHERE NOT EXISTS (
+            SELECT FROM workspace_retrieval_operation WHERE staging_bytes IS NOT NULL);
+          SELECT 'end';
+        `);
+        const first = await lines[Symbol.asyncIterator]().next();
+        assert(/^[0-9A-F]{8}-[0-9A-F]{8}-[0-9]+$/.test(first.value ?? ''), 'Backup refused: retrieval staging is present or unverified');
+        await stream([...dump, '--snapshot=' + first.value], null, join(directory, 'platform.dump'));
+    } finally {
+        client.stdin.end('ROLLBACK;\n');
+        lines.close();
+        await exit;
+    }
+}
 const clearSessions = `
 DELETE FROM gateway_connection_slot;
 DELETE FROM gateway_grant;
@@ -196,7 +225,8 @@ async function backup(directory, key) {
     const environment = authority();
     const bindings = photograph(sourceDb);
     const archives = [];
-    await stream(dump, null, join(directory, 'platform.dump'));
+    if (workerC) await dumpWithoutStaging(directory);
+    else await stream(dump, null, join(directory, 'platform.dump'));
     for (const row of bindings) {
         if (row.destroyed) continue;
         const identity = volumeIdentity(row);
@@ -387,26 +417,33 @@ function volumeTree(handle) {
 
 const cutoverName = 'worker-b-cutover.json';
 
-function seal(directory, key, evidenceDirectory) {
+function seal(directory, key, sealPath) {
     platformOffline();
     noWriters();
-    freezeOldDatabase();
+    const alreadyFenced = workerC && hasDatabase(fencedDb);
+    if (alreadyFenced) requireFencedSource();
+    else freezeOldDatabase();
     const manifest = readSigned(join(directory, 'manifest.json'), key);
     assert(manifest.worker === worker, 'Wrong source for the backup');
     verifyAuthority(manifest);
-    photograph(sourceDb);
-    verifyCoverage(manifest, coverage(manifest, sourceDb));
+    const db = alreadyFenced ? fencedDb : sourceDb;
+    photograph(db);
+    verifyCoverage(manifest, coverage(manifest, db));
     // Renaming is an exclusive PostgreSQL operation. The application's source
     // DSN stops connecting before the final committed journal head is read.
-    postgres('postgres', `ALTER DATABASE ${sourceDb} RENAME TO ${fencedDb}`);
+    if (!alreadyFenced) postgres('postgres', `ALTER DATABASE ${sourceDb} RENAME TO ${fencedDb}`);
     const sealed = coverage(manifest, fencedDb);
     verifyCoverage(manifest, sealed);
     const { destroyed } = restrictAuthorization(manifest, sealed);
     const destructionRecords = manifest.archives.filter(({ row }) => destroyed.has(row.workspace_id))
         .map(({ row }) => [row.workspace_id, destruction(fencedDb, row.workspace_id)]);
     const body = { manifest: sign(manifest, key), ...sealed, destructionRecords };
-    writeSigned(join(evidenceDirectory, cutoverName), body, key);
+    writeSigned(sealPath, body, key);
     console.log(JSON.stringify({ coverageThrough: sealed.head, eventCount: sealed.events.length }));
+}
+
+function hasDatabase(db) {
+    return postgres('postgres', `SELECT EXISTS (SELECT FROM pg_database WHERE datname = ${literal(db)})`) === 't';
 }
 
 function requireFencedSource() {
@@ -414,7 +451,20 @@ function requireFencedSource() {
         'The original platform database alias still accepts connections');
 }
 
-async function restore(directory, key, evidenceDirectory) {
+async function verifyManagedDisposals(media, directory, manifest, destroyed, records) {
+    if (!media) return;
+    const disposed = await media.verifyRestore(directory, manifest);
+    for (const { row, identity } of manifest.archives) {
+        const receipt = disposed.get(identity.handle);
+        if (!receipt) continue;
+        const evidence = records.get(row.workspace_id);
+        assert(destroyed.has(row.workspace_id) && evidence?.operation.operation_id === receipt.operation,
+            'Archive disposal does not match the sealed destruction');
+        replayDestruction(row, evidence);
+    }
+}
+
+async function restore(directory, key, sealPath, media) {
     platformOffline();
     noWriters();
     requireFencedSource();
@@ -422,18 +472,19 @@ async function restore(directory, key, evidenceDirectory) {
     verifyAuthority(manifest);
     const dumpPath = join(directory, 'platform.dump');
     assert(manifest.worker === worker && await hashFile(dumpPath) === manifest.database, 'Database backup digest mismatch');
-    const sealed = readSigned(join(evidenceDirectory, cutoverName), key);
+    const sealed = readSigned(sealPath, key);
     assert(sealed.manifest === sign(manifest, key), 'Trusted cutover belongs to another backup');
     verifyCoverage(manifest, sealed);
     const destructionRecords = new Map(sealed.destructionRecords);
     const { blocked, destroyed, latestExit, revocations } = restrictAuthorization(manifest, sealed);
+    await verifyManagedDisposals(media, directory, manifest, destroyed, destructionRecords);
     const opened = [];
     const replay = [];
     for (const archive of manifest.archives) {
         const { row, identity, sha256 } = archive;
         assert(/^[0-9a-f-]{36}$/.test(identity.handle), 'Invalid archive handle');
         const path = join(directory, identity.handle + '.tar');
-        assert(await hashFile(path) === sha256, 'Workspace archive digest mismatch');
+        if (!media) assert(await hashFile(path) === sha256, 'Workspace archive digest mismatch');
         const exit = latestExit.get(row.workspace_id);
         if (exit?.member_id === row.member_id && exit.close_operation_id === row.release_operation &&
             !exit.restored_at && !exit.resumed_at) {
@@ -514,17 +565,19 @@ async function restore(directory, key, evidenceDirectory) {
     console.log(JSON.stringify(report));
 }
 
-function open(directory, key, evidenceDirectory) {
+async function open(directory, key, sealPath, media) {
     platformOffline();
     noWriters();
     requireFencedSource();
     const manifest = readSigned(join(directory, 'manifest.json'), key);
-    const sealed = readSigned(join(evidenceDirectory, cutoverName), key);
+    const sealed = readSigned(sealPath, key);
     const report = readSigned(join(directory, 'release.json'), key);
     verifyAuthority(manifest);
     assert(report.targetDb === targetDb && report.manifest === sign(manifest, key) && report.cutover === sign(sealed, key),
         'Recovery release evidence is missing or out of date');
     verifyCoverage(manifest, sealed);
+    const { destroyed } = restrictAuthorization(manifest, sealed);
+    await verifyManagedDisposals(media, directory, manifest, destroyed, new Map(sealed.destructionRecords));
     const allowed = JSON.parse(postgres(targetDb, `SELECT coalesce(jsonb_agg(member_id ORDER BY member_id), '[]')
       FROM bento_recovery_gate.allowed_member`));
     const restored = photograph(targetDb);
@@ -539,8 +592,8 @@ function open(directory, key, evidenceDirectory) {
     }
     const secret = resources('platform', 'secret', 'bento-server-secrets', '-n', 'bento-platform');
     const connection = new URL(Buffer.from(secret.data.BENTO_DATABASE_URL, 'base64').toString('utf8'));
-    assert(connection.hostname === '198.19.248.4' && ['/bento', '/bento_recovery'].includes(connection.pathname),
-        'Unexpected Worker B database endpoint');
+    assert(connection.hostname === (workerC ? '198.19.249.4' : '198.19.248.4') && ['/bento', '/bento_recovery'].includes(connection.pathname),
+        'Unexpected recovery database endpoint');
     connection.pathname = '/' + targetDb;
     secret.data.BENTO_DATABASE_URL = Buffer.from(connection.toString()).toString('base64');
     run(['exec', '-i', worker + '-platform', 'kubectl', 'replace', '-f', '-', '-o', 'name'], JSON.stringify(secret));
@@ -549,10 +602,12 @@ function open(directory, key, evidenceDirectory) {
 }
 
 try {
-    assert(suppliedDirectory && suppliedKey && ['init', 'backup', 'seal', 'restore', 'open'].includes(action),
-        'Usage: node scripts/recovery/worker-b.mjs init|backup|seal|restore|open BACKUP_DIR TRUSTED_KEY_FILE');
+    assert([undefined, 'b', 'c'].includes(process.env.BENTO_RECOVERY_FIXTURE), 'Unknown recovery fixture');
+    assert(suppliedDirectory && suppliedKey && (workerC ? ['init', 'backup', 'seal', 'restore', 'open', 'reconcile'] : ['init', 'backup', 'seal', 'restore', 'open']).includes(action),
+        'Usage: node scripts/recovery/worker-b.mjs init|backup|seal|restore|open|reconcile DIRECTORY TRUSTED_KEY_FILE [RETENTION_SECONDS|OPERATION_ID]');
     const path = resolve(suppliedDirectory);
-    const directory = action === 'backup' ? join(realpathSync(dirname(path)), path.split('/').at(-1)) : realpathSync(path);
+    const directory = action === 'backup' ? join(realpathSync(dirname(path)), path.split('/').at(-1)) :
+        action === 'reconcile' ? path : realpathSync(path);
     assert(lstatSync(suppliedKey).isFile(), 'Use a regular trusted key file');
     const keyPath = realpathSync(suppliedKey);
     assert(!keyPath.startsWith(directory + '/') && (statSync(keyPath).mode & 0o077) === 0,
@@ -560,18 +615,30 @@ try {
     const key = readFileSync(keyPath);
     assert(key.length >= 32, 'Trusted key must contain at least 32 bytes');
     fixture();
+    const media = workerC ? retentionMedia({
+        key, evidence: dirname(keyPath), worker, sign, readSigned, writeSigned, hashFile, assert, literal,
+        postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction,
+    }) : undefined;
+    const sealPath = workerC ? (['seal', 'restore', 'open'].includes(action) ? media.sealPath(directory) : undefined) :
+        join(dirname(keyPath), cutoverName);
     if (action === 'init') {
         platformOffline();
         postgres(sourceDb, sqlFile('journal.sql'));
+        if (media) media.init(directory);
     } else if (action === 'backup') {
-        mkdirSync(directory, { mode: 0o700 });
-        await backup(directory, key);
+        if (media) await media.capture(directory, argument, () => backup(directory, key));
+        else {
+            mkdirSync(directory, { mode: 0o700 });
+            await backup(directory, key);
+        }
     } else if (action === 'seal') {
-        seal(directory, key, dirname(keyPath));
+        seal(directory, key, sealPath);
     } else if (action === 'restore') {
-        await restore(directory, key, dirname(keyPath));
+        await restore(directory, key, sealPath, media);
+    } else if (action === 'reconcile') {
+        await media.reconcile(directory, argument);
     } else {
-        open(directory, key, dirname(keyPath));
+        await open(directory, key, sealPath, media);
     }
 } catch (error) {
     console.error(error.message);

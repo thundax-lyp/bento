@@ -34,7 +34,13 @@ ALTER TABLE workspace_destruction_operation
 CREATE UNIQUE INDEX IF NOT EXISTS workspace_destruction_capacity_credit
  ON workspace_destruction_operation ((capacity_receipt->>'Key')) WHERE capacity_receipt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS workspace_destruction_capacity_due ON workspace_destruction_operation(next_attempt_at)
- WHERE online_deleted_at IS NULL OR storage_receipt IS NULL OR capacity_receipt IS NULL;`
+ WHERE online_deleted_at IS NULL OR storage_receipt IS NULL OR capacity_receipt IS NULL;
+CREATE TABLE IF NOT EXISTS workspace_destruction_backup (
+ operation_id text PRIMARY KEY REFERENCES workspace_destruction_operation(operation_id),
+ retain_until timestamptz, next_due timestamptz, disposed_at timestamptz,
+ CHECK ((retain_until IS NOT NULL AND next_due IS NOT NULL AND next_due <= retain_until AND disposed_at IS NULL)
+     OR (retain_until IS NULL AND next_due IS NULL AND disposed_at IS NOT NULL))
+);`
 
 const destructionWriteReleased = `w.released AND NOT w.closing AND w.binding_mismatch_at IS NULL AND c.status = 'succeeded'
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
@@ -59,6 +65,8 @@ type destructionResult struct {
 	CapacityRecoveryBasis string     `json:"capacityRecoveryBasis,omitempty"`
 	CapacityRecoveredAt   *time.Time `json:"capacityRecoveredAt,omitempty"`
 	BackupState           string     `json:"backupState"`
+	BackupRetainUntil     *time.Time `json:"backupRetainUntil,omitempty"`
+	BackupDisposedAt      *time.Time `json:"backupDisposedAt,omitempty"`
 }
 
 func lockedDestruction() destructionResult {
@@ -77,18 +85,28 @@ func readDestruction(ctx context.Context, db operationReader, id string) (destru
 	result := lockedDestruction()
 	var deleted, reclaimed, released bool
 	var capacityBasis sql.NullString
-	var capacityObservedAt sql.NullTime
+	var capacityObservedAt, backupRetainUntil, backupDisposedAt sql.NullTime
 	err := db.QueryRowContext(ctx, `SELECT o.operation_id, o.online_deleted_at IS NOT NULL, o.storage_receipt IS NOT NULL,
  o.capacity_receipt->>'Basis', (o.capacity_receipt->>'ObservedAt')::timestamptz,
- COALESCE(`+destructionWriteReleased+`, false)
+ COALESCE(`+destructionWriteReleased+`, false),
+ CASE WHEN b.next_due > statement_timestamp() THEN b.retain_until END, b.disposed_at
  FROM workspace_destruction_operation o JOIN default_workspace w USING (workspace_id)
  JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id
+ LEFT JOIN workspace_destruction_backup b ON b.operation_id = o.operation_id
  LEFT JOIN workspace_member_exit e ON e.workspace_id = w.workspace_id AND e.member_id = w.member_id AND e.resumed_at IS NULL
  LEFT JOIN workspace_close_operation c ON c.operation_id = e.close_operation_id AND c.workspace_id = w.workspace_id
  WHERE o.operation_id = $1`, id).
-		Scan(&result.ID, &deleted, &reclaimed, &capacityBasis, &capacityObservedAt, &released)
+		Scan(&result.ID, &deleted, &reclaimed, &capacityBasis, &capacityObservedAt, &released, &backupRetainUntil, &backupDisposedAt)
 	if deleted {
 		result.Status, result.WorkspaceState, result.OnlineDeletion = "succeeded", "destroyed", "confirmed"
+		switch {
+		case backupDisposedAt.Valid:
+			result.BackupState = "expired_disposed"
+			result.BackupDisposedAt = &backupDisposedAt.Time
+		case backupRetainUntil.Valid:
+			result.BackupState = "retained"
+			result.BackupRetainUntil = &backupRetainUntil.Time
+		}
 	}
 	if !deleted && !released {
 		result.PendingChecks = []string{"write_release"}

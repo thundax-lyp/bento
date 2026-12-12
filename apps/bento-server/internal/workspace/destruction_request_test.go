@@ -354,6 +354,29 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	if _, ready := service.Ready(t.Context(), "alice", "alice-work"); ready {
 		t.Fatal("destruction lock allowed gateway access")
 	}
+	checkBackup := func(state, timestamp string) {
+		t.Helper()
+		for _, target := range []struct{ path, member string }{
+			{operationLocation, "operator"}, {location, "operator"}, {location, "alice"},
+		} {
+			_, body := send("GET", target.path, target.member, "", "", "", 200)
+			if !strings.Contains(body, `"backupState":"`+state+`"`) ||
+				!strings.Contains(body, `"onlineDeletion":"confirmed"`) ||
+				(timestamp != "" && !strings.Contains(body, `"`+timestamp+`":`)) {
+				t.Fatalf("unexpected disposition: %s", body)
+			}
+		}
+	}
+	exec(`INSERT INTO bento_login_sessions VALUES ($1,'alice',now() + interval '1 hour') ON CONFLICT DO NOTHING`,
+		fmt.Sprintf("%x", sha256.Sum256([]byte("alice-token"))))
+	exec(`INSERT INTO workspace_destruction_backup (operation_id, retain_until, next_due)
+ VALUES ($1, now() + interval '2 hours', now() + interval '1 hour')`, operation.ID)
+	checkBackup("retained", "backupRetainUntil")
+	exec(`UPDATE workspace_destruction_backup SET next_due = now() - interval '1 hour' WHERE operation_id = $1`, operation.ID)
+	checkBackup("pending_confirmation", "")
+	exec(`UPDATE workspace_destruction_backup SET retain_until = NULL, next_due = NULL, disposed_at = now() WHERE operation_id = $1`, operation.ID)
+	checkBackup("expired_disposed", "backupDisposedAt")
+	exec(`DELETE FROM bento_login_sessions WHERE member_id = 'alice'`)
 	exec("INSERT INTO bento_member_revocations (member_id, revoked_at) VALUES ('operator', now())")
 	send("POST", confirmations, "operator", portal.URL, "", input, 401)
 	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 401)
