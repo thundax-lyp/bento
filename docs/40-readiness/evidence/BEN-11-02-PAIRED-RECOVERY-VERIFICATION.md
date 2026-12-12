@@ -57,3 +57,41 @@ npm run check
 - `active` 打开 Alice 的真实 Sandbox 后将 Bento Server 缩至 0，直接运行 `backup`，应得到存储未静默拒绝。恢复平台后运行浏览器 `release`。等待 Pod、附件和 CSI 挂载消失。
 - 平台下线且沙盒静默时，在源库为 Alice 的 Workspace 插入一条具有唯一测试 ID、默认 `accepted` 状态的 `workspace_close_operation`。确认 `backup` 返回未决操作，删除本次合成记录，再生成正式备份。
 - 封口后分别暂移私有可信记录，或复制可信记录并移去一条事件后用本次隔离密钥重新签名。运行 `restore` 确认保持锁定。还原原可信记录后，用 Kubernetes 临时改错对照 PVC 的 `bento-owner`，复验拒绝，再恢复原标签。每次检查无目标库、无 `release.json`、平台副本数为 0。
+
+## 封口前源 PostgreSQL 丢失的隔离候选
+
+上文验证计划切换。本节验证在独立记录已捕获、源库在封口前丢失的情况下，执行真实双 K3s 配对恢复和浏览器读回。隔离功能通过，生产 K8S-P08 仍受阻。
+
+### 适用配置与操作顺序
+
+1. 使用上文隔离配对备份入口，保持平台及旧写入端关闭，从冻结的源库取得并签名 `manifest.json`。连续记录候选每个源日志 ID 绑定一个恢复点。同一日志 ID 禁止更换恢复点或重开。
+2. 在独立于源 PostgreSQL 数据目录及恢复快照的 PostgreSQL 17 上安装 `scripts/recovery/external-ledger.sql`。保持 `fsync=on`。为源端专用登录授予 `bento_external` 的 `USAGE`，以及 `bento_external.admit(uuid,bigint,uuid,jsonb)` 和 `bento_external.identity(uuid)` 的 `EXECUTE`，不授予表写入权限。源服务账号使用仅自身可读的 libpq 服务文件中的 `bento-recovery-ledger`。运营端使用 `bento-recovery-operator` 连接同一独立实例，`bento-recovery-source` 连接原始源库。固定源端与运营端的连接身份和实例，凭据放在环境私有配置。
+3. 运行 `node scripts/recovery/external-record.mjs init MANIFEST KEY`。在放行源写入前，用运营账号在源端执行 `psql -v ON_ERROR_STOP=1 -v stream_id=ID -v start_position=POSITION -f scripts/recovery/external-capture.sql`。安装前须核实原有五类记录触发器仍存在且为 `ENABLE ALWAYS`。安装脚本核对源日志 ID 和当前位置。保持停写，首次运行 `capture`，核实源日志 ID、捕获触发器和流的随机捕获标识后激活独立流。源端通过登记连接读取此标识，运营端必须从同一独立流读到相同值。先确认激活成功、源只连接指定独立实例，再放行写入。未激活的流无法登记或签发恢复凭据。
+4. 在源服务期间运行 `node scripts/recovery/external-record.mjs capture MANIFEST KEY`，它只确认能从源已提交视图读到、且与独立库登记完全一致的事件。登记在源事务写入日志时发生，独立数据库持久提交后源事务才可继续。登记、确认和封闭通过独立流同一行上的锁串行执行。源事务回滚或提交后尚未确认，都留下未决记录。源事务回滚后该位置不可复用。本候选对此保持锁定，尚无在线对账与重新建立恢复点的流程。
+5. 在确认源丢失且隔离旧入口、旧卷写入端后运行 `node scripts/recovery/external-record.mjs freeze MANIFEST KEY CUTOVER_OUTPUT`。它只访问独立数据库。封闭先持久提交，之后检查恢复点签名绑定、位置连续性、全部登记已确认、销毁投影和封闭后的末端。失败时无签名产物，流保持封闭。切换凭据格式可供现有恢复投影读取。恢复与开放仍需验证停写、绑定和产物完整性。
+
+可信边界包括两个实例的独占运营权限，源捕获安装后的数据库 DDL、触发器、连接配置不可旁路，独立数据库及其信任配置不得回滚、克隆、替换或与源及配对快照共同丢失。签名证明产物来源与绑定，独立数据库上的同步登记及冻结协议提供最终覆盖证据。生产仍需核准独立故障域、凭据及传输认证、权限隔离和变更管控、介质防回滚及高可用、未决事件处置、恢复点滚动、负载、保留及 RTO/RPO。只把异步采集任务跑完当作检查点无法证明最终覆盖。
+
+### 双 K3s 接入
+
+Worker B 恢复入口支持 `arm-external`、`capture-external` 和 `seal-external`，沿用原有 `restore` 和 `open`。这三个动作使用同一份配对备份和可信密钥。源库丢失演练固定使用 `BENTO_RECOVERY_FIXTURE=b-loss`。使用专用 Lima Docker guest 时，另设 `BENTO_RECOVERY_DOCKER_CONTEXT=bento-b-p08-lima` 并将端口 18207 转发到 macOS 回环地址。沿用 [C 线介质复跑顺序](BEN-10-05-BACKUP-RETENTION-VERIFICATION.md#复跑顺序)的受控备份与回执约定，以一个登记版本完成源库丢失试验。
+
+1. 创建 B 专用桥接网络 `bento-b-p08-test`（`198.19.251.0/28`），网络和容器使用 `bento.run=bento-b-p08-test` 标签。平台、沙盒、数据库、Keycloak、独立 PostgreSQL 17 的容器名分别以 `-platform`、`-sandbox`、`-db`、`-keycloak`、`-recovery-ledger` 结尾，固定地址末位分别为 2–6。平台 HTTP 入口绑定 `127.0.0.1:18207` 转发至容器 `30443/tcp`，域名使用 `bento-b-p08.test` 的隔离测试子域，沙盒节点名为 `b-p08-sandbox`。禁止复用 B 计划切换夹具、C 夹具或其数据。
+2. 专用 Docker 卷以 `bento-b-p08-test-` 开头。两个 K3s 的 `/var/lib/rancher/k3s` 分别使用 `platform`、`sandbox` 后缀，`/var/lib/kubelet` 使用对应的 `platform-kubelet`、`sandbox-kubelet`。Keycloak 数据卷用 `keycloak`。源数据库、目标数据库、独立数据库分别用 `source`、`target`、`ledger`，后者容器另标记 `bento.recovery=external-ledger`。按上节安装独立库及源端服务文件。运营连接使用容器内 `postgres` 的本地套接字。
+3. 平台停写后执行 `backup PAIR KEY RETENTION_SECONDS`，再执行 `arm-external PAIR KEY`。此步骤在源库仍可访问时验证受控介质清册锚点，并把该值与配对清单的认证值存入独立日志。源丢失后，恢复与对账使用独立锚点重新核对整份清册。此变体仅使用登记时的清册版本。之后新增或更改清册版本将导致拒绝。从浏览器完成备份后变更，关停平台，再执行 `capture-external PAIR KEY`。若演练选用已到期归档，源库仍可访问时先用 `reconcile` 取得原操作绑定的签名处置回执。
+4. 使用新目标 PostgreSQL 提供夹具数据库服务，原地址只暴露全新实例。复核旧源实例和数据卷已移除、源库与计划切换保留库均不存在。执行 `seal-external PAIR KEY` 只访问独立记录及目标侧门禁。该动作将签名切换凭据写入已登记版本的可信证据目录。
+5. 用 `restore PAIR KEY` 回放，再用 `open PAIR KEY` 复核清册与处置回执、控制面、原绑定及卷读回。使用浏览器的 `verify` 和 `disposition` 核对原操作和对照文件。缺可信凭据或回执时，保持 Bento Server 为 0。
+
+### PostgreSQL 17 独立介质演练
+
+从仓库根运行 `node scripts/recovery/external-record-smoke.mjs`。它在所选 Docker context 的专用无入口网络运行源、独立记录及目标三个 PostgreSQL 17 容器，清理仅作用于本次命名空间。演练在真实源库生成逻辑备份及配对文件清单，再提交撤权、销毁受理与在线删除，最后物理移除源容器和其数据卷。在无源方式下冻结并核对位置 1–3。读回目标数据库验证已有会话清空、撤权及销毁成员无法再次登录、对照成员能登录并按原绑定核对本地夹具文件摘要。未激活的流、覆盖不全的已提交撤权、回滚未决、冻结后的新登记、签名无效、事件缺口和清单错绑均拒绝。此处的数据和登录验证使用 PostgreSQL 夹具、现有恢复登录门禁与本地文件，不包含 Kubernetes、生产数据库模式、CSI 或浏览器。
+
+### 2026-12-12 B 专用 Lima 双 K3s 实测
+
+使用 `bento-b-p08-lima`，Lima/VZ Ubuntu 24.04、Docker 29.10.2、4 vCPU、8 GiB RAM、35 GiB 磁盘。源、目标、独立记录使用不同的 PostgreSQL 17.12 数据卷。双 K3s v1.34.1+k3s1、HostPath CSI 1.17.1、Keycloak 26.8.2、Chrome 158。两个集群只运行该隔离夹具。下列时间为上海时间。
+
+- 配对、捕获、销毁使用 `8d6e006f4ab875e57d647eb128faaf8081fc2bd7` 的恢复工具，服务包含主干 `50226e4`，镜像索引为 `sha256:de30698fb48580c4adecd77bc003622b3c3b4d2befa4bf9bbdf80b7fa637f7b5`。恢复和开放阶段基于同步主干 `03d2e65` 的集成提交 `76c49966279b4f063f59fcf19670d88c2a26507f`，服务镜像索引为 `sha256:7ceddea2dc394b54892665246fb200f3fc141546024d5a708a2997d988ea0d07`。该主干更新涉及处置页标签。
+- 16:26:52.969 从日志位置 1 生成三份原卷归档。通过浏览器退出、撤权和销毁，原销毁操作为 `dd9a471a-4f94-4933-a37b-c3d9c0823ba0`。处置回执于 16:29:27.627 生成，只有销毁对象的归档被移除。删除源容器及源数据卷后，独立记录于 16:29:32.484 冻结，确认位置 2–16 连续、15 条均已确认。新目标的 PostgreSQL system identifier 与源不同。
+- 分别制造有签名但错绑的清册、切换凭据缺失、错误签名、有效签名但有序号缺口、处置回执缺失和原 PVC 错绑。每次拒绝后均读回 Bento Server 为 0，目标库和开放凭据均未生成。通过签名清单恢复原 PVC 的 `bento-owner` 后才允许恢复。在目标恢复完成后再次临时移走处置回执，开放仍被拒绝。
+- 恢复前从对照原卷移走 PDF 和 `.dsh`。正常 OIDC 登录并重开原 Workspace 后，在原路径读回 337 字节 PDF，SHA-256 为 `64ba9509d8359fbe4f68bdf31fa46fc3ad9ff4e685de51f85e7313efdc7abfc2`，原生 DSH 的主题设置也读回一致。旧门户会话和旧网关凭据各三组返回 401。已撤权和已销毁成员即使经 OIDC 新登录也返回 401。已销毁 Workspace 的 PVC 和 CSI 目录仍缺失，同一操作在线删除仍为 `confirmed`，备份处置重建后仍为 `expired_disposed`，时间与原回执一致。
+- 共享 Docker Desktop 尝试曾遇到全局 OOM。Lima 首轮在源卷删除后暴露受控清册仍依赖源库的问题，补上独立清册锚点后从新夹具重跑。最终运行首次开放后的浏览器请求遇到 HTTP 502，待入口读回实际 401 后重跑验证，全部会话断言按 401 通过。以上失败未计为通过证据。最终运行另通过根目录 `npm run check` 与独立 PostgreSQL 冒烟。
