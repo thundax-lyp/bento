@@ -20,6 +20,9 @@ It receives the Workspace ID as its final argument and emits JSON with
 workspaceId, pvcUid, pvUid and instanceId. Set isolated to true for an
 isolated deployment so its evidence is labeled separately from the target.
 
+Add --native-dsh before the paths for BEN-03-01 with the fixed Messages fixture.
+Set isolated to true and use two dedicated admitted accounts.
+
 Add --lifecycle before the paths to exercise BEN-A02 using only Alice.
 Set lifecycle.pdf and lifecycle.bindingCommand in the same config. The command
 receives the Workspace ID as its final argument and emits JSON with workspaceId,
@@ -56,19 +59,20 @@ if (process.argv[2] === '--help') {
     process.stdout.write(usage);
     process.exit(0);
 }
+const nativeDSH = process.argv[2] === '--native-dsh';
 const browserReuse = process.argv[2] === '--browser-reuse';
 const portalCloseKinds = new Map([['--stop-reopen', 'stop'], ['--release-reopen', 'release']]);
 const portalCloseKind = portalCloseKinds.get(process.argv[2]);
 const normalPath = Boolean(portalCloseKind) || browserReuse || process.argv[2] === '--normal-path';
 const lifecycle = normalPath || process.argv[2] === '--lifecycle';
 const operationsExit = process.argv[2] === '--operations-exit';
-const [configPath, evidencePath] = process.argv.slice(lifecycle || operationsExit ? 3 : 2);
+const [configPath, evidencePath] = process.argv.slice(lifecycle || operationsExit || nativeDSH ? 3 : 2);
 if (!configPath || !evidencePath) {
     process.stderr.write(usage);
     process.exit(2);
 }
 
-const evidence = { scenario: operationsExit ? 'BEN-A03 / BEN-09-03' : lifecycle ? 'BEN-A02' : 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
+const evidence = { scenario: operationsExit ? 'BEN-A03 / BEN-09-03' : lifecycle ? 'BEN-A02' : nativeDSH ? 'BEN-03-01' : 'BEN-A01', startedAt: new Date().toISOString(), result: 'failed', checks: [] };
 if (normalPath) evidence.profile = portalCloseKind ? portalCloseKind + '-reopen' : browserReuse ? 'browser-reuse' : 'normal-path';
 let browser, fixture, reserved, stage = 'configuration';
 
@@ -120,6 +124,10 @@ async function observeMux(page) {
     });
     cdp.on('Network.webSocketHandshakeResponseReceived', ({ requestId, response }) => {
         if (sockets.has(requestId)) sockets.get(requestId).status = response.status;
+    });
+    cdp.on('Network.webSocketFrameSent', ({ requestId }) => {
+        const socket = sockets.get(requestId);
+        if (socket) socket.framesSent = (socket.framesSent ?? 0) + 1;
     });
     cdp.on('Network.webSocketFrameReceived', ({ requestId }) => {
         if (sockets.has(requestId)) sockets.get(requestId).frames += 1;
@@ -176,6 +184,8 @@ try {
         evidence.profile = 'retrieval-then-destruction';
     }
     evidence.mode = config.localFixture === true ? 'local-fixture' : config.isolated ? 'isolated' : 'target';
+    if (nativeDSH) check(config.isolated === true && config.localFixture !== true,
+        'Native DSH profile requires an isolated HTTPS deployment');
     if (normalPath) {
         check(Object.hasOwn(config, 'isolated') && config.localFixture !== true,
             'Normal path requires explicit isolated or target HTTPS configuration');
@@ -268,9 +278,42 @@ try {
         return { context, page, callbackStatus };
     }
 
+    async function ownerSummary(context) {
+        if (!nativeDSH) {
+            const response = await context.request.get(portal + route.summary, { maxRedirects: 0 });
+            status(response.status(), [200]);
+            return response.json();
+        }
+        // Use the browser's HTTPS trust and DNS routing for the isolated deployment.
+        const tab = await context.newPage();
+        try {
+            const response = await tab.goto(portal + route.summary, { timeout });
+            status(response.status(), [200]);
+            check(response.url() === portal + route.summary, 'Owner summary redirected');
+            return await response.json();
+        } finally {
+            await tab.close();
+        }
+    }
+
     async function openWorkspace(account, requireOpen = false) {
         const { context, page } = account;
         const sockets = await observeMux(page);
+        const documents = new Map();
+        const assets = [];
+        if (nativeDSH) {
+            page.on('response', response => {
+                const url = new URL(response.url());
+                if (!url.hostname.endsWith(config.environmentSuffix) || url.origin === portal) return;
+                const type = response.request().resourceType();
+                if (type === 'document' && url.pathname === '/' && !url.search) {
+                    documents.set(url.origin, response);
+                }
+                if (type === 'script' || type === 'stylesheet') {
+                    assets.push({ origin: url.origin, type, status: response.status() });
+                }
+            });
+        }
         let operationPath;
         page.on('response', response => {
             if (matches(response, portal, route.open, 'POST') && response.status() === 202) {
@@ -299,9 +342,7 @@ try {
         const entry = environment(exchange.url());
         check(entry.searchParams.has('ticket'), 'Expected one-time entry');
         await page.waitForURL(value => value.origin === entry.origin && value.pathname === '/' && !value.search);
-        const summary = await context.request.get(portal + route.summary, { maxRedirects: 0 });
-        status(summary.status(), [200]);
-        const workspace = await summary.json();
+        const workspace = await ownerSummary(context);
         check(workspace.environmentState === 'ready' && typeof workspace.workspaceId === 'string' &&
             workspace.workspaceId && environment(workspace.appUrl).origin === entry.origin, 'Invalid ready Workspace summary');
         const activeSocket = previous => until(
@@ -310,7 +351,19 @@ try {
             timeout, 'Native DSH WebSocket did not open',
         );
         const socket = await activeSocket();
-        return { workspaceId: workspace.workspaceId, operationPath, entry, socket, activeSocket };
+        let http;
+        if (nativeDSH) {
+            const document = documents.get(entry.origin);
+            check(document?.request().redirectedFrom()?.url() === exchange.url(), 'Native root did not follow entry exchange');
+            status(document.status(), [200]);
+            check(await exchange.headerValue('location') === '/', 'Entry exchange did not redirect to the native root');
+            const nativeAssets = assets.filter(asset => asset.origin === entry.origin);
+            for (const type of ['script', 'stylesheet']) {
+                check(nativeAssets.some(asset => asset.type === type && asset.status === 200), 'Missing loaded native ' + type);
+            }
+            http = { access: 200, exchange: exchange.status(), document: document.status(), assets: nativeAssets.length };
+        }
+        return { workspaceId: workspace.workspaceId, operationPath, entry, socket, activeSocket, http };
     }
 
     async function deniedSocket(page, target) {
@@ -334,18 +387,40 @@ try {
     async function runA01() {
         let alice, bob, a, b;
         let aliceBinding, bobBinding;
-        await step('unadmitted account cannot enter or open', async () => {
-            const denied = await login('unadmitted', false);
-            await denied.context.close();
-            return { callbackStatus: denied.callbackStatus };
-        });
+        if (!nativeDSH) {
+            await step('unadmitted account cannot enter or open', async () => {
+                const denied = await login('unadmitted', false);
+                await denied.context.close();
+                return { callbackStatus: denied.callbackStatus };
+            });
+        }
         await step('two browser accounts open separate ready Workspaces', async () => {
             alice = await login('alice', true);
             bob = await login('bob', true);
             [a, b] = await Promise.all([openWorkspace(alice), openWorkspace(bob)]);
             check(a.workspaceId !== b.workspaceId && a.entry.origin !== b.entry.origin, 'Accounts share a Workspace or environment');
-            return { aliceMux: a.socket.status, bobMux: b.socket.status };
+            return { aliceMux: a.socket.status, bobMux: b.socket.status, ...(nativeDSH && { aliceHTTP: a.http, bobHTTP: b.http }) };
         });
+        if (nativeDSH) {
+            await step('two owners reopen already-ready native DSH from the portal', async () => {
+                async function reopen(account, original) {
+                    await account.page.close();
+                    account.page = await account.context.newPage();
+                    account.page.setDefaultTimeout(timeout);
+                    account.page.setDefaultNavigationTimeout(timeout);
+                    await account.page.goto(portal + '/');
+                    const summary = await ownerSummary(account.context);
+                    check(summary.environmentState === 'ready' && summary.workspaceId === original.workspaceId,
+                        'Owner Workspace is not already ready');
+                    const reopened = await openWorkspace(account);
+                    check(reopened.workspaceId === original.workspaceId && reopened.entry.origin === original.entry.origin,
+                        'Ready Workspace entry changed the owner binding');
+                    return reopened;
+                }
+                [a, b] = await Promise.all([reopen(alice, a), reopen(bob, b)]);
+                return { aliceMux: a.socket.status, bobMux: b.socket.status, aliceHTTP: a.http, bobHTTP: b.http };
+            });
+        }
         await step('two Workspaces have separate live PVCs, PVs and instances', async () => {
             [aliceBinding, bobBinding] = await Promise.all([a, b].map(({ workspaceId }) =>
                 observeBinding(config.bindingCommand, workspaceId, timeout)));
@@ -369,19 +444,41 @@ try {
             }
             await composer.click();
             await composer.pressSequentially(`Reply with exactly this plain text and no other text: ${marker}`);
+            const receivedBefore = socket.frames;
+            const sentBefore = socket.framesSent ?? 0;
             if (config.dsh.sendSelector) {
                 await page.locator(config.dsh.sendSelector).click();
             } else {
                 await composer.press('Enter');
             }
-            await page.locator(config.dsh.assistant).filter({ hasText: marker }).first().waitFor();
+            const reply = nativeDSH ? new RegExp(`^\\s*Fixture reply ${marker} is complete\\.\\s*$`) : marker;
+            await page.locator(config.dsh.assistant).filter({ hasText: reply }).first().waitFor();
+            if (nativeDSH) {
+                await page.getByRole('button', { name: 'Stop generating', exact: true }).waitFor({ state: 'hidden' });
+                const received = socket.frames - receivedBefore;
+                const sent = (socket.framesSent ?? 0) - sentBefore;
+                check(sent > 0 && received > 0 && !socket.closed, 'Conversation did not exchange frames on the upgraded socket');
+                return { sent, received, completeAssistantReply: true };
+            }
             check(socket.frames > 0 && !socket.closed, 'Native WebSocket did not carry traffic');
         }
         for (const [label, page, socket] of [['Alice', alice.page, a.socket], ['Bob', bob.page, b.socket]]) {
             await step(label + ' native DSH conversation returns assistant output', async () => {
-                await converse(page, socket);
-                return { muxFrames: socket.frames };
+                return await converse(page, socket) ?? { muxFrames: socket.frames };
             });
+        }
+        if (nativeDSH) {
+            await step('conversation preserves each authenticated Workspace binding', async () => {
+                for (const [account, opened, before] of [[alice, a, aliceBinding], [bob, b, bobBinding]]) {
+                    const summary = await ownerSummary(account.context);
+                    check(summary.workspaceId === opened.workspaceId && summary.environmentState === 'ready' &&
+                        environment(summary.appUrl).origin === opened.entry.origin, 'Conversation changed the member Workspace');
+                    const after = await observeBinding(config.bindingCommand, summary.workspaceId, timeout);
+                    check(bindingKeys.every(key => after[key] === before[key]), 'Conversation changed the runtime binding');
+                }
+                return { bindingsUnchanged: true };
+            });
+            return;
         }
         await step('cross-account access, operation, replay and WebSocket are rejected', async () => {
             const request = alice.context.request;
