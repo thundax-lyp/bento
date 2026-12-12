@@ -1,0 +1,59 @@
+# BEN-11-02 配对恢复和旧权限隔离
+
+适用 [BEN-11-02](../../10-requirements/BENTO-REQUIREMENTS.md#ben-11-生产运行与恢复) 和 [K8S-P08](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p08-备份配对还原和防止旧授权复活) 的隔离功能演练。按[开放条件](../../30-designs/BENTO-DESIGN.md#备份与恢复开放条件)执行。复现涉及销毁和数据替换，仅使用可处置的 Worker B 数据及账号。
+
+## 运行边界
+
+- 保留双 K3s 的 Kubernetes 对象和原 CSI UID。恢复 PostgreSQL 业务状态和 HostPath 原卷完整目录，包括 `/workspace/.dsh`。本机介质为权限受限的目录，可信签名密钥和封口记录在备份目录之外。平台 PostgreSQL 与沙盒存储独立于 MASTER 和其他 Worker。
+- 首次备份前安装只用于隔离演练的事务日志。撤权、成员退出、准入及角色、持久销毁状态与日志序号同事务提交。序号回滚无空洞。备份点和封口点检查捕获触发器，恢复时复核签名、源日志 ID、连续序号及与备份的对应关系。封口先切断旧平台数据库名，再生成独立签名日志及销毁回放记录。隔离假设为本机平台与存储管理员受信且独占操作。
+- 每次备份、封口、恢复及开放前均要求 Bento Server 副本数为 0。复核无沙盒写入端、PVC 消费者、取回 Job、VolumeAttachment 或旧 CSI 挂载。使用现有关闭记录、Kubernetes stop/release 标记及 PVC/PV/CSI 身份匹配原卷。平台有未决操作时拒绝。恢复卷到同一 CSI 句柄，验证目录树、文件摘要、所有权、权限及修改时间。
+- 恢复目标为新库 `bento_recovery`。清除登录会话、待完成 OIDC 尝试、环境入口及连接槽。恢复门禁仅允许已核对成员签发新会话，并暂停新分配。备份后的身份或授权变化保守隔离，匹配的退出及销毁记录按原操作恢复。已撤权和已销毁对象的归档不发布至在线路径。独立的 `open` 步骤再复核原卷和签名放行记录，随后将原 Bento Server 接到新库。打开后由现有 Workspace 重开流程分配下一代写入权。
+- 演练采用计划切换，源 PostgreSQL 需要存活到封口完成。若封口前丢失可信日志，保持全部入口关闭。目标环境的外部连续日志、核准故障域、备份留存与到期、跨集群重建、数据规模、频率及生产 RTO 4 小时、RPO 24 小时均待验证。
+
+## 复跑入口
+
+在 Worker B checkout 和专有双 K3s 中执行。准备本线测试账号、证书、Playwright 和 Chrome。使用候选提交构建 Bento Server，并从同一源码构建 [HostPath 销毁回执工具](../../../apps/bento-server/cmd/hostpath-destruction/main.go)，放入本线 sandbox 容器的 `/tmp/hostpath-destruction`。正常释放后，从本线平台集群将 `bento-platform` 中的 `deployment/bento-server` 缩容至 0，等待服务 Pod 消失后再运行 `init`。
+
+设 `$fixture` 为本机 Worker B 运行目录，`$run` 为新建且权限为 `0700` 的演练目录，`$trusted` 为其下与 `$run/backup` 平级的私有目录。以权限 `0600` 保存至少 32 字节的随机密钥 `$trusted/key`。使用 `$playwright` 指向 Playwright 的绝对模块路径。浏览器脚本产生的会话状态是测试私有数据。
+
+```sh
+node scripts/recovery/worker-b.mjs init "$run" "$trusted/key"
+# 恢复源 Bento Server 副本数为 1，并等待就绪。
+NODE_EXTRA_CA_CERTS="$fixture/ca.crt" node --env-file="$fixture/accounts.env" \
+  scripts/recovery/worker-b-browser.mjs prepare "$fixture" "$run/browser.json" "$playwright"
+# 缩至 0 并等待源 Bento Server Pod 消失。
+node scripts/recovery/worker-b.mjs backup "$run/backup" "$trusted/key"
+# 恢复源 Bento Server 副本数为 1，并等待就绪。
+NODE_EXTRA_CA_CERTS="$fixture/ca.crt" node --env-file="$fixture/accounts.env" \
+  scripts/recovery/worker-b-browser.mjs mutate "$fixture" "$run/browser.json" "$playwright"
+# 缩至 0 并等待源 Bento Server Pod 消失。
+node scripts/recovery/worker-b.mjs seal "$run/backup" "$trusted/key"
+node scripts/recovery/worker-b.mjs restore "$run/backup" "$trusted/key"
+node scripts/recovery/worker-b.mjs open "$run/backup" "$trusted/key"
+NODE_EXTRA_CA_CERTS="$fixture/ca.crt" node --env-file="$fixture/accounts.env" \
+  scripts/recovery/worker-b-browser.mjs verify "$fixture" "$run/browser.json" "$playwright"
+npm run check
+```
+
+`prepare` 为对照、撤权和销毁对象分别写入 PDF 与原生 DSH 主题标记，并走正常释放流程。`mutate` 使用正常退出和销毁入口，只为已核对的销毁实验卷切换 `Delete` 回收策略，并使用原 CSI 观察回执。运行 `verify` 前等待新 Bento Server Pod 就绪。正向恢复前可将对照 PDF 和 `.dsh` 移入隔离诊断目录，以确认读回确实来自备份。恢复失败时保持 Bento Server 为 0，保留失败证据。重新演练需全新的目标数据库及输出目录。
+
+## 2026-12-12 B 线实测
+
+服务基线为 `c9c4e090f27107a9a1de371fcc9d000525cecccd`（包含 #129）。Bento Server 镜像索引为 `sha256:1dd0ffaa46dff9b8746457f0738649023c3db16dc0067d31970c3ac9427702b4`。同线保留原生 DSH 0.2.2-rc.5 镜像 `sha256:031c006a6cdf634e9939ebe5efcf26b3b201f31e07769abcae06bfc74d06274d`。双 K3s v1.34.1+k3s1，Agent Sandbox 1.0.10，HostPath CSI 1.17.1，PostgreSQL 17.12，Keycloak 26.8.2，Chrome 158，Node 24.19.0。两个集群和数据库均为 B 线独立实例。
+
+| 断言                         | 实际观测                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 配对备份                     | 15:08:14.576（UTC+8）恢复点，平台归档 75,252 字节，Alice、Bob 与第三成员的原 CSI 卷 tar 分别为 64,000、27,648、14,336 字节。三者均经正常释放取得原写入权回收记录。                                                                                                                                                                                                                                                         |
+| 备份后撤权和销毁             | 第三成员与 Bob 经运营退出。Bob 的销毁原操作为 `eda03cec-b6a6-41f5-8676-5f0f442fbfce`，15:08:52.356 在线删除确认。使用 #129 同版本 HostPath 观察者发布实际 CSI 删除与分配释放回执。恢复后回读同一销毁操作及回执，原 PVC/PV 和后端目录仍缺失。                                                                                                                                                                               |
+| 覆盖与锁定                   | 封口时间 15:09:21.708，日志 ID `edd79f7a-fe24-4399-b954-ac34154ee90a`，签名范围为恢复点 1 之后至 16 共 15 条。移走可信记录、提供签名有效但缺一条记录的封口、改错对照 PVC 的归属标签，分别触发缺失、覆盖缺口和错绑拒绝。三次均回读 Bento Server 副本数为 0、目标库尚未创建、无开放凭据。                                                                                                                                    |
+| 运行实例、未决操作及原写入权 | 有真实运行的 Alice Sandbox 时，即使平台已下线，备份仍拒绝。原实例正常释放，读回操作 `6f70c37b-af84-40be-9860-f135c2f9fca7` 及原卷写入权回收时间。随后单独注入一条待执行的关闭记录，备份因 `close:1` 拒绝。移除测试记录后正常配对。                                                                                                                                                                                         |
+| 数据扰动与恢复               | 封口后禁止旧库连接，实际从对照卷移走原 PDF 和 `.dsh`。新库恢复后只有 Alice 进入允许集合。目录校验一度因 BusyBox tar 目录和符号链接时间戳差异阻断开放，补全时间戳还原后校验通过。开放凭据于 15:11:09.509 写出。                                                                                                                                                                                                             |
+| 原路径读回与权限             | 浏览器对恢复前的 3 个门户会话及 3 个环境凭据均得到 `401`，Bob 和第三成员重新经 OIDC 后仍无访问权限。Alice 用新会话打开原 Workspace `7ad00f18-db67-4e27-bfe0-372fe49fb952`，原 PVC/PV UID 为 `8bf7d765-379b-4703-bba7-ec6b89b828dc/e857ec53-0443-40f5-a2a9-25cdb7919f3f`。通过原生 DSH 从备份之前的原路径读取 337 字节，SHA-256 为 `64ba9509d8359fbe4f68bdf31fa46fc3ad9ff4e685de51f85e7313efdc7abfc2`，原主题配置标记一致。 |
+
+并行观察期间首个 B 线 DSH Pod 一度 `OOMKilled`。A 线退出后以串行 Workspace 操作完成后续演练。另有两次入口刚恢复时的短暂 `502`，等待 Bento 和 NGINX 路由就绪后浏览器断言通过。原始私有回执位于 B 线主机演练目录。上述时间线覆盖本机合成负载。演练结束后以 `release-restored` 正常释放对照沙盒，回读关闭操作 `0904ee85-788d-4a96-ae5f-ce3905902e1a` 和原写入权回收，并缩容平台。
+
+## 负向复跑
+
+- `active` 打开 Alice 的真实 Sandbox 后将 Bento Server 缩至 0，直接运行 `backup`，应得到存储未静默拒绝。恢复平台后运行浏览器 `release`。等待 Pod、附件和 CSI 挂载消失。
+- 平台下线且沙盒静默时，在源库为 Alice 的 Workspace 插入一条具有唯一测试 ID、默认 `accepted` 状态的 `workspace_close_operation`。确认 `backup` 返回未决操作，删除本次合成记录，再生成正式备份。
+- 封口后分别暂移私有可信记录，或复制可信记录并移去一条事件后用本次隔离密钥重新签名。运行 `restore` 确认保持锁定。还原原可信记录后，用 Kubernetes 临时改错对照 PVC 的 `bento-owner`，复验拒绝，再恢复原标签。每次检查无目标库、无 `release.json`、平台副本数为 0。
