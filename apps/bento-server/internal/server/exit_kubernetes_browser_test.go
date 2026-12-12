@@ -53,7 +53,20 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	issuer := admissionIssuer(t)
+	issuer, _ := unstartedAdmissionIssuer(t, nil)
+	if port := os.Getenv("BENTO_A03_ISSUER_PORT"); port != "" {
+		// An existing sample is bound to its original loopback issuer URL.
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := issuer.Listener.Close(); err != nil {
+			_ = listener.Close()
+			t.Fatal(err)
+		}
+		issuer.Listener = listener
+	}
+	issuer.Start()
 	defer issuer.Close()
 	server := httptest.NewUnstartedServer(nil)
 	defer server.Close()
@@ -68,14 +81,18 @@ func TestWorkspaceExitKubernetesBrowser(t *testing.T) {
 		subjects[account] = account
 		members[auth.Identity{Issuer: issuer.URL, Subject: account}] = "ben-a03-" + account
 	}
+	operations, _ := browserConfig["operationsExit"].(map[string]any)
+	retention := time.Hour
+	if retrieval, ok := operations["retrieval"].(map[string]any); ok && retrieval["verifyExpiry"] == true {
+		retention = 180 * time.Second
+	}
 	cfg := config.Config{
 		Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL, ClientID: "bento", ClientSecret: "test",
-		Members: members, Operators: map[string]bool{"ben-a03-operator": true}, Retention: time.Hour, Kubernetes: testKubernetesConfig(provider),
+		Members: members, Operators: map[string]bool{"ben-a03-operator": true}, Retention: retention, Kubernetes: testKubernetesConfig(provider),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	spaces := &workspace.Service{DB: db, Provider: provider, Template: provider.Template}
-	operations, _ := browserConfig["operationsExit"].(map[string]any)
 	if operations["destruction"] == true {
 		spaces.Destroyer = browserDestruction(t, provider)
 	}

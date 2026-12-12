@@ -193,7 +193,9 @@ async function readDestructionAudit(config, workspaceId, instanceId, pvcUid, pvU
         'requestId', r.request_id, 'confirmationId', d.confirmation_id, 'pvName', o.target->>'PVName',
         'requestedAt', r.created_at, 'confirmedAt', d.created_at, 'lockedAt', o.accepted_at,
         'writeReleaseConfirmedAt', c.write_release_confirmed_at,
-        'onlineDeletedAt', o.online_deleted_at, 'csi', o.storage_receipt, 'capacity', o.capacity_receipt)
+        'onlineDeletedAt', o.online_deleted_at, 'csi', o.storage_receipt, 'capacity', o.capacity_receipt,
+        'capacityCreditCount', (SELECT count(*) FROM workspace_destruction_operation credit
+            WHERE credit.capacity_receipt->>'Key' = o.capacity_receipt->>'Key'))
         FROM workspace_destruction_operation o
         JOIN workspace_destruction_confirmation d ON d.confirmation_id = o.confirmation_id
         JOIN workspace_destruction_request r ON r.request_id = d.request_id
@@ -218,7 +220,8 @@ async function readDestructionAudit(config, workspaceId, instanceId, pvcUid, pvU
     assert(row, 'Audit did not link destruction, member request, operator confirmation, exit and original storage');
     const proof = JSON.parse(row);
     assert(id.test(proof.pvName ?? '') && proof.csi?.EventID && proof.csi?.CompletedAt, 'Missing original CSI deletion receipt');
-    assert(proof.capacity?.Key === createHash('sha256').update(pvUid).digest('hex') &&
+    assert(proof.capacityCreditCount === 1 &&
+        proof.capacity?.Key === createHash('sha256').update(pvUid).digest('hex') &&
         proof.capacity.Basis === 'hostpath_allocation_released' &&
         proof.capacity.CSIEventID === proof.capacity.CSI?.EventID &&
         proof.capacity.CSI.OperationID === operationId && proof.capacity.CSI.PVUID === pvUid &&
