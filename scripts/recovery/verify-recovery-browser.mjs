@@ -21,7 +21,7 @@ const operator = managedMedia && process.env.BENTO_A01_OPERATOR_USER ? 'OPERATOR
 const issuer = `https://login.${domain}:${port}/realms/${worker}`;
 const [phase, fixture, statePath, playwright] = process.argv.slice(2);
 assert(['prepare', 'active', 'release', 'release-restored', 'mutate', 'verify', 'disposition'].includes(phase) && fixture && statePath && playwright,
-    'Usage: worker-b-browser.mjs prepare|active|release|release-restored|mutate|verify|disposition FIXTURE_DIR PRIVATE_STATE PLAYWRIGHT_MODULE');
+    'Usage: verify-recovery-browser.mjs prepare|active|release|release-restored|mutate|verify|disposition FIXTURE_DIR PRIVATE_STATE PLAYWRIGHT_MODULE');
 if (sourceLoss) {
     const [platform] = JSON.parse(execFileSync('docker',
         ['--context', dockerContext, 'inspect', worker + '-platform'], { encoding: 'utf8' }));
