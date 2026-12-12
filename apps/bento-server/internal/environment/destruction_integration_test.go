@@ -276,7 +276,11 @@ done`)
 		uid, nextPV, err := k.boundVolume(ctx, claim, owner)
 		return err == nil && uid+"/"+nextPV.Metadata.UID != o.Volume
 	})
-	reject(capacity, target)
+	if replay, err := capacity.Destroy(ctx, target); err != nil ||
+		replay.CapacityRecoveryKey != recovered.CapacityRecoveryKey ||
+		replay.StorageReceipt != recovered.StorageReceipt || submissions.Load() != 2 {
+		t.Fatalf("replacement prevented original receipt reconciliation or triggered a DELETE: %+v %v", replay, err)
+	}
 	if _, _, err := k.boundVolume(ctx, claim, owner); err != nil {
 		t.Fatal("same-name PVC was damaged:", err)
 	}

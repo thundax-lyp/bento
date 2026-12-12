@@ -161,7 +161,13 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 	}
 	if pvc != nil && (pvc.Metadata.UID != claimUID || pvc.Metadata.Labels["bento-owner"] != owner ||
 		pvc.Spec.VolumeName != target.PVName) {
-		return result, errors.New("original PVC identity changed")
+		if startedAt.IsZero() || pv != nil || pvc.Metadata.UID == claimUID ||
+			pvc.Spec.VolumeName == "" || pvc.Spec.VolumeName == target.PVName {
+			return result, errors.New("original PVC identity changed")
+		}
+		// The original submission was checkpointed and its PV is gone.
+		// Only observe the pinned backend volume. Never delete the new claim.
+		pvc = nil
 	}
 	if pv != nil {
 		ref := pv.Spec.ClaimRef
