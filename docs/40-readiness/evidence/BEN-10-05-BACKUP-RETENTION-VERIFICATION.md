@@ -36,3 +36,34 @@ C 线双 K3s v1.34.1+k3s1、HostPath CSI 1.17.1、PostgreSQL 17.12、Keycloak 26
 | 第二版本到期       | 恢复后的原操作先回到待确认，按清册重建投影后仍为 `retained`。长版本到期但尚未对账时再次回到待确认，15:35:26.233 回读 `expired_disposed` 及处置时间。两个目标归档均已缺失，两个回执保留，8 个对照归档的摘要未变。重投不改变回执或时间。换成有签名但关联其他操作的回执，或在版本目录放入未登记文件时，原操作回到待确认，恢复正确材料后回读原处置时间。 |
 
 C 线 `npm run check` 及真实 PostgreSQL 上的 `TestDestructionRequestHTTP` 通过。后者验证运营与授权申请人回读相同状态、期限到达后退回待确认，以及处置时间独立投影。
+
+## A 线 Linux 外部文件系统配置
+
+本轮介质范围为独立挂载的 ext4 或 XFS 文件系统。处置回执证明声明目录的归档及暂存目录项都已删除。该口径覆盖单个 Workspace 归档，对象存储版本、底层快照、镜像副本和物理擦除须单独建立覆盖清册和处置证据。以下配置适用于本线双 K3s、HostPath CSI 和计划内配对恢复。
+
+1. 单独部署 `bento-a-ben1005`，使用全新 PostgreSQL、Keycloak、K3s 数据及合成账号。桥接网段为 `198.19.253.0/28`，平台、沙盒、数据库容器名分别以 `-platform`、`-sandbox`、`-db` 结尾，使用同名网络和 `bento.run=bento-a-ben1005` 标签。沙盒节点为 `a-sandbox`。平台门户和 OIDC 使用 `bento-a-ben1005.test` 子域，回环端口为 18209。
+2. 在运营主机挂载独立文件系统，建一个空的私有清册子目录 `inventory`，权限为 `0700`。签名密钥放在另一设备的私有运营目录，权限为 `0600`，长度至少 32 字节。挂载路径、设备和根目录身份登记进签名清册。挂载丢失或被替换时，查验失败，处置无法确认为成功。重挂导致设备编号或目录身份变化时，保留现场并单独核对介质及清册，禁止重新登记旧数据或跳过校验。
+3. 从仓库根构建运营工具。在仅承载隔离夹具的 Docker 主机上绑定 Docker socket。该工具使用 Docker 执行权限访问原 K3s 和 PostgreSQL，因此由独占的受信运营方运行。
+
+```sh
+docker build -f deploy/kubernetes/recovery/Dockerfile -t bento-recovery-operator .
+recovery() {
+  docker run --rm --network none \
+    --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+    --mount "type=bind,source=$BENTO_EXT4_MOUNT,target=/media/bento" \
+    --mount "type=bind,source=$BENTO_TRUSTED_DIR,target=/trusted" \
+    bento-recovery-operator "$@"
+}
+recovery init /media/bento/inventory /trusted/key
+# 启动平台，运行浏览器 prepare，再缩容平台并等待 Bento Server Pod 消失。
+recovery backup /media/bento/inventory/short /trusted/key 300
+recovery backup /media/bento/inventory/long /trusted/key 1800
+# 启动平台，运行浏览器 mutate，记录原销毁操作 ID。
+recovery reconcile /media/bento/inventory /trusted/key "$operation"
+# 平台下线并静默后封口。短版本到期后先运行 reconcile。
+recovery seal /media/bento/inventory/long /trusted/key
+recovery restore /media/bento/inventory/long /trusted/key
+recovery open /media/bento/inventory/long /trusted/key
+```
+
+浏览器入口设置 `BENTO_RECOVERY_FIXTURE=a-retention`，沿用上文浏览器步骤及同版本 HostPath 销毁观察者。分别在初始待确认、两个版本保留、短版本到期及两个版本处置后查询原操作。提前取走目标归档，或在原归档已处置后暂移其签名回执，再重试对账，均应维持待确认。恢复应使用仍在保留期的长版本，核对新 OIDC 会话对销毁和撤权对象仍拒绝，对照 Workspace 从原路径读回 PDF 和配置。生产保留期限、容量、自动值守和目标环境验收独立确认。

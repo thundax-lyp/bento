@@ -104,6 +104,11 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     await media.reconcile(root, 'operation');
     assert.deepEqual(readFileSync(receipt), originalReceipt);
 
+    unlinkSync(receipt);
+    await assert.rejects(media.reconcile(root, 'operation'), /Final disposal receipt is missing/);
+    assert.equal(projection, undefined);
+    writeFileSync(receipt, originalReceipt, { mode: 0o600 });
+
     unlinkSync(retained);
     await assert.rejects(media.reconcile(root, 'operation'), /Archive is missing/);
     assert.equal(projection, undefined);
