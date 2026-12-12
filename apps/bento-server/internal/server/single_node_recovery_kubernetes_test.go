@@ -3,9 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -21,8 +18,6 @@ import (
 )
 
 const recoveryControl = "ben0604-control"
-const recoveryWriter = "ben0604-writer"
-const recoveryStorage = "ben0604-storage"
 const recoveryNamespace = "bento-sandbox"
 const recoveryReceipts = "bento-fence"
 
@@ -69,22 +64,14 @@ func TestNativeDSHSingleNodeRecovery(t *testing.T) {
 		Image: "bento-local-dsh:9f684b3", RuntimeClass: "ben0604-dsh", Port: 3000, AppDomain: domain,
 		PDFMaxBytes: 262144, PDFWorkspaceQuotaBytes: 1048576,
 	}
-	probe := provider.ConfigMapFenceProbe(recoveryReceipts)
-	provider.ProbeFence = func(ctx context.Context, target environment.FenceTarget) (environment.FenceEvidence, error) {
-		evidence, err := kube.observeFence(ctx, fault, target)
-		if err != nil {
-			return environment.FenceEvidence{}, err
-		}
-		if err := provider.PublishFenceEvidence(ctx, recoveryReceipts, evidence); err != nil {
-			return environment.FenceEvidence{}, err
-		}
-		evidence, err = probe(ctx, target)
-		if err == nil {
-			t.Logf("fence: operation=%s oldPod=%s volume=%s source=%s at=%s",
-				target.OperationID, target.Instance, target.VolumeHandle, evidence.Source, evidence.ObservedAt.Format(time.RFC3339Nano))
-		}
-		return evidence, err
+	if os.Getenv("BENTO_BEN0604_FENCE_BIN") == "" || os.Getenv("BENTO_BEN0604_FENCE_KUBECONFIG") == "" {
+		t.Fatal("configure the deployed Lima/Longhorn observer and its kubeconfig")
 	}
+	provider.Kubeconfig = os.Getenv("BENTO_BEN0604_PROVIDER_KUBECONFIG")
+	if provider.Kubeconfig == "" {
+		t.Fatal("configure the read-only receipt consumer kubeconfig")
+	}
+	provider.ProbeFence = provider.ConfigMapFenceProbe(recoveryReceipts)
 
 	issuer := admissionIssuer(t)
 	defer issuer.Close()
@@ -156,62 +143,4 @@ func (k recoveryKube) run(ctx context.Context, args ...string) (string, error) {
 func recoveryCommand(ctx context.Context, binary string, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, binary, args...).Output()
 	return strings.TrimSpace(string(out)), err
-}
-
-func (k recoveryKube) observeFence(ctx context.Context, fault string, target environment.FenceTarget) (environment.FenceEvidence, error) {
-	empty := environment.FenceEvidence{}
-	if target.Driver != "driver.longhorn.io" || target.Node != recoveryWriter {
-		return empty, errors.New("unexpected original driver or writer")
-	}
-	nodeUID, err := k.run(ctx, "get", "node", recoveryWriter, "-o", "jsonpath={.metadata.uid}")
-	if err != nil || nodeUID != target.NodeUID {
-		return empty, errors.New("original writer node identity changed")
-	}
-	source := "lima-cri/longhorn-v1"
-	if fault == "sandbox" {
-		status, err := recoveryCommand(ctx, "limactl", "list", recoveryWriter, "--format", "{{.Status}}")
-		if err != nil || status != "Stopped" {
-			return empty, errors.New("original VM power-off is unconfirmed")
-		}
-		source = "lima-poweroff/longhorn-v1"
-	} else {
-		running, err := recoveryCommand(ctx, "limactl", "shell", recoveryWriter, "--", "sudo", "k3s", "crictl",
-			"ps", "-q", "--label", "io.kubernetes.pod.uid="+target.Instance)
-		if err != nil || running != "" {
-			return empty, errors.New("original CRI container stop is unconfirmed")
-		}
-	}
-	_, pvUID, ok := strings.Cut(target.Volume, "/")
-	if !ok || pvUID == "" {
-		return empty, errors.New("missing bound PV UID")
-	}
-	pv, err := k.run(ctx, "get", "pv", target.VolumeHandle, "-o", "jsonpath={.metadata.uid}{\"/\"}{.spec.csi.volumeHandle}")
-	if err != nil || pv != pvUID+"/"+target.VolumeHandle {
-		return empty, errors.New("original Longhorn PV identity changed")
-	}
-	raw, err := k.run(ctx, "-n", "longhorn-system", "get", "volumes.longhorn.io", target.VolumeHandle, "-o", "json")
-	var volume struct {
-		Spec   struct{ NodeID string }
-		Status struct{ CurrentNodeID, State string }
-	}
-	if err != nil || json.Unmarshal([]byte(raw), &volume) != nil ||
-		volume.Spec.NodeID != "" || volume.Status.CurrentNodeID != "" || volume.Status.State != "detached" {
-		return empty, errors.New("Longhorn has not detached the original volume")
-	}
-	attachments, err := k.run(ctx, "get", "volumeattachments.storage.k8s.io", "-o",
-		fmt.Sprintf("jsonpath={.items[?(@.spec.source.persistentVolumeName==%q)].metadata.name}", target.VolumeHandle))
-	if err != nil || attachments != "" {
-		return empty, errors.New("original Kubernetes VolumeAttachment remains")
-	}
-	if fault == "storage" {
-		mount := "/var/lib/kubelet/pods/" + target.Instance + "/volumes/kubernetes.io~csi/" + target.VolumeHandle + "/mount"
-		state, err := recoveryCommand(ctx, "limactl", "shell", recoveryWriter, "--", "sudo", "sh", "-ec",
-			"if mountpoint -q -- \"$1\"; then echo mounted; else test ! -e \"$1\" && echo removed; fi", "sh", mount)
-		if err != nil || state != "removed" {
-			return empty, errors.New("original CSI mount removal is unconfirmed")
-		}
-	}
-	now := time.Now().UTC()
-	return environment.FenceEvidence{Target: target, RuntimeStopped: true, StorageFenced: true,
-		Source: source, ObservedAt: now, StorageObservedAt: now}, nil
 }

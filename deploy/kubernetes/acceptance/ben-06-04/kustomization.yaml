@@ -4,6 +4,7 @@ resources:
     - https://raw.githubusercontent.com/longhorn/longhorn/v1.13.0/deploy/longhorn.yaml
     - https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.10/sandbox.yaml
     - classes.yaml
+    - fence-observer.yaml
 patches:
     - target:
           kind: ConfigMap

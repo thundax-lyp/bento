@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 
 const fixtures = {
+    'a-retention': {
+        name: 'bento-a-ben1005', domain: 'bento-a-ben1005.test', port: 18209,
+        subnet: '198.19.253', sandboxNode: 'a-sandbox',
+        managedMedia: true, sourceLoss: false, externalMount: true,
+    },
     b: {
         name: 'bento-b-test', domain: 'bento-b.test', port: 18187,
         subnet: '198.19.248', sandboxNode: 'b-sandbox',
@@ -29,7 +34,8 @@ export function recoveryFixture(name = process.env.BENTO_RECOVERY_FIXTURE ?? 'b'
 }
 
 export function recoveryDockerContext(fixture, context = process.env.BENTO_RECOVERY_DOCKER_CONTEXT ?? 'desktop-linux') {
-    assert(context === 'desktop-linux' || (fixture.sourceLoss && context === fixture.name.replace(/-test$/, '-lima')),
+    assert(context === 'desktop-linux' || (fixture.externalMount && ['default', fixture.name + '-lima'].includes(context)) ||
+        (fixture.sourceLoss && context === fixture.name.replace(/-test$/, '-lima')),
         'Unexpected Docker context for recovery fixture');
     return context;
 }

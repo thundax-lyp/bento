@@ -1,0 +1,8 @@
+**
+!apps/
+!apps/bento-server/
+!apps/bento-server/go.mod
+!apps/bento-server/go.sum
+!apps/bento-server/**/*.go
+!apps/bento-server/internal/web/*.html
+!apps/bento-server/internal/auth/schema.sql

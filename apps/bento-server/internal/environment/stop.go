@@ -54,6 +54,7 @@ type FenceProbe func(context.Context, FenceTarget) (FenceEvidence, error)
 type stopCheckpoint struct {
 	Operation, Instance, Node, NodeUID, Driver, VolumeHandle string
 	RequestedAt                                              time.Time
+	LonghornTarget                                           *StopTarget `json:",omitempty"`
 }
 
 func (c stopCheckpoint) fence(target StopTarget) FenceTarget {
@@ -96,6 +97,7 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 		return StopPending, err
 	}
 	if checkpoint.Operation != target.OperationID || checkpoint.Instance != target.Instance ||
+		(checkpoint.LonghornTarget != nil && *checkpoint.LonghornTarget != target) ||
 		checkpoint.Driver != pv.Spec.CSI.Driver || checkpoint.VolumeHandle != pv.Spec.CSI.VolumeHandle ||
 		checkpoint.Node == "" || checkpoint.NodeUID == "" || checkpoint.RequestedAt.IsZero() {
 		return StopPending, errors.New("stop checkpoint does not match the original execution and volume")
@@ -184,10 +186,14 @@ func (k Kubernetes) suspend(ctx context.Context, target StopTarget, claim, name 
 	if node.Metadata.UID == "" || node.Metadata.DeletionTimestamp != nil {
 		return errors.New("original writer node identity is unavailable")
 	}
-	checkpoint, err := json.Marshal(stopCheckpoint{
-		target.OperationID, target.Instance, pod.Spec.NodeName, node.Metadata.UID,
-		pv.Spec.CSI.Driver, pv.Spec.CSI.VolumeHandle, time.Now().UTC(),
-	})
+	checkpointState := stopCheckpoint{
+		Operation: target.OperationID, Instance: target.Instance, Node: pod.Spec.NodeName, NodeUID: node.Metadata.UID,
+		Driver: pv.Spec.CSI.Driver, VolumeHandle: pv.Spec.CSI.VolumeHandle, RequestedAt: time.Now().UTC(),
+	}
+	if checkpointState.Driver == longhornDriver {
+		checkpointState.LonghornTarget = &target
+	}
+	checkpoint, err := json.Marshal(checkpointState)
 	if err != nil {
 		return err
 	}

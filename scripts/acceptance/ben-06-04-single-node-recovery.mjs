@@ -212,27 +212,79 @@ try {
 
     stage = 'confirm writer release before reopening';
     const stopPath = await stop();
-    if (fault === 'sandbox') {
-        const pending = await waitFor(async () => {
-            const result = await operation(stopPath);
-            return result.status === 'pending_confirmation' && result;
-        }, 'lost writer stop did not remain pending');
-        await waitFor(() => {
-            const sandbox = get('sandbox', initial.pod);
-            const checkpoint = JSON.parse(sandbox.metadata.annotations?.['bento.so/stop'] ?? '{}');
-            return checkpoint.Operation === pending.operationId && checkpoint.Instance === initial.podUid &&
-                checkpoint.VolumeHandle === initial.handle;
-        }, 'original stop checkpoint was not recorded');
-        const denied = await browserRequest(page, workspacePath + '/open', {
-            method: 'POST', headers: { 'Idempotency-Key': randomUUID() },
+    const pending = await waitFor(async () => {
+        const result = await operation(stopPath);
+        return result.status === 'pending_confirmation' && result;
+    }, 'writer stop did not remain pending without a receipt');
+    const checkpoint = await waitFor(() => {
+        const sandbox = get('sandbox', initial.pod);
+        const recorded = JSON.parse(sandbox.metadata.annotations?.['bento.so/stop'] ?? '{}');
+        return recorded.Operation === pending.operationId && recorded.Instance === initial.podUid &&
+            recorded.VolumeHandle === initial.handle && recorded;
+    }, 'original stop checkpoint was not recorded');
+    const denied = await browserRequest(page, workspacePath + '/open', {
+        method: 'POST', headers: { 'Idempotency-Key': randomUUID() },
+    });
+    assert.equal(denied.status, 409);
+    assert.ok(get('pods').items.every(pod => pod.metadata.uid === initial.podUid));
+    assert.equal(vmStatus(failedNode), 'Stopped');
+    console.log(JSON.stringify({ stage: 'reopen blocked without receipt', operationId: pending.operationId, at: Date.now() }));
+    stage = 'run deployed fence observer';
+    function publishFence(operation, holdPowerOff) {
+        return execFileSync(process.env.BENTO_BEN0604_FENCE_BIN, [
+            '-sandbox', initial.pod, '-operation', operation, '-control', 'ben0604-control', '-writer', writer,
+            ...(holdPowerOff ? ['-power-off-held'] : []),
+        ], {
+            encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'],
+            env: {
+                ...process.env,
+                BENTO_KUBECONFIG: process.env.BENTO_BEN0604_FENCE_KUBECONFIG,
+                BENTO_KUBE_CONTEXT: 'default',
+                BENTO_KUBE_NAMESPACE: namespace,
+                BENTO_FENCE_EVIDENCE_NAMESPACE: 'bento-fence',
+            },
         });
-        assert.equal(denied.status, 409);
-        assert.deepEqual(get('pods').items.map(pod => pod.metadata.uid), [initial.podUid]);
-        assert.equal(vmStatus(writer), 'Stopped');
-        // Kubernetes may remove the old Pod and VolumeAttachment only after power-off.
-        kube('taint', 'node', writer, 'node.kubernetes.io/out-of-service=nodeshutdown:NoExecute');
-        console.log(JSON.stringify({ stage: 'reopen blocked before detach', operationId: pending.operationId, at: Date.now() }));
     }
+    assert.throws(() => publishFence(randomUUID(), fault === 'sandbox'),
+        error => error.stderr?.includes('original Longhorn stop checkpoint is unconfirmed'));
+    if (fault === 'storage') {
+        assert.throws(() => publishFence(pending.operationId, true),
+            error => error.stderr?.includes('original VM power-off is unconfirmed'));
+    }
+    let lastFenceError;
+    try {
+        await waitFor(() => {
+            try {
+                publishFence(pending.operationId, fault === 'sandbox');
+                return true;
+            } catch (error) {
+                lastFenceError = error.stderr?.trim();
+                return false;
+            }
+        }, 'observer did not publish a receipt', 180_000);
+    } catch (error) {
+        console.error(lastFenceError);
+        throw error;
+    }
+    const receipts = get('configmaps', '-n', 'bento-fence').items
+        .filter(configmap => configmap.data?.evidence)
+        .map(configmap => JSON.parse(configmap.data.evidence))
+        .filter(evidence => evidence.Target.OperationID === pending.operationId);
+    assert.equal(receipts.length, 1);
+    const [evidence] = receipts;
+    assert.equal(evidence.Target.Node, initial.node);
+    assert.equal(evidence.Target.NodeUID, get('node', initial.node).metadata.uid);
+    assert.equal(evidence.Target.Instance, initial.podUid);
+    assert.equal(evidence.Target.Volume, initial.claimUid + '/' + initial.volumeUid);
+    assert.equal(evidence.Target.VolumeHandle, initial.handle);
+    assert.equal(evidence.Target.Driver, 'driver.longhorn.io');
+    assert.equal(evidence.Target.BindingVersion, checkpoint.LonghornTarget.BindingVersion);
+    assert.equal(evidence.Target.RequestedAt, checkpoint.RequestedAt);
+    assert.equal(evidence.RuntimeStopped, true);
+    assert.equal(evidence.StorageFenced, true);
+    assert.equal(evidence.Source, fault === 'sandbox' ? 'lima-poweroff/longhorn-v1' : 'lima-cri/longhorn-v1');
+    console.log(JSON.stringify({ stage, operationId: pending.operationId, source: evidence.Source,
+        oldNodeUid: evidence.Target.NodeUID, oldBinding: evidence.Target.BindingVersion, at: evidence.ObservedAt }));
     const released = await waitFor(async () => {
         const result = await operation(stopPath);
         return result.status === 'succeeded' && result;

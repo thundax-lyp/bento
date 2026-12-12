@@ -112,7 +112,9 @@ func (s Service) advanceDestruction(ctx context.Context) error {
 	_, err = tx.ExecContext(ctx, `UPDATE workspace_destruction_operation
  SET online_deleted_at = CASE WHEN $2 THEN COALESCE(online_deleted_at, clock_timestamp()) ELSE online_deleted_at END,
  storage_receipt = COALESCE(storage_receipt, $3::jsonb),
- capacity_receipt = COALESCE(capacity_receipt, $4::jsonb) WHERE operation_id = $1`,
+ capacity_receipt = CASE WHEN storage_receipt IS NULL OR storage_receipt = $3::jsonb
+   THEN COALESCE(capacity_receipt, $4::jsonb) ELSE capacity_receipt END
+ WHERE operation_id = $1`,
 		id, result.OnlineDeletion == environment.DestructionConfirmed, receipt, capacity)
 	if err != nil {
 		return err
