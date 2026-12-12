@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+
+const fixtures = {
+    b: {
+        name: 'bento-b-test', domain: 'bento-b.test', port: 18187,
+        subnet: '198.19.248', sandboxNode: 'b-sandbox',
+        managedMedia: false, sourceLoss: false,
+    },
+    c: {
+        name: 'bento-c-test', domain: 'bento-c.test', port: 18188,
+        subnet: '198.19.249', sandboxNode: 'c-sandbox',
+        managedMedia: true, sourceLoss: false,
+    },
+    'b-loss': {
+        name: 'bento-b-p08-test', domain: 'bento-b-p08.test', port: 18207,
+        subnet: '198.19.251', sandboxNode: 'b-p08-sandbox',
+        managedMedia: true, sourceLoss: true,
+    },
+};
+
+export function recoveryFixture(name = process.env.BENTO_RECOVERY_FIXTURE ?? 'b') {
+    assert(Object.hasOwn(fixtures, name), 'Unknown recovery fixture');
+    return Object.freeze(fixtures[name]);
+}

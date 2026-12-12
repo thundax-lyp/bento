@@ -74,12 +74,13 @@ npm run check
 
 ### 双 K3s 接入
 
-Worker B 恢复入口支持 `arm-external`、`capture-external` 和 `seal-external`，沿用原有 `restore` 和 `open`。这三个动作使用同一份配对备份和可信密钥。按最新受控介质方式运行时设置 `BENTO_RECOVERY_FIXTURE=c`，遵循 [C 线介质复跑顺序](BEN-10-05-BACKUP-RETENTION-VERIFICATION.md#复跑顺序)，以一个登记版本完成源库丢失试验。
+Worker B 恢复入口支持 `arm-external`、`capture-external` 和 `seal-external`，沿用原有 `restore` 和 `open`。这三个动作使用同一份配对备份和可信密钥。源库丢失演练固定使用 `BENTO_RECOVERY_FIXTURE=b-loss`。沿用 [C 线介质复跑顺序](BEN-10-05-BACKUP-RETENTION-VERIFICATION.md#复跑顺序)的受控备份与回执约定，以一个登记版本完成源库丢失试验。
 
-1. 在隔离桥接网络增加 PostgreSQL 17 独立容器，名称为相应夹具名加 `-recovery-ledger`，标记 `bento.run=<夹具名>` 及 `bento.recovery=external-ledger`。其独占数据卷与源库、目标库、CSI 和配对介质区分。按上节安装独立库及源端服务文件。运营连接使用容器内 `postgres` 的本地套接字。
-2. 平台停写后执行 `backup PAIR KEY RETENTION_SECONDS`，再执行 `arm-external PAIR KEY`。从浏览器完成备份后变更，关停平台，再执行 `capture-external PAIR KEY`。若演练选用已到期归档，源库仍可访问时先用 `reconcile` 取得原操作绑定的签名处置回执。
-3. 使用新目标 PostgreSQL 提供夹具数据库服务，原地址只暴露全新实例。复核旧源实例和数据卷已移除、源库与计划切换保留库均不存在。执行 `seal-external PAIR KEY` 只访问独立记录及目标侧门禁。该动作将签名切换凭据写入已登记版本的可信证据目录。
-4. 用 `restore PAIR KEY` 回放，再用 `open PAIR KEY` 复核清册与处置回执、控制面、原绑定及卷读回。使用浏览器的 `verify` 和 `disposition` 核对原操作和对照文件。缺可信凭据或回执时，保持 Bento Server 为 0。
+1. 创建 B 专用桥接网络 `bento-b-p08-test`（`198.19.251.0/28`），网络和容器使用 `bento.run=bento-b-p08-test` 标签。平台、沙盒、数据库、Keycloak、独立 PostgreSQL 17 的容器名分别以 `-platform`、`-sandbox`、`-db`、`-keycloak`、`-recovery-ledger` 结尾，固定地址末位分别为 2–6。平台 HTTP 入口绑定 `127.0.0.1:18207` 转发至容器 `30443/tcp`，域名使用 `bento-b-p08.test` 的隔离测试子域，沙盒节点名为 `b-p08-sandbox`。禁止复用 B 计划切换夹具、C 夹具或其数据。
+2. 专用 Docker 卷以 `bento-b-p08-test-` 开头。两个 K3s 的 `/var/lib/rancher/k3s` 分别使用 `platform`、`sandbox` 后缀，`/var/lib/kubelet` 使用对应的 `platform-kubelet`、`sandbox-kubelet`。Keycloak 数据卷用 `keycloak`。源数据库、目标数据库、独立数据库分别用 `source`、`target`、`ledger`，后者容器另标记 `bento.recovery=external-ledger`。按上节安装独立库及源端服务文件。运营连接使用容器内 `postgres` 的本地套接字。
+3. 平台停写后执行 `backup PAIR KEY RETENTION_SECONDS`，再执行 `arm-external PAIR KEY`。从浏览器完成备份后变更，关停平台，再执行 `capture-external PAIR KEY`。若演练选用已到期归档，源库仍可访问时先用 `reconcile` 取得原操作绑定的签名处置回执。
+4. 使用新目标 PostgreSQL 提供夹具数据库服务，原地址只暴露全新实例。复核旧源实例和数据卷已移除、源库与计划切换保留库均不存在。执行 `seal-external PAIR KEY` 只访问独立记录及目标侧门禁。该动作将签名切换凭据写入已登记版本的可信证据目录。
+5. 用 `restore PAIR KEY` 回放，再用 `open PAIR KEY` 复核清册与处置回执、控制面、原绑定及卷读回。使用浏览器的 `verify` 和 `disposition` 核对原操作和对照文件。缺可信凭据或回执时，保持 Bento Server 为 0。
 
 ### PostgreSQL 17 独立介质演练
 

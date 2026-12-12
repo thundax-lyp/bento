@@ -1,15 +1,15 @@
-// BEN-11-02 acceptance utility. It only operates on the explicitly named Worker B or C fixture.
+// BEN-11-02 acceptance utility for the registered isolated recovery fixtures.
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readFileSync, readSync, closeSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { captureCommitted, freezeExternalRecord, initializeLedger } from './external-record.mjs';
+import { recoveryFixture } from './fixtures.mjs';
 import { retentionMedia } from './retention.mjs';
 import { pipeline } from 'node:stream/promises';
 
-const workerC = process.env.BENTO_RECOVERY_FIXTURE === 'c';
-const worker = workerC ? 'bento-c-test' : 'bento-b-test';
+const { name: worker, subnet, sandboxNode, managedMedia, sourceLoss, port } = recoveryFixture();
 const sourceDb = 'bento';
 const fencedDb = 'bento_recovery_source';
 const targetDb = 'bento_recovery';
@@ -60,6 +60,7 @@ function externalLedger() {
     assert(state.State.Running && state.Config.Labels['bento.run'] === worker &&
         state.Config.Labels['bento.recovery'] === 'external-ledger' &&
         Object.keys(state.NetworkSettings.Networks).join() === worker, 'Unexpected independent ledger fixture');
+    checkMountedVolume(state, 'recovery-ledger', 6, '/var/lib/postgresql/data', 'ledger');
     return sql => run(['exec', '-i', '-u', 'postgres', name, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
         '-U', 'postgres', '-d', 'postgres'], sql);
 }
@@ -72,11 +73,42 @@ function resources(cluster, ...args) {
     return JSON.parse(kube(cluster, 'get', ...args, '-o', 'json'));
 }
 
+function checkMountedVolume(state, role, address, destination, volume) {
+    assert(state.NetworkSettings.Networks[worker].IPAddress === subnet + '.' + address &&
+        state.Mounts.some(mount => mount.Type === 'volume' && mount.Destination === destination &&
+            mount.Name === worker + '-' + volume), `Unexpected ${role} endpoint or data volume`);
+}
+
 function fixture() {
-    for (const role of ['db', 'sandbox', 'platform']) {
+    const targetSide = ['seal-external', 'restore', 'open'].includes(action);
+    const roles = sourceLoss ? ['db', 'sandbox', 'platform', 'keycloak'] : ['db', 'sandbox', 'platform'];
+    if (sourceLoss) {
+        const network = JSON.parse(run(['network', 'inspect', worker]))[0];
+        assert(network.Labels['bento.run'] === worker &&
+            network.IPAM.Config.some(config => config.Subnet === subnet + '.0/28'),
+        'Unexpected source-loss fixture network');
+    }
+    for (const role of roles) {
         const state = JSON.parse(run(['inspect', worker + '-' + role]))[0];
         assert(state.State.Running && state.Config.Labels['bento.run'] === worker &&
             Object.keys(state.NetworkSettings.Networks).join() === worker, `Unexpected recovery fixture ${role}`);
+        if (!sourceLoss) continue;
+        if (role === 'db') {
+            const targetMounted = state.Mounts.some(mount => mount.Name === worker + '-target');
+            const volume = targetSide || (action === 'reconcile' && targetMounted) ? 'target' : 'source';
+            checkMountedVolume(state, role, 4, '/var/lib/postgresql/data', volume);
+        } else if (role === 'keycloak') {
+            checkMountedVolume(state, role, 5, '/opt/keycloak/data/h2', 'keycloak');
+        } else {
+            const address = role === 'platform' ? 2 : 3;
+            checkMountedVolume(state, role, address, '/var/lib/rancher/k3s', role);
+            checkMountedVolume(state, role, address, '/var/lib/kubelet', role + '-kubelet');
+            if (role === 'platform') {
+                const ingress = state.HostConfig.PortBindings['30443/tcp'] ?? [];
+                assert(ingress.length === 1 && ingress[0].HostIp === '127.0.0.1' &&
+                    ingress[0].HostPort === String(port), 'Unexpected source-loss fixture ingress');
+            }
+        }
     }
 }
 
@@ -138,7 +170,7 @@ function volumeIdentity(row) {
     const annotations = sandbox.metadata.annotations;
     const stopped = JSON.parse(annotations['bento.so/stop']);
     const version = [sandbox.metadata.uid, annotations['bento.so/reopen']].filter(Boolean).join('/');
-    const node = resources('sandbox', 'node', workerC ? 'c-sandbox' : 'b-sandbox');
+    const node = resources('sandbox', 'node', sandboxNode);
     assert(row.released && !row.closing && !row.binding_mismatch_at && row.release_operation &&
         [pvc, pv, sandbox, node].every(resource => !resource.metadata.deletionTimestamp) &&
         pvc.status.phase === 'Bound' && pv.status.phase === 'Bound' &&
@@ -193,7 +225,7 @@ function cursor(db) {
 }
 
 const dump = ['exec', worker + '-db', 'pg_dump', '-U', 'bento', '-Fc', '--no-owner',
-    '--exclude-schema=bento_recovery', ...(workerC ? ['--exclude-table-data=workspace_destruction_backup'] : []), sourceDb];
+    '--exclude-schema=bento_recovery', ...(managedMedia ? ['--exclude-table-data=workspace_destruction_backup'] : []), sourceDb];
 
 async function dumpWithoutStaging(directory) {
     const client = spawn('docker', [...docker, 'exec', '-i', worker + '-db', 'psql',
@@ -237,7 +269,7 @@ async function backup(directory, key) {
     const environment = authority();
     const bindings = photograph(sourceDb);
     const archives = [];
-    if (workerC) await dumpWithoutStaging(directory);
+    if (managedMedia) await dumpWithoutStaging(directory);
     else await stream(dump, null, join(directory, 'platform.dump'));
     for (const row of bindings) {
         if (row.destroyed) continue;
@@ -432,7 +464,7 @@ const cutoverName = 'worker-b-cutover.json';
 function seal(directory, key, sealPath) {
     platformOffline();
     noWriters();
-    const alreadyFenced = workerC && hasDatabase(fencedDb);
+    const alreadyFenced = managedMedia && hasDatabase(fencedDb);
     if (alreadyFenced) requireFencedSource();
     else freezeOldDatabase();
     const manifest = readSigned(join(directory, 'manifest.json'), key);
@@ -631,7 +663,7 @@ async function open(directory, key, sealPath, media) {
     }
     const secret = resources('platform', 'secret', 'bento-server-secrets', '-n', 'bento-platform');
     const connection = new URL(Buffer.from(secret.data.BENTO_DATABASE_URL, 'base64').toString('utf8'));
-    assert(connection.hostname === (workerC ? '198.19.249.4' : '198.19.248.4') && ['/bento', '/bento_recovery'].includes(connection.pathname),
+    assert(connection.hostname === subnet + '.4' && ['/bento', '/bento_recovery'].includes(connection.pathname),
         'Unexpected recovery database endpoint');
     connection.pathname = '/' + targetDb;
     secret.data.BENTO_DATABASE_URL = Buffer.from(connection.toString()).toString('base64');
@@ -641,10 +673,9 @@ async function open(directory, key, sealPath, media) {
 }
 
 try {
-    assert([undefined, 'b', 'c'].includes(process.env.BENTO_RECOVERY_FIXTURE), 'Unknown recovery fixture');
     const externalActions = ['arm-external', 'capture-external', 'seal-external'];
-    const actions = ['init', 'backup', 'seal', 'restore', 'open', ...externalActions];
-    if (workerC) actions.push('reconcile');
+    const actions = ['init', 'backup', 'restore', 'open', ...(sourceLoss ? externalActions : ['seal'])];
+    if (managedMedia) actions.push('reconcile');
     assert(suppliedDirectory && suppliedKey && actions.includes(action),
         'Usage: node scripts/recovery/worker-b.mjs init|backup|seal|restore|open|reconcile|arm-external|capture-external|seal-external DIRECTORY TRUSTED_KEY_FILE [RETENTION_SECONDS|OPERATION_ID]');
     const path = resolve(suppliedDirectory);
@@ -657,11 +688,11 @@ try {
     const key = readFileSync(keyPath);
     assert(key.length >= 32, 'Trusted key must contain at least 32 bytes');
     fixture();
-    const media = workerC ? retentionMedia({
+    const media = managedMedia ? retentionMedia({
         key, evidence: dirname(keyPath), worker, sign, readSigned, writeSigned, hashFile, assert, literal,
         postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction,
     }) : undefined;
-    const sealPath = workerC ? (['seal', 'seal-external', 'restore', 'open'].includes(action) ? media.sealPath(directory) : undefined) :
+    const sealPath = managedMedia ? (['seal', 'seal-external', 'restore', 'open'].includes(action) ? media.sealPath(directory) : undefined) :
         join(dirname(keyPath), cutoverName);
     if (action === 'init') {
         platformOffline();

@@ -1,4 +1,4 @@
-// Browser checks for the Worker B recovery rehearsal. State contains only
+// Browser checks for the isolated recovery rehearsals. State contains only
 // isolated test credentials and must stay outside the checkout.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -11,19 +11,24 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
+import { recoveryFixture } from './fixtures.mjs';
 import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from '../acceptance/ben-a03-destruction.mjs';
 
-assert([undefined, 'b', 'c'].includes(process.env.BENTO_RECOVERY_FIXTURE), 'Unknown recovery fixture');
-const workerC = process.env.BENTO_RECOVERY_FIXTURE === 'c';
-const line = workerC ? 'c' : 'b';
-const port = workerC ? 18188 : 18187;
-const domain = `bento-${line}.test`;
-const worker = `bento-${line}-test`;
-const operator = workerC && process.env.BENTO_A01_OPERATOR_USER ? 'OPERATOR' : 'ALICE';
+const { name: worker, domain, port, managedMedia, sourceLoss } = recoveryFixture();
+const operator = managedMedia && process.env.BENTO_A01_OPERATOR_USER ? 'OPERATOR' : 'ALICE';
 const issuer = `https://login.${domain}:${port}/realms/${worker}`;
 const [phase, fixture, statePath, playwright] = process.argv.slice(2);
 assert(['prepare', 'active', 'release', 'release-restored', 'mutate', 'verify', 'disposition'].includes(phase) && fixture && statePath && playwright,
     'Usage: worker-b-browser.mjs prepare|active|release|release-restored|mutate|verify|disposition FIXTURE_DIR PRIVATE_STATE PLAYWRIGHT_MODULE');
+if (sourceLoss) {
+    const [platform] = JSON.parse(execFileSync('docker',
+        ['--context', 'desktop-linux', 'inspect', worker + '-platform'], { encoding: 'utf8' }));
+    const ingress = platform.HostConfig.PortBindings['30443/tcp'] ?? [];
+    assert(platform.State.Running && platform.Config.Labels['bento.run'] === worker &&
+        Object.keys(platform.NetworkSettings.Networks).join() === worker &&
+        ingress.length === 1 && ingress[0].HostIp === '127.0.0.1' && ingress[0].HostPort === String(port),
+    'Unexpected source-loss browser fixture');
+}
 const { chromium } = await import(pathToFileURL(playwright).href);
 const portal = `https://portal.${domain}:${port}`;
 const timeout = 120_000;
@@ -203,7 +208,7 @@ async function rpc(account, origin, method, args) {
 
 async function prepare() {
     const admin = await login(operator);
-    if (workerC && operator === 'OPERATOR') {
+    if (managedMedia && operator === 'OPERATOR') {
         for (const label of ['ALICE', 'BOB']) {
             await post(admin, '/api/v1/ops/members', {
                 issuer, subject: process.env['BENTO_P08_' + label + '_SUBJECT'], reason: 'P08 synthetic Workspace',
