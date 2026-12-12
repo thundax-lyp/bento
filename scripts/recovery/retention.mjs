@@ -95,6 +95,9 @@ export function retentionMedia({
         const manifest = read(join(directory, 'manifest.json'));
         assert(manifest.worker === worker && sign(manifest, key) === entry.digest, 'Backup manifest differs from inventory');
         verifyAuthority(manifest);
+        const allowed = new Set(['manifest.json', 'platform.dump', 'release.json',
+            ...manifest.archives.map(({ identity }) => identity.handle + '.tar')]);
+        assert(readdirSync(directory).every(file => allowed.has(file)), 'Backup contains an unregistered file');
         return { name, entry, manifest, directory };
     }
     function sealPath(directory) {
@@ -198,19 +201,19 @@ export function retentionMedia({
                 target.push(await inspectArchive(state, pair, archive));
             }
             assert(target.length > 0, 'No matching managed archive is known');
-            const now = date(postgres(db, 'SELECT clock_timestamp()'));
             for (const item of target) {
                 if (item.receipt) {
                     assert(item.receipt.operation === operation, 'Archive already bound to another destruction');
-                    continue;
+                } else if (exists(item.intent)) {
+                    assert(sign(read(item.intent), key) === sign({ operation, binding: item.binding }, key),
+                        'Conflicting disposal intent');
                 }
-                if (item.binding.retainUntil > now) continue;
+            }
+            const now = date(postgres(db, 'SELECT clock_timestamp()'));
+            for (const item of target) {
+                if (item.receipt || item.binding.retainUntil > now) continue;
                 const intent = { operation, binding: item.binding };
-                if (exists(item.intent)) {
-                    assert(sign(read(item.intent), key) === sign(intent, key), 'Conflicting disposal intent');
-                } else {
-                    write(item.intent, intent);
-                }
+                if (!exists(item.intent)) write(item.intent, intent);
                 unlinkSync(item.path);
                 flush(dirname(item.path));
                 assert(!exists(item.path), 'Archive disposal could not be read back');
