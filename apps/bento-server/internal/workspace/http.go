@@ -12,15 +12,16 @@ import (
 )
 
 type summary struct {
-	WorkspaceID      string                         `json:"workspaceId,omitempty"`
-	WorkspaceState   string                         `json:"workspaceState"`
-	EnvironmentState string                         `json:"environmentState"`
-	AppURL           string                         `json:"appUrl,omitempty"`
-	FailureStage     environment.PreparationFailure `json:"failureStage,omitempty"`
-	CloseOperationID string                         `json:"closeOperationId,omitempty"`
-	CloseKind        string                         `json:"closeKind,omitempty"`
-	PreparationPhase string                         `json:"preparationPhase,omitempty"`
-	OpenOperationID  string                         `json:"openOperationId,omitempty"`
+	CloseCapabilities *environment.CloseCapabilities `json:"closeCapabilities,omitempty"`
+	WorkspaceID       string                         `json:"workspaceId,omitempty"`
+	WorkspaceState    string                         `json:"workspaceState"`
+	EnvironmentState  string                         `json:"environmentState"`
+	AppURL            string                         `json:"appUrl,omitempty"`
+	FailureStage      environment.PreparationFailure `json:"failureStage,omitempty"`
+	CloseOperationID  string                         `json:"closeOperationId,omitempty"`
+	CloseKind         string                         `json:"closeKind,omitempty"`
+	PreparationPhase  string                         `json:"preparationPhase,omitempty"`
+	OpenOperationID   string                         `json:"openOperationId,omitempty"`
 }
 
 // Register installs the Workspace routes using a validated server-side session.
@@ -135,7 +136,7 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 				// Retry the original allocation after delayed binding or a lost Ensure.
 				stage = s.ensureInitial(ctx, r.Allocation)
 			}
-			state := summary{WorkspaceID: r.WorkspaceID, WorkspaceState: "initializing", EnvironmentState: "provisioning", CloseKind: r.closeKind}
+			state := summary{CloseCapabilities: s.closeCapabilities(), WorkspaceID: r.WorkspaceID, WorkspaceState: "initializing", EnvironmentState: "provisioning", CloseKind: r.closeKind}
 			if initializing {
 				state.OpenOperationID = r.operationID
 				if stage != "" {
@@ -182,7 +183,7 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			state := summary{WorkspaceState: "uninitialized", EnvironmentState: "absent"}
+			state := summary{CloseCapabilities: s.closeCapabilities(), WorkspaceState: "uninitialized", EnvironmentState: "absent"}
 			if !enabled {
 				state.EnvironmentState = "allocation_paused"
 			}

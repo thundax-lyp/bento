@@ -8,9 +8,20 @@ import (
 	"strings"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 )
 
 var errClosingConflict = errors.New("workspace has a conflicting close operation")
+
+var errCloseUnsupported = errors.New("provider does not support this close operation")
+
+func (s Service) closeCapabilities() *environment.CloseCapabilities {
+	if provider, ok := s.Provider.(environment.CloseCapabilityProvider); ok {
+		capabilities := provider.CloseCapabilities()
+		return &capabilities
+	}
+	return nil
+}
 
 type operation struct {
 	ID     string `json:"operationId"`
@@ -43,6 +54,8 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (opera
 		}
 	case !missing(err):
 		return op, err
+	case !s.supportsClose(kind):
+		return op, errCloseUnsupported
 	case closing:
 		return op, errClosingConflict
 	default:
@@ -77,6 +90,13 @@ func (s Service) close(ctx context.Context, member, id, key, kind string) (opera
 	return op, nil
 }
 
+func (s Service) supportsClose(kind string) bool {
+	capabilities := s.closeCapabilities()
+	return capabilities == nil ||
+		(kind == "stop" && capabilities.Stop) ||
+		(kind == "release" && capabilities.Release)
+}
+
 func (s Service) lifecycleOperation(ctx context.Context, member, opID string) (operation, error) {
 	var op operation
 	err := s.DB.QueryRowContext(ctx, `SELECT o.operation_id, o.kind, o.status
@@ -107,6 +127,10 @@ func (s Service) closeHandler(kind, operations string, readSession func(*http.Re
 			w.WriteHeader(http.StatusUnauthorized)
 		case missing(err):
 			http.NotFound(w, r)
+		case errors.Is(err, errCloseUnsupported):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "provider_operation_unsupported"})
 		case errors.Is(err, errClosingConflict):
 			w.WriteHeader(http.StatusConflict)
 		case err != nil:

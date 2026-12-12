@@ -32,6 +32,16 @@ type Provider interface {
 	Inspect(context.Context, Allocation) (Observation, error)
 }
 
+// CloseCapabilities declares which member-facing close operations a provider accepts.
+type CloseCapabilities struct {
+	Stop    bool `json:"stop"`
+	Release bool `json:"release"`
+}
+
+type CloseCapabilityProvider interface {
+	CloseCapabilities() CloseCapabilities
+}
+
 // StopBindingInspector can identify the potential writer without requiring an accessible app.
 type StopBindingInspector interface {
 	InspectStopBinding(context.Context, Allocation) (Observation, error)
