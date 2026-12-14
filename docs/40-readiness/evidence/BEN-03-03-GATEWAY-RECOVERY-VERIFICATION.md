@@ -1,5 +1,34 @@
 # BEN-03-03 Gateway 路由隔离和上游恢复
 
+## 2026-12-14 C 线 A04 复验
+
+正式验收仍受阻。本次单独核准范围为授权成员的正常访问、后端不可达和原绑定恢复。路由拒绝仅复核已有记录。四线同步基线为 `50ba1bb2339f5026d38af0996db67ca21bad2bf6`。server-007 的 l4 使用独立的 `bento-l4-gw` 网络和临时卷，平台与沙盒 kube-system UID 分别为 `247472e6-0c1a-418c-80e9-21022ac3cdb5`、`d06c86af-1b3c-44d9-bbba-6c1d48459a34`。
+
+### 运行版本和复跑
+
+常驻与临时双副本均为 `765bf2a`，imageID 为 `sha256:e8e2f602cb177cb12be4c86e690a370a6d05764b729363b212c8e83ab7f04280`，各进程 SHA-256 为 `b692505243e6e12e921ff0f99e708880ff4548fee4ef3127c38c6e6fa609333d`。运行差异限 #159 PDF 扩展。原生 DSH 0.2.2-rc.5 重建后 imageID 为 `sha256:f5c3b14f724ef7d1ff1e579a69663b6f3e7bf62244ab497f9c29815da217b462`，Alice 容器内 host.mjs、client.mjs 摘要与基线源码一致。
+
+1. 重新取得独占环境核准后，按本次配置新建两套 K3s v1.34.1、真实 Kubernetes Provider、Agent Sandbox 控制器、hostpath CSI、PostgreSQL 和独立 Keycloak。确认双副本可用、空库空卷。经本机 18084 转发到临时 Nginx HTTPS 30443，Chromium 校验本次证书公钥。两个独立浏览器上下文从门户登录并打开各自的 DSH，分别上传不同的 374 字节 PDF，均返回 201，读回并校验 SHA-256。
+2. 核对 Alice 绑定后，仅在临时平台节点将其 DSH Pod 的单地址路由置为不可达，保留控制面、Pod 与卷。北京时间 14:53:27，Alice 在自己的环境重新打开首页，收到 502、`Cache-Control: no-store` 和 `Workspace application temporarily unavailable`。14:53:29 Bob 仍能通过 DSH 读回原文件。
+3. 撤销该临时路由。14:53:49 从门户再次打开，入口兑换返回 303，原环境的 remote.mux 返回 101 并双向传帧。14:54:12、14:54:18 分别读回 Alice、Bob 的文件，摘要仍为 `1f2dfd13590dee63e5346a0b6f25b64ab6ef540504e12053bce0e8feac43b3e5`、`f8009a252cbb1bacbc60b9c49deb8f4b37519f9eee9d6a5f409c2d9e2a87e8c3`。
+
+故障前、故障中两次及恢复后的快照去掉时间行后 SHA-256 均为 `d0b2e66008fe80ca90a7276f252330f5250036df5ff6c670d34ef545902f09d8`。仅两条记录，成员、Workspace、操作、分配键摘要、卷、实例、版本、目标和 Kubernetes UID 均未变。以下为 UID 前八位。
+
+| 成员  | Workspace | 操作     | Sandbox  | Pod      | PVC      | PV       | 私有目标          |
+| ----- | --------- | -------- | -------- | -------- | -------- | -------- | ----------------- |
+| Alice | d74b658e  | 542ca0d2 | d61cf983 | 99a9cded | 5dc1ffd8 | 53909709 | 10.244.195.7:3000 |
+| Bob   | 7c5127bc  | e9fb8358 | 9c45bf88 | 5901467b | ffe40686 | 90ef18a7 | 10.244.195.8:3000 |
+
+server-007 的 `~/bento-dev/bento-l4/ben0303-50ba1bb/evidence` 保存 normal.jsonl、入口日志摘录 http、before/during/under/after 和复跑脚本。该目录执行 `sha256sum -c ../SHA256SUMS` 校验通过，清单 SHA-256 为 `eb7e95c25130927a381df0f38c4896ca899ec77733881003d69e5a63dbe0f036`。临时集群、卷和转发已回收。常驻两个副本零重启，两块 PVC 仍绑定原 PV。
+
+### 拒绝证据适用范围
+
+- 错环境拒绝与无跨环境流量。下方历史记录中 401、404 与两个替身的请求计数不变相互印证。缺少当前 HTTPS 入口、真实 Provider 和两个原生 DSH 的对应流量记录。
+- 非允许服务与端点。历史未知主机、无效路径及保留路由返回 404，两个替身均未收到请求。替身计数不能覆盖模板外的其他端点。仍需可关联版本、请求结果与实际转发目的地的合规记录。
+- 本轮未执行跨环境凭据使用、会话重放、探测或越权测试。正常访问日志只能确认本轮访问路径。
+
+## A 线历史范围
+
 验收批次为 BEN-A04。A 线 checkout 为 `/Volumes/storage/workspace/bento-a`，起始提交为 `0fc1d4d3dd18ef9ce917a4622e351b054e3200c8`。本轮交付覆盖 Gateway 应用入口。双账号 PDF 查找和正文隔离沿用 [BEN-01-03 已有证据](BEN-01-03-SAVED-PDF-ISOLATION-VERIFICATION.md)。
 
 ## 环境与复跑
