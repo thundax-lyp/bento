@@ -179,7 +179,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithDeadline(r.Context(), value.expires)
 	defer cancel()
 	conn := &connection{user: value.user, workspace: value.workspace, cancel: cancel}
-	g.connections.Store(conn, struct{}{})
+	g.connections.Store(conn, streamRoute{})
 	defer g.connections.Delete(conn)
 	// Recheck after registration so concurrent logout either sees this request
 	// or invalidates it before it reaches the backend.
@@ -198,6 +198,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	// Publish the verified route before proxying. A periodic check that
+	// already took its snapshot will see this route on its next pass.
+	g.connections.Store(conn, streamRoute{binding.InstanceID, binding.Version, binding.BackendURL})
 	var stream streamReservation
 	if g.Quota != nil {
 		stream.quota = g.Quota

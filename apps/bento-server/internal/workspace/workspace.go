@@ -193,6 +193,12 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 	at := time.Now()
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
 
+	if k, ok := s.Provider.(environment.Kubernetes); ok && err == nil && r.instance.Valid && o.Target != r.target.String && o.Confirms(r.Allocation) && o.Instance == r.instance.String && o.Version == r.version.String && o.Volume == r.volume.String {
+		if s.refreshRoute(ctx, k, r, o) {
+			return o.Binding, true, "", false, false
+		}
+		return empty, false, "", false, true
+	}
 	if r.mismatches(o, err) {
 		result, err := s.DB.ExecContext(ctx, `UPDATE default_workspace
  SET binding_mismatch_at = clock_timestamp()
@@ -258,3 +264,48 @@ func (s Service) BindingStatus(ctx context.Context, member, workspaceID string) 
 }
 
 func missing(err error) bool { return errors.Is(err, sql.ErrNoRows) }
+
+// Serialize route changes with revocation and lifecycle operations. A stale
+// reader cannot overwrite another replica's route or newer mismatch evidence.
+func (s Service) refreshRoute(ctx context.Context, k environment.Kubernetes, r record, o environment.Observation) bool {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false
+	}
+	defer tx.Rollback()
+	if auth.RequireActiveMember(ctx, tx, r.MemberID) != nil {
+		return false
+	}
+	var eligible bool
+	err = tx.QueryRowContext(ctx, `SELECT true FROM default_workspace w
+ WHERE workspace_id=$1 AND operation_id=$2 AND member_id=$3 AND allocation_key=$4 AND template=$5
+ AND (volume,instance,version,target)=($6,$7,$8,$9)
+ AND binding_mismatch_at IS NOT DISTINCT FROM $10::timestamptz
+ AND NOT closing AND NOT released AND NOT archived
+ AND NOT EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id=w.workspace_id)
+ FOR UPDATE`, r.WorkspaceID, r.operationID, r.MemberID, r.Key, r.Template, r.volume, r.instance, r.version, r.target, r.bindingMismatchAt).Scan(&eligible)
+	if err != nil {
+		return false
+	}
+	current, err := k.ConfirmRoute(ctx, r.Allocation)
+	if err != nil || current != o {
+		if r.mismatches(current, err) {
+			if _, err = tx.ExecContext(ctx, `UPDATE default_workspace SET binding_mismatch_at=clock_timestamp() WHERE workspace_id=$1`, r.WorkspaceID); err == nil && tx.Commit() == nil && s.CloseWorkspace != nil {
+				s.CloseWorkspace(r.WorkspaceID)
+			}
+		}
+		return false
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET target=$2,binding_mismatch_at=NULL WHERE workspace_id=$1`, r.WorkspaceID, o.Target)
+	if err != nil {
+		return false
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n != 1 || tx.Commit() != nil {
+		return false
+	}
+	if s.CloseWorkspace != nil {
+		s.CloseWorkspace(r.WorkspaceID)
+	}
+	return true
+}

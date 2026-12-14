@@ -15,7 +15,7 @@ import (
 )
 
 // RunConnectionChecks supplies the cross-replica path when a local cancellation
-// cannot reach a stream. It checks pending bindings and login session IDs, which exit deletes even
+// cannot reach a stream. It checks persisted routes and login session IDs, which exit deletes even
 // when the member is restored before the next check.
 func (g *Gateway) RunConnectionChecks(ctx context.Context, db *sql.DB, report func(error)) {
 	ticker := time.NewTicker(cmp.Or(g.Timing.ConnectionCheckInterval, config.DefaultConnectionCheckInterval))
@@ -38,12 +38,12 @@ func (g *Gateway) RunConnectionChecks(ctx context.Context, db *sql.DB, report fu
 func (g *Gateway) checkConnections(ctx context.Context, db *sql.DB) error {
 	// Only act on the snapshot we check. Requests registered later already
 	// check persisted authorization themselves before contacting the backend.
-	var connections []*connection
+	connections := make(map[*connection]streamRoute)
 	ids := make(map[string]struct{})
 	workspaces := make(map[string]struct{})
-	g.connections.Range(func(key, _ any) bool {
+	g.connections.Range(func(key, value any) bool {
 		conn := key.(*connection)
-		connections = append(connections, conn)
+		connections[conn] = value.(streamRoute)
 		ids[conn.user.SessionID] = struct{}{}
 		workspaces[conn.workspace] = struct{}{}
 		return true
@@ -54,34 +54,40 @@ func (g *Gateway) checkConnections(ctx context.Context, db *sql.DB) error {
 	query, cancel := context.WithTimeout(ctx, g.Timeouts.Get(config.GatewayAuthQuery))
 	defer cancel()
 	active, err := auth.ActiveSessions(query, db, slices.Collect(maps.Keys(ids)))
-	var mismatched map[string]bool
+	var routes map[string]streamRoute
 	if err == nil {
-		mismatched, err = mismatchedWorkspaces(query, db, slices.Collect(maps.Keys(workspaces)))
+		routes, err = currentRoutes(query, db, slices.Collect(maps.Keys(workspaces)))
 	}
-	for _, conn := range connections {
+	for conn, route := range connections {
+		current, ok := routes[conn.workspace]
 		// An unavailable database cannot extend the lifetime of an
 		// authorization that the Gateway can no longer verify.
-		if err != nil || active[conn.user.SessionID] != conn.user.MemberID || mismatched[conn.workspace] {
+		if err != nil || active[conn.user.SessionID] != conn.user.MemberID || !ok || (route.target != "" && route != current) {
 			conn.cancel()
 		}
 	}
 	return err
 }
 
-func mismatchedWorkspaces(ctx context.Context, db *sql.DB, ids []string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT workspace_id FROM default_workspace
- WHERE workspace_id = ANY($1) AND binding_mismatch_at IS NOT NULL`, pq.Array(ids))
+// An empty route is registered while the request is still authorizing.
+type streamRoute struct{ instance, version, target string }
+
+func currentRoutes(ctx context.Context, db *sql.DB, ids []string) (map[string]streamRoute, error) {
+	rows, err := db.QueryContext(ctx, `SELECT workspace_id,instance,version,target FROM default_workspace
+ WHERE workspace_id = ANY($1) AND binding_mismatch_at IS NULL
+ AND instance IS NOT NULL AND version IS NOT NULL AND target IS NOT NULL`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	mismatched := make(map[string]bool)
+	routes := make(map[string]streamRoute, len(ids))
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var route streamRoute
+		if err := rows.Scan(&id, &route.instance, &route.version, &route.target); err != nil {
 			return nil, err
 		}
-		mismatched[id] = true
+		routes[id] = route
 	}
-	return mismatched, rows.Err()
+	return routes, rows.Err()
 }
