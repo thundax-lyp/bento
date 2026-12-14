@@ -2,6 +2,21 @@
 
 记录申请、运营确认、锁定及原卷删除分阶段验证。分阶段证据按各自环境和输入保留，实际运行源码 SHA 在现存记录中未逐轮核实。
 
+## 2026-12-14 BEN-A03 第二组隔离预执行
+
+北京时间 10:22:15–10:24:29，BEN-10-01 与 BEN-10-02 角色拒绝相关的 16 项浏览器断言通过。正式联合验收仍受阻。本轮没有适用于新目标的核准记录，使用合成工单与核验引用，未验证真实运营渠道、外部接收回执或第一组的超期拒绝。
+
+在 server-007 的独占网络 `198.19.242.0/28` 上，从 `84f25caa21ce34576d014eb59f1ffc274a358b32` 归档用 Go 1.25.3 构建 Server。运行 Pod 的镜像 ID 为 `sha256:96396f5015bf5221a3586e04e9994f6ed82569659623cb67551a42c529fcacf3`，容器内二进制与构建文件的 SHA-256 均为 `a243b701f32aae5568c7998d6ee5e3b4a73800fa144e09fcecfe8306b43863ff`。平台和沙盒各用独立 K3s v1.34.1+k3s1，配套 PostgreSQL 17.11、Keycloak 26.8.2 专用 realm、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和原生 DSH 0.2.2-rc.5，模型固定应答。Chrome for Testing 160.0.8195.19 经 `https://portal.ben1001.test:18082` 登录目标成员、对照成员和授权运营，门户及登录域名均通过测试 CA 校验。
+
+- **申请与退出**。两名成员正常新建独立 Workspace，两个 WebSocket 均为 101，各写入并读回 329 字节 PDF。目标成员登记并回读申请，直接销毁返回 403。运营受理退出后，旧会话、票据、环境及再次登录依次返回 401、404、401、403，原连接在 57 ms 内关闭。运行时及 CSI 回执确认原写入权已回收。
+- **原卷与领取**。目标 Workspace `757daf6f-3bc3-404d-845f-9ac1b47d4aaf` 的 PVC/PV UID 为 `b7189c57-2961-4678-9e00-51d61686b533` / `7787b77a-3b9a-4f7b-bf9d-238656bb1aad`。只读挂载原卷核对 PDF、DSH 会话历史、附件和配置。普通成员授权取回返回 403。运营经只读 Job 提取并领取，清理为 `confirmed`，文件 SHA-256 与原件一致，为 `0d509281e91d6d7cbfbcb4d16f5a205578e65765a11c59187b07b585d555b00d`。
+- **锁定与删除**。运营确认后，销毁操作 `9da8ce9b-8f1f-4840-a16d-939e72ffc189` 于 10:24:10.474 锁定。新增取回、重放取回、再次领取及恢复登录后重开均返回 409。两个卷均为 1 GiB、RWOP、Immediate、Delete。原 CSI 句柄 `30bb0696-f765-11f1-901a-ee19c68d7cc6` 于 10:24:18.570 删除，原 PVC、PV 及底层目录均已消失，覆盖上述同卷数据。10:24:21.578 独立观察确认分配释放，10:24:23.994 确认在线删除。重放仍为原操作，按原 PV UID 派生的容量键仅入账一次。`hostpath_allocation_released` 仅证明卷分配释放，未测量物理字节。目标备份为 `pending_confirmation`，对照未发起销毁，未验证其备份。
+- **对照**。销毁后旧环境和旧会话均返回 401。对照 PV UID `b2bccbbc-71a6-4228-9c2e-21591ee84eb3` 未变，底层目录仍在，原 WebSocket 检查为 101，原文件可读且摘要一致。
+
+受限原件在 server-007 的 `~/bento-dev/bento-l2/evidence/ben-a03-destruction-84f25ca/`。浏览器 `ben1001-20261214-102215.json` 的 SHA-256 为 `e652c491f4556721ab35205e929510ac2838b0240aeab11bac2e589a41e44ce7`。另存角色遮盖版、审计、CSI 回执、卷和版本快照、清理回读及 `SHA256SUMS`，37 个文件复核通过。10:25:26 已回读本轮容器、网络和端口释放。
+
+按归档 `REPLAY.txt` 在全新隔离环境复跑。仅在沙盒容器内为 kubelet 的 pods 和 plugins 目录设置共享挂载。首轮登录遇到 Keycloak 的 `VERIFY_PROFILE`，尚未创建卷。补齐合成邮箱并将 psql 时区参数移入 PGOPTIONS 后重跑。按 `gate.diff` 在临时浏览器脚本中使用真实测试 realm 的 issuer 和 subject，锁定检查后创建专用删除 RoleBinding 代替本地测试放行入口。启动独立 HostPath 观察程序后执行 `node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_A03_BROWSER_CONFIG" "$BENTO_A03_EVIDENCE"`。适配仅用于隔离预执行，未改动被测 Server。
+
 ## 2026-12-12 A 线原卷容量回收联验
 
 14:55–14:56（UTC+8），在实现提交 `fa195a73165f6fa2e5f1f3cdb9ace053ba467845` 上通过全部 16 项浏览器断言。服务从 A 线 checkout 编译，使用正常 Bento HTTPS 门户、Gateway、运营 API 与持久工作器。使用签名测试 OIDC、A 线 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、原生 DSH 0.2.2-rc.5、独立 PostgreSQL 17.12 数据库和 Chromium 156.0.8078.149。新建测试 StorageClass `bento-a-capacity-delete` 使用 `Immediate`、`Delete` 和 RWOP 申请。沿用 A 线节点停机观察器，独立的受限观察账号发布存储回执。Bento 的读取者和 PVC 删除者均无权发布回执。
