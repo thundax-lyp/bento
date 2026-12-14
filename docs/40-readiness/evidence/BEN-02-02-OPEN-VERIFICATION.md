@@ -1,12 +1,14 @@
 # BEN-02-02 并发打开与平台回执丢失
 
+两个请求键只产生一次分配。回执丢失后以实例数和绑定记录判断有无重复创建，不能只看门户响应。相关 PR [#151](https://github.com/thundax-lyp/bento/pull/151)。
+
 ## 2026-12-14 A 线正式验收
 
-**BEN-02-02 通过。** 起点 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a`，分支 `codex/a-batch1-f2a8ceb`。server-007 的 l2 双集群运行 `805f4ec730875433438e9089eb7a177d0d53c206`，与起点的 apps 和 deploy 无差异。两个 Server 均 Ready，镜像摘要 `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。K3s v1.34.1-k3s1、Keycloak 26.8.2、PostgreSQL 17.11、DSH 镜像 364cea8、a02-hostpath CSI、1 GiB RWOP。仅核准本子场景。
+**BEN-02-02 通过。** 起点 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a`，分支 `codex/a-batch1-f2a8ceb`。受控主机的 l2 双集群运行 `805f4ec730875433438e9089eb7a177d0d53c206`，与起点的 apps 和 deploy 无差异。两个 Server 均 Ready，镜像摘要 `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。K3s v1.34.1-k3s1、Keycloak 26.8.2、PostgreSQL 17.11、DSH 镜像 364cea8、a02-hostpath CSI、1 GiB RWOP。仅核准本子场景。
 
 ### 账号准备与复跑
 
-在 `~/bento-dev/bento-l2/acceptance-base-20261214/` 下执行，令 `y=batch1-f2a8ceb`。先前预检没有找到账号管理入口。恢复后确认前次独立验收目录 `route-a-4065c35/independent/private/` 已保留权限 0600 的管理员配置。仅向一次性管理容器只读挂载。未初始化管理员、开放注册或更改常驻用户。
+在 `$RUN_ROOT/acceptance-base-20261214/` 下执行，令 `y=batch1-f2a8ceb`。先前预检没有找到账号管理入口。恢复后确认前次独立验收目录 `route-a-4065c35/independent/private/` 已保留权限 0600 的管理员配置。仅向一次性管理容器只读挂载。未初始化管理员、开放注册或更改常驻用户。
 
 1. `bash "$y/manage.sh" create` 前 realm 有 3 人。以下临时用户名共用前缀 `l2-b1-f2a8-`。Keycloak 创建均为 201。通过原运营账号在 Chromium 正常登录，`bash "$y/run.sh" admit` 按本 realm 的 issuer 与新 subject 调用成员准入，均返回 200。见 `create.log`、`admit-1797223240.log`。首次运行因归档相对导入路径失败，修正后才发起准入。原件保留完整成员 ID，表中列出前缀。
 

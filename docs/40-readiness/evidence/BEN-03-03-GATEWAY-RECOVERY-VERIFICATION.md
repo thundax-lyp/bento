@@ -1,5 +1,7 @@
 # BEN-03-03 Gateway 路由隔离和上游恢复
 
+两项拒绝取自核准的离线模拟。双集群实测覆盖后端不可达与恢复。103 响应头修复另有本地回归，未在集群重演。相关 PR [#164](https://github.com/thundax-lyp/bento/pull/164)。
+
 ## 2026-12-14 C 线 A04 最终判定
 
 **BEN-03-03 验证通过。** 用户明确接受两项路由拒绝以离线模拟通过为准。后端中断和恢复使用真实双集群记录。本判定仅适用于 BEN-03-03。
@@ -20,7 +22,7 @@ node scripts/acceptance/gateway-audit.mjs < scope.log > scope.json
 
 ### 启用审计的双集群恢复复验
 
-实测基线为 C 线 `95bf549` 加本次审计代码，以运行二进制摘要标识部署版本。server-007 的 l4 临时双 K3s、CSI、真实 Provider、Keycloak、HTTPS、原生 DSH。两副本进程 SHA-256 均为 `e09834c4801223259df5d4cc9c26a5093fc8770aa8a68fd37c1447fd4fe8be29`。补测后复核构建清单中的非测试文件，摘要均一致。
+实测基线为 C 线 `95bf549` 加本次审计代码，以运行二进制摘要标识部署版本。受控主机的 l4 临时双 K3s、CSI、真实 Provider、Keycloak、HTTPS、原生 DSH。两副本进程 SHA-256 均为 `e09834c4801223259df5d4cc9c26a5093fc8770aa8a68fd37c1447fd4fe8be29`。补测后复核构建清单中的非测试文件，摘要均一致。
 
 北京时间 15:41:48 至 15:42:17 仅中断 Alice 后端路径。Alice 首页返回 502 和 no-store，Bob 读回原文件。恢复后 Alice 由门户重新进入原环境，首页 200，WebSocket 101 双向传帧。两人 PDF 摘要及四次绑定、Sandbox、Pod、PVC/PV 快照均保持一致。124 条入口记录全部匹配 Gateway，其中 17 条与浏览器事件匹配。三次签票不转发，Alice 的 77 次和 Bob 的 44 次逻辑转发目标均符合各自绑定，包含一次传输错误。临时资源已回收，常驻绑定及数据未变。
 
@@ -32,7 +34,7 @@ C 线本地 `.git/evidence/ben0303-audit-e09834c4/` 留存 scope.log、scope.jso
 
 ## 2026-12-14 C 线 A04 早期复验
 
-当时正式验收受阻。本次单独核准范围为授权成员的正常访问、后端不可达和原绑定恢复。路由拒绝仅复核已有记录。四线同步基线为 `50ba1bb2339f5026d38af0996db67ca21bad2bf6`。server-007 的 l4 使用独立的 `bento-l4-gw` 网络和临时卷，平台与沙盒 kube-system UID 分别为 `247472e6-0c1a-418c-80e9-21022ac3cdb5`、`d06c86af-1b3c-44d9-bbba-6c1d48459a34`。
+当时正式验收受阻。本次单独核准范围为授权成员的正常访问、后端不可达和原绑定恢复。路由拒绝仅复核已有记录。四线同步基线为 `50ba1bb2339f5026d38af0996db67ca21bad2bf6`。受控主机的 l4 使用独立的 `bento-l4-gw` 网络和临时卷，平台与沙盒 kube-system UID 分别为 `247472e6-0c1a-418c-80e9-21022ac3cdb5`、`d06c86af-1b3c-44d9-bbba-6c1d48459a34`。
 
 ### 运行版本和复跑
 
@@ -44,12 +46,12 @@ C 线本地 `.git/evidence/ben0303-audit-e09834c4/` 留存 scope.log、scope.jso
 
 故障前、故障中两次及恢复后的快照去掉时间行后 SHA-256 均为 `d0b2e66008fe80ca90a7276f252330f5250036df5ff6c670d34ef545902f09d8`。仅两条记录，成员、Workspace、操作、分配键摘要、卷、实例、版本、目标和 Kubernetes UID 均未变。以下为 UID 前八位。
 
-| 成员  | Workspace | 操作     | Sandbox  | Pod      | PVC      | PV       | 私有目标          |
-| ----- | --------- | -------- | -------- | -------- | -------- | -------- | ----------------- |
-| Alice | d74b658e  | 542ca0d2 | d61cf983 | 99a9cded | 5dc1ffd8 | 53909709 | 10.244.195.7:3000 |
-| Bob   | 7c5127bc  | e9fb8358 | 9c45bf88 | 5901467b | ffe40686 | 90ef18a7 | 10.244.195.8:3000 |
+| 成员  | Workspace | 操作     | Sandbox  | Pod      | PVC      | PV       | 私有目标     |
+| ----- | --------- | -------- | -------- | -------- | -------- | -------- | ------------ |
+| Alice | d74b658e  | 542ca0d2 | d61cf983 | 99a9cded | 5dc1ffd8 | 53909709 | addr-01:3000 |
+| Bob   | 7c5127bc  | e9fb8358 | 9c45bf88 | 5901467b | ffe40686 | 90ef18a7 | addr-02:3000 |
 
-server-007 的 `~/bento-dev/bento-l4/ben0303-50ba1bb/evidence` 保存 normal.jsonl、入口日志摘录 http、before/during/under/after 和复跑脚本。该目录执行 `sha256sum -c ../SHA256SUMS` 校验通过，清单 SHA-256 为 `eb7e95c25130927a381df0f38c4896ca899ec77733881003d69e5a63dbe0f036`。临时集群、卷和转发已回收。常驻两个副本零重启，两块 PVC 仍绑定原 PV。
+受控主机的 `$RUN_ROOT/ben0303-50ba1bb/evidence` 保存 normal.jsonl、入口日志摘录 http、before/during/under/after 和复跑脚本。该目录执行 `sha256sum -c ../SHA256SUMS` 校验通过，清单 SHA-256 为 `eb7e95c25130927a381df0f38c4896ca899ec77733881003d69e5a63dbe0f036`。临时集群、卷和转发已回收。常驻两个副本零重启，两块 PVC 仍绑定原 PV。
 
 ### 拒绝证据适用范围
 
@@ -67,7 +69,7 @@ server-007 的 `~/bento-dev/bento-l4/ben0303-50ba1bb/evidence` 保存 normal.jso
 
 ## A 线历史范围
 
-验收批次为 BEN-A04。A 线 checkout 为 `/Volumes/storage/workspace/bento-a`，起始提交为 `0fc1d4d3dd18ef9ce917a4622e351b054e3200c8`。本轮交付覆盖 Gateway 应用入口。双账号 PDF 查找和正文隔离沿用 [BEN-01-03 已有证据](BEN-01-03-SAVED-PDF-ISOLATION-VERIFICATION.md)。
+验收批次为 BEN-A04。A 线 checkout 为 `$REPO_ROOT`，起始提交为 `0fc1d4d3dd18ef9ce917a4622e351b054e3200c8`。本轮交付覆盖 Gateway 应用入口。双账号 PDF 查找和正文隔离沿用 [BEN-01-03 已有证据](BEN-01-03-SAVED-PDF-ISOLATION-VERIFICATION.md)。
 
 ## 环境与复跑
 
