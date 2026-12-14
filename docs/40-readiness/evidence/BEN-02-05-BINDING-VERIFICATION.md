@@ -53,11 +53,40 @@ BEN-02-05 已在隔离 HTTPS 门户、Gateway 和 PostgreSQL 上验证。同名�
 sha256sum -c SHA256SUMS --quiet
 d=route-a-4065c35
 (cd "$d" && sha256sum -c manifest && sha256sum -c SHA256SUMS)
-bash bindings.sh | diff evidence/bindings-after.txt -
+bash bindings.sh | sed '/^\(52490735\|de46e8e2\|dad56451\|11aea5fa\)-/d' | diff evidence/bindings-after.txt -
 umask 077
 export HOME=$PWD/browser-home NODE_EXTRA_CA_CERTS=$PWD/ca.crt
 source browser.env
 ../tools/node-v22.23.2-linux-x64/bin/node --import ./dns.mjs "$d/probe.mjs" --native-dsh probe.json "$d/recheck-$(date +%s).json"
 ```
 
-专项正式验收未通过。原 Workspace 恢复通过，独立真实错绑负例待验证。整项 A04 和生产核准保持原结论。
+首次交接时原 Workspace 恢复通过，缺少独立成员，专项未通过。以下记录补验结果。
+
+### A 线独立真实错绑补验
+
+候选、双副本镜像及原环境同上。仅为临时成员管理初始化本线 Keycloak 首个管理员，增配 4 名成员并滚动加载。证据在 route-a-4065c35/independent/，主清单 SHA-256 为 e7af8a26210c1c1858d1319a01312fbb5ce9ca779889698cf63f2c047afaadca。real-1797218891.json 记录 4 名成员正常 HTTPS Chromium 登录、入口签发 200、兑换 303、应用文档 200，再在各自独立资源上核验。
+
+| 样本    | 实际变化                                                       | 已有应用请求 / 新入口 | 停止 / 释放 / 销毁确认 | 结果   |
+| ------- | -------------------------------------------------------------- | --------------------- | ---------------------- | ------ |
+| owner   | 原 PVC 的归属标签改为独立无主值                                | 401 / 404             | 409 / 409 / 409        | 待核对 |
+| volume  | 原 Sandbox 引用了对照 PV UID，原实例和挂载未变                 | 401 / 404             | 409 / 409 / 409        | 待核对 |
+| uid     | 原 Sandbox 控制器重建同名 Pod，UID 从 27c9595e… 变为 a6ad0fcc… | 401 / 404             | 409 / 409 / 409        | 待核对 |
+| control | 未注入故障                                                     | 200 / 200             | 未发起                 | 就绪   |
+
+三例原打开操作仍为 pending_confirmation。faulted 与 after 对比，原分配的操作、实例、代次、卷、地址未被改写，停止与销毁操作数均为零，测试期间实际资源身份未再变化。start 和 end 的 Pod 网络计数显示每个异常样本仅新增 2 次连接、8 个入站 TCP 段、432 个 IP 入站字节，与 readiness 空闲基线一致，对照为 3 次、15 段、1343 字节。结合 Gateway 拒绝结果，未观察到应用转发。计数是 Pod 级观测，未采集请求内容。
+
+mounted-1797219069.json 另验实际错挂载。恢复 Sandbox 的 PV UID 标签，将该临时样本挂到专属空 PVC 后重建其 Pod。mountinfo 的 /workspace 来源与 handle 的 CSI 标识一致。此时 Pod UID 也发生变化，单因素卷引用异常由上一轮覆盖。入口 404、停止及释放 409，待核对时间更新，实际资源未再变化，异常 Pod 收到 3 次探活共 648 字节。对照原生文档 200、WebSocket 101。销毁保护实测到确认被拒及无销毁操作，已签确认重复提交仅由隔离回归覆盖。
+
+在原归档目录复核，脚本只读证据。重新注入需要新临时样本，不可对原成员重放。先用正常门户创建并核对四个独立分配，按 baseline 对照当前 UID，按 fault.sh 和 mount.sh 所列阶段仅操作本次新建的资源，分别在变更前后运行 snapshot.sh 与 counters.sh。样本脚本中的历史 UID 不可复用。
+
+```sh
+x=route-a-4065c35/independent
+(cd "$x" && sha256sum -c SHA256SUMS --quiet && python3 verify-results.py)
+(cd "$x/closure" && sha256sum -c SHA256SUMS --quiet)
+```
+
+补验后撤销 4 个 Keycloak 测试成员并还原原成员配置，清理 4 个临时 Sandbox 及 5 组专用 PVC/PV。保留首个管理员及数据库内临时成员历史记录，未手改绑定或清除待核对。closure/steady 记录相同镜像双副本。
+
+closure/original-1797219189.json 记录清理后复验。两名原成员均再次取得 303 / 200 / 101，双向隔离及原文件摘要不变。closure/verify.py 可对比首轮及收尾结果。收尾清单 SHA-256 为 7ba9a497d44c0158ae21029419b6d2f20116f80229577fd766b68465f26a9106。
+
+**专项正式验收通过。** 仅覆盖用户指定的 A 线原 Pod 换址恢复及 BEN-02-05 绑定保护。整项 A04 与生产核准保持原结论。
