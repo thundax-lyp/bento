@@ -1,5 +1,9 @@
 # BEN-06-01 双集群正常路径
 
+**A01 通过，P01 受阻。** [核准 MVP 现场记录](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)已核对两套集群、实际 Provider 身份、两名成员的持久绑定及 Gateway 到 DSH 的私网流量。[BEN-P01](../../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)覆盖 BEN-06 全部，生产拓扑、权限和高可用目标仍须验证。
+
+## 核准前的验证记录
+
 场景归属 BEN-A01，变更基线为 `4ee928e`。本轮执行装配、构建与仓库检查。真实双集群浏览器和 Provider 路径来自下文各自的历史验证。
 
 ## 版本与验证条件
