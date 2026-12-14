@@ -1,10 +1,12 @@
 # BEN-A02 PDF 与生命周期联合验收
 
+本次归档复用核准 MVP 的既有实测。停止、释放、PDF 导入和原路径复用共用一组现场记录，不能按引用次数重复计为复跑。相关 PR [#149](https://github.com/thundax-lyp/bento/pull/149)。
+
 本页记录浏览器 PDF、原卷复用和停止及释放的多轮历史实验。各轮按实际部署、版本和已知缺口保留。
 
 ## BEN-A02 核准 MVP 验收
 
-2026-12-11 17:08–17:11（北京时间），Bento A 在 `server-007` 的独占 `bento-l2-a02-c80e403` 运行中用 Chromium `160.0.8195.19` 通过 `--normal-path` 的 18 项检查。部署基线和浏览器验收源码均为 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1`。A02 使用独立 Keycloak realm、成员、数据库和 Workspace。平台与沙盒均为 Docker 隔离 K3s `v1.34.1+k3s1`。平台集群运行 Bento Server 和 NGINX 1.27.5，专用 Docker 网络内运行 Keycloak 26.8.2 和 PostgreSQL 17.11。沙盒集群运行 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和原生 DSH `0.2.2-rc.5`。模型使用固定测试替身。本次文件验证使用原生 DSH 文件 RPC。
+2026-12-11 17:08–17:11（北京时间），Bento A 在受控主机的独占 `bento-l2-a02-c80e403` 运行中用 Chromium `160.0.8195.19` 通过 `--normal-path` 的 18 项检查。部署基线和浏览器验收源码均为 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1`。A02 使用独立 Keycloak realm、成员、数据库和 Workspace。平台与沙盒均为 Docker 隔离 K3s `v1.34.1+k3s1`。平台集群运行 Bento Server 和 NGINX 1.27.5，专用 Docker 网络内运行 Keycloak 26.8.2 和 PostgreSQL 17.11。沙盒集群运行 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和原生 DSH `0.2.2-rc.5`。模型使用固定测试替身。本次文件验证使用原生 DSH 文件 RPC。
 
 HTTPS 门户与登录使用 `127.0.0.1:18082`，环境通配域通过同一平台入口的内网 443 路由。Chromium 与 Node 信任本轮 CA。平台 Server 以专用 Provider 身份通过 TLS 访问沙盒 API，经私网访问 DSH。NGINX 使用 HTTP/1.1、保留 Upgrade 和 Connection 升级头，并设 `proxy_request_buffering off`、`proxy_buffering off`。浏览器建立真实应用 WebSocket，暂停请求体的实测确认请求按段转发。 [配额与流式入口证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#ben-a02-核准-mvp-限额)
 
@@ -20,7 +22,7 @@ HTTPS 门户与登录使用 `127.0.0.1:18082`，环境通配域通过同一平�
 
 17:11–17:15 补跑 `--stop-reopen` 和 `--release-reopen`，各 12 项通过。两条路径从门户按钮确认关停并核对界面状态。新 DSH 会话在原卷上按文件名和保存路径分别查找成功，读回摘要一致。平台数据库保存关停成功、写入权确认及重开操作。只读观察者可以读绑定与回执，修改回执、读 Secret、执行 Pod 命令均被拒。
 
-按下文[双集群正常路径](#ben-a02-双集群-https-正常路径复测)复跑。部署与取证归档位于 `server-007:~/bento-dev/bento-l2/a02-c80e403/evidence/final/`，包含命令、NGINX 配置、数据库读回、CRI/CSI 回执与 `SHA256SUMS`。浏览器记录为 `normal-20261211-170825.json`、`normal-stop-reopen-20261211-171157.json` 与 `normal-release-reopen-20261211-171340.json`。生产 CSI 与跨节点恢复、跨副本撤权时限，以及生产容量和故障场景另行验收。
+按下文[双集群正常路径](#ben-a02-双集群-https-正常路径复测)复跑。部署与取证归档位于 `$RUN_ROOT/a02-c80e403/evidence/final/`，包含命令、NGINX 配置、数据库读回、CRI/CSI 回执与 `SHA256SUMS`。浏览器记录为 `normal-20261211-170825.json`、`normal-stop-reopen-20261211-171157.json` 与 `normal-release-reopen-20261211-171340.json`。生产 CSI 与跨节点恢复、跨副本撤权时限，以及生产容量和故障场景另行验收。
 
 ### 子场景判定与证据沿用
 
@@ -75,9 +77,9 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 复测会在测试 Workspace 留下 PDF 和 DSH 会话。证据文件使用新路径保存，凭据和证书私钥留在部署侧。隔离运行结束后，按部署记录清理本次创建的测试资源。
 
-## BEN-A02 server-007 隔离预跑与复跑
+## BEN-A02 隔离预跑与复跑
 
-2026-12-11 在 `server-007` 的隔离双 K3s 上，接入实际 HTTPS、签名 OIDC、Bento Server、Kubernetes Provider、HostPath CSI 与固定原生 DSH `0.2.2-rc.5`。部署基线为 `6433f8394451e25f42cf9bb4f0807fdaf1a06fd7`，现场脚本 checkout 为 `046b1f3400a7c5153e39623cccc78a9bd03711dd`，两处 A02 脚本及部署文件一致。复跑入口的修改基于 `ce92e202059184e13d4e39fd8d4393ae65b88425`。部署基线至此的差异中，Server 仅增加或修改测试，部署清单、DSH 扩展与 A02 正常路径仍沿用已验证实现。
+2026-12-11 在受控主机的隔离双 K3s 上，接入实际 HTTPS、签名 OIDC、Bento Server、Kubernetes Provider、HostPath CSI 与固定原生 DSH `0.2.2-rc.5`。部署基线为 `6433f8394451e25f42cf9bb4f0807fdaf1a06fd7`，现场脚本 checkout 为 `046b1f3400a7c5153e39623cccc78a9bd03711dd`，两处 A02 脚本及部署文件一致。复跑入口的修改基于 `ce92e202059184e13d4e39fd8d4393ae65b88425`。部署基线至此的差异中，Server 仅增加或修改测试，部署清单、DSH 扩展与 A02 正常路径仍沿用已验证实现。
 
 | 北京时间           | 执行与证据                                                                                                                        | 结果                                                                                                                                                                                                                                                                                                          |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -86,7 +88,7 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 | 11:40:38、11:42:27 | 用仓库外配额诊断版复用现场 DSH 会话和只读卷盘点，`quota-20261211-114038.assertions.json`、`quota-20261211-114227.assertions.json` | 256 KiB 返回 201，超 1 字节返回 413。重名不同内容返回 409，改名返回 201。超 Workspace 额度返回 507。诊断版终态直接累加混有目录的清单，计量断言失败。独立盘点复核 7 个文件及其摘要，共 1048575 字节，剩 1 字节，无暂存。                                                                                       |
 | 11:46:20           | 原 HTTPS 入口复测，`quota-20261211-114620.json`                                                                                   | 关闭该隔离入口的请求体缓冲后，首笔停在请求体中间，限额接口显示 `inFlight: true`，第二笔返回 409 `import_in_progress`。放行同摘要首笔得到 200，随后在途归零且清单和摘要不变。                                                                                                                                  |
 
-远端原始证据目录为 `~/bento-dev/bento-l4/a01a02-6433f83/a02-run/`，由现场部署所有者管理。归档副本按原 `SHA256SUMS` 逐项校验。关键文件摘要如下。
+远端原始证据目录为 `$RUN_ROOT/a01a02-6433f83/a02-run/`，由现场部署所有者管理。归档副本按原 `SHA256SUMS` 逐项校验。关键文件摘要如下。
 
 | 文件                                    | SHA-256                                                            |
 | --------------------------------------- | ------------------------------------------------------------------ |
@@ -126,4 +128,4 @@ Chromium 上传 594 字节的 PDF，界面显示保存路径。stop→open 与 r
 
 2026-12-09，基于 `2c07f8f` 在两套隔离 K3s v1.34.1 集群运行 [Provider 验收](../../../scripts/acceptance/ben-a02-provider.mjs)。平台 Pod 以 900 秒有效的 Provider 身份通过受信 TLS 查询沙盒 API，并访问 Pod 私网端口；缺少证据时停止仍待确认。独立沙盒节点以短期观察身份发布匹配的 CRI/CSI 证据后，Provider 完成释放并重开。原 PVC/PV 身份不变，Pod UID 和绑定版本更新，测试文件原路径的 SHA-256 一致。该证据不包含 HTTP 停止与重开装配、原生 DSH PDF 浏览器联动或目标环境验收。
 
-- **BEN-A02 导入和继续使用**。真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。 隔离双集群与 server-007 预跑均经实际 HTTPS、OIDC、Provider 和 CSI 观察器验证 stop→open、release→open、旧写入权回收、原卷与摘要一致及邻居持续访问。核准目标的网络、权限和 CSI 观察器仍待验。
+- **BEN-A02 导入和继续使用**。真实 PDF 导入。分别经停止和释放后重开，证明旧写入权回收、原 PVC 与 DSH 数据重挂、原路径文件一致。隔离双集群与受控主机预跑均经实际 HTTPS、OIDC、Provider 和 CSI 观察器验证 stop→open、release→open、旧写入权回收、原卷与摘要一致及邻居持续访问。核准目标的网络、权限和 CSI 观察器仍待验。

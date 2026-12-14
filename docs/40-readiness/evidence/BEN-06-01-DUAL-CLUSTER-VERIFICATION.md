@@ -1,6 +1,8 @@
 # BEN-06-01 双集群正常路径
 
-**BEN-06-01 通过，限 A01 和 P01 本行核准的服务路径。** [核准 MVP 现场记录](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)已核对两套集群、实际 Provider 身份、两名成员的持久绑定及 Gateway 到 DSH 的私网流量。[BEN-P01](../../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)覆盖 BEN-06 全部，生产拓扑、权限和高可用目标仍须验证。
+核准 MVP 记录支持 A01，缩配双集群补足 P01 本行服务路径。共享物理机上的跨节点实测不证明生产高可用或峰值容量。相关 PR [#149](https://github.com/thundax-lyp/bento/pull/149)、[#166](https://github.com/thundax-lyp/bento/pull/166)。
+
+**BEN-06-01 通过，限 A01 和 P01 本行核准的服务路径。** [核准 MVP 现场记录](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)已核对两套集群、实际 Provider 身份、两名成员的持久绑定及 Gateway 到 DSH 的私网流量。[BEN-P01](../../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)覆盖 BEN-06 全部，生产拓扑、权限和高可用目标仍须验证。
 
 ## 2026-12-14 A 线核准等效服务路径
 

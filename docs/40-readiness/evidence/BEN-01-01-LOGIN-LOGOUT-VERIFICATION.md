@@ -1,12 +1,14 @@
 # BEN-01-01 正常登录与登出
 
+登录与退出沿用核准 MVP 记录。补验以重新登录后能否读回原 PDF 为准，区分登录成功和工作区复用。相关 PR [#150](https://github.com/thundax-lyp/bento/pull/150)。
+
 ## 2026-12-14 正式验收判定
 
-[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)支持本场景通过。原轮已验证旧会话被拒、连接关闭、邻居不受影响和重登归属。以下 A 线补验在同一次运行中核对保存、登出、重登与文件内容。
+[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)支持本场景通过。原轮已验证旧会话被拒、连接关闭、邻居不受影响和重登归属。以下 A 线补验在同一次运行中核对保存、登出、重登与文件内容。
 
 ### A 线正式补验
 
-2026-12-14 12:21:41–12:22:46（北京时间），server-007 的 bento-l2 常驻隔离环境，入口 18082。双 K3s v1.34.1-k3s1、PostgreSQL 17、Keycloak 26.8.2、DSH 镜像标签 `364cea8`，Node.js 22.23.2、Playwright Core 1.66.0 和 Chrome for Testing 160.0.8195.19 走受信 HTTPS。两台就绪 Server 副本均为 `805f4ec730875433438e9089eb7a177d0d53c206`，镜像 ID `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。与文档基线 `39886ee` 对比，apps、deploy、scripts 无差异。
+2026-12-14 12:21:41–12:22:46（北京时间），受控主机的 bento-l2 常驻隔离环境，入口 18082。双 K3s v1.34.1-k3s1、PostgreSQL 17、Keycloak 26.8.2、DSH 镜像标签 `364cea8`，Node.js 22.23.2、Playwright Core 1.66.0 和 Chrome for Testing 160.0.8195.19 走受信 HTTPS。两台就绪 Server 副本均为 `805f4ec730875433438e9089eb7a177d0d53c206`，镜像 ID `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。与文档基线 `39886ee` 对比，apps、deploy、scripts 无差异。
 
 1. 原成员登录回调 303，刷新 200。原生 DSH 导入新生成的 405 字节 PDF，保存返回 201，登出前从应用读回。
 2. 同一浏览器上下文提交 POST /logout 得到 303。先不跟随 /login，旧 WebSocket 关闭，门户概览及原应用均返回 401。再访问 /login，Keycloak 单点登录回调 303，概览恢复 200。登出撤销的是 Bento 会话，身份提供方仍可重新认证。
@@ -15,7 +17,7 @@
 
 ### 复核和重跑
 
-server-007 的 `~/bento-dev/bento-l2/acceptance-base-20261214/a01-relogin-39886ee/` 内，`SHA256SUMS` 摘要为 `31d8a8002fb698c0e22bff982544703c936f93f16febec2f3160e5d69330bb2c`。执行 `sha256sum -c SHA256SUMS --quiet` 通过。按该目录 RUNBOOK.md 从上一级运行 verify.mjs，核对 `run-1797222100` 的 result.json、before、after 和重建输入，再与 pod.sha256 对照。重跑入口为 `bash a01-relogin-39886ee/run.sh`，每轮使用独立目录和新文件名。
+受控主机的 `$RUN_ROOT/acceptance-base-20261214/a01-relogin-39886ee/` 内，`SHA256SUMS` 摘要为 `31d8a8002fb698c0e22bff982544703c936f93f16febec2f3160e5d69330bb2c`。执行 `sha256sum -c SHA256SUMS --quiet` 通过。按该目录 RUNBOOK.md 从上一级运行 verify.mjs，核对 `run-1797222100` 的 result.json、before、after 和重建输入，再与 pod.sha256 对照。重跑入口为 `bash a01-relogin-39886ee/run.sh`，每轮使用独立目录和新文件名。
 
 保留前三次未通过的探针记录。第一、三轮跟随登出跳转后才检查门户，观察到 200，无法据此判断旧会话。第二轮在上传前因脚本提前引用应用地址退出。最终轮分开检查跳转前后的响应。未变更服务、绑定或原有文件。该结论限于核准场景，生产组织 OIDC 与生产配置另验。
 
