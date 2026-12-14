@@ -48,10 +48,12 @@ const allocationPaused = "环境维护中，暂时无法分配新的 Workspace�
 const backendUnavailable = "环境后端暂不可用，请刷新状态后重试。";
 const bindingPending = "Workspace 绑定待核对，暂时无法访问或处置。";
 function preparationMessage(phase) {
+  if (phase === "checking_reopen") return "Workspace 未就绪，正在确认原卷挂载和 DSH 就绪";
   if (phase === "checking_binding") return bindingPending;
   return phase === "checking_runtime" ? "正在确认 Workspace 挂载和 DSH 就绪" : "Workspace 创建结果待确认";
 }
 function closeTarget() {
+  if (workspace?.preparationPhase === "checking_reopen") return;
   if (workspace?.workspaceState === "available" && ["ready", "provisioning", "backend_unavailable"].includes(workspace.environmentState)) {
     return workspace.workspaceId;
   }
@@ -181,7 +183,7 @@ open.onclick = async () => {
         if (ready) await enter();
         return;
       }
-      phase = result.preparationPhase;
+      phase = result.preparationPhase ?? (workspace.environmentState === "released" ? "checking_reopen" : workspace.preparationPhase);
       if (phase === "checking_binding") {
         await refresh();
         return;
@@ -189,7 +191,7 @@ open.onclick = async () => {
       status.textContent = preparationMessage(phase);
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
-    throw Error(phase === "checking_runtime" ? preparationMessage(phase) + "，点击继续查询" : "Workspace 创建结果仍待确认，点击继续查询");
+    throw Error(["checking_runtime", "checking_reopen"].includes(phase) ? preparationMessage(phase) + "，点击继续查询" : "Workspace 创建结果仍待确认，点击继续查询");
   } catch (error) {
     if (error.code === "workspace_allocation_paused") {
       if (workspace?.workspaceState === "uninitialized") {

@@ -219,7 +219,8 @@ func TestReopenOriginalVolumeKubernetesHTTP(t *testing.T) {
 		replay("pending_confirmation")
 		request("POST", openPath, "competing-reopen", 409)
 		state, r := current(), binding()
-		if state.WorkspaceID != old.WorkspaceID || state.EnvironmentState != "released" || state.AppURL != "" ||
+		if state.WorkspaceID != old.WorkspaceID || state.EnvironmentState != "provisioning" ||
+			state.OpenOperationID != reserved.ID || state.PreparationPhase != "checking_reopen" || state.AppURL != "" ||
 			!r.released || r.instance != old.instance || r.version != old.version || r.volume != old.volume {
 			t.Fatalf("pending reopen published a binding: %+v / %+v", state, r)
 		}
