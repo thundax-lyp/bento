@@ -1,5 +1,39 @@
 # BEN-04-02 停止或释放回执丢失
 
+## 2026-12-14 正式验收
+
+**BEN-04-02 通过。** 本次核准范围为 C 线 Kubernetes 双集群的停止和释放回执丢失，覆盖已停止但回执不可见、后端不可达且原实例仍可写两类故障。结论仅适用于本子场景，不代表 BEN-A04 或 K8S-P05 整组通过。
+
+### 版本与环境
+
+常驻 18084 的两个副本运行 `364cea8`，早于 #147 的路由刷新与跨副本长连接复核。历史 #146 只预执行了 stop 回执暂扣。本轮在 server-007 的 l4 新建独立双集群，以 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a` 全量重测四种组合。回填时同步的 #151 仅修改文档。
+
+- Go 1.25.3 构建 Linux amd64 Server 和观察器。两个 Server 运行镜像 ID 均为 `sha256:c618305dab6815ba04a4c2f3802ff00856a0dbc3e42fddea0c08739621a9ac78`，容器内二进制摘要与构建产物一致。K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Keycloak 26.8.2、原生 DSH 0.2.2-rc.5。
+- Chrome 160.0.8195.19 通过回环代理和 SSH 转发到独立的 19084，仅信任本次测试证书的 SPKI 例外。测试成员 alice 在 `https://portal.ben0402.test:18084` 登录，进入 Workspace `65efafa1-f0e3-4f85-b55f-d5e532a377b6`。浏览器使用同源 API 关停、查询、重投和重开。独立 Nginx 选路并返回实际上游地址，A 为 `10.244.86.5`，B 为 `10.244.86.4`。
+
+### 实测判据与结果
+
+每轮在原 Pod 写入不同内容，核对卷内和 Pod 内文件。A 受理关停返回 202，原生 DSH 的 `/api/remote.mux` 已有 101 和双向数据帧，随后断开。旧会话返回 401，未兑换入口及申请新入口均返回 404。门户刷新后显示“正在确认 Workspace 停止”或“正在确认 Workspace 释放”，进入按钮禁用。B 以原键重投返回 202 和原操作 ID。两副本续查均为 `pending_confirmation`，摘要为 `closing` 且无应用地址，提前重开返回 409。
+
+- 回执暂扣组在真实 CRI 停止和 CSI 卸载后，由专用观察器先向 `held` 发布。确认 `RuntimeStopped`、`StorageFenced` 均为真，Provider 读取的 `bento-fence` 中没有匹配回执，沙盒无 Pod。跨副本重投和拒绝重开后仍为零 Pod。
+- 后端不可达组在提交前仅对新平台节点到本次沙盒 API 的目标地址设置不可达路由，持续到重投及拒绝重开后。两轮均从唯一旧 Pod 两次写入并读回 `/workspace/live`。release 期间额外从两个 Server 读取该 Pod，均返回 `no route to host`。恢复路径后等待真实停止及卸载，再按同样方式核对回执。
+- 观察器向 `bento-fence` 发布与暂扣回执 Target 完全一致的证据后，B 回读原操作为 `succeeded`。数据库每个旧实例只有一条关停操作。B 重开、A 回读成功并就绪。连续监听记录为五次创建、四次删除，每个旧 Pod 删除后才出现下一个，未观察到第二写入端。四轮均复用原 RWOP PVC/PV UID `ea1cc40e-3dc6-4dbe-becd-73897763225d/8b4f16ab-8223-45a2-9e24-45e2e843bf8a`，卷句柄及各轮重开前后的 `/workspace/proof` SHA-256 一致。
+
+| 操作与故障     | 原操作 ID                              | 重开操作 ID                            | Pod UID 前缀变化        | 文件 SHA-256 前缀 |
+| -------------- | -------------------------------------- | -------------------------------------- | ----------------------- | ----------------- |
+| stop 暂扣      | `f3439706-da0c-4902-85bf-1868e30f7194` | `0d2cb172-c151-40fa-acab-f66241e838c6` | `40ba41ed` → `1e4b9a06` | `713812247b58`    |
+| release 暂扣   | `c3320c78-8509-4048-83e6-79be1965a51a` | `1d4f3af2-3d9a-44b5-89dc-d0d7cd4404f7` | `1e4b9a06` → `f134037e` | `711de88c327a`    |
+| stop 不可达    | `cc79d9b4-adad-4dd7-9bbc-e0e704251026` | `2d0992ba-90b7-4229-87c4-91aae7406019` | `f134037e` → `cdfc8d55` | `28e65bd7802f`    |
+| release 不可达 | `dcbcd6dc-655e-4e06-b323-7ddaecd49a74` | `9265f807-b45f-4c1c-91b3-8a646e2b2cfe` | `cdfc8d55` → `152d84f4` | `ca7644306501`    |
+
+### 原件、复跑与清理
+
+在 server-007 的 `/home/ser-zj/bento-dev/bento-l4/evidence/ben-04-02-f2a8ceb/` 执行 `sha256sum -c SHA256SUMS` 和 `node verify.mjs | diff - results.txt`。65 份原件校验通过，清单自身 SHA-256 为 `49df8d177c030c67dea492ee44567267432196eb3767c44515f9d54c38e678b7`。完整标识和摘要见 `results.txt`，请求、门户和回执见四组同名日志和 JSON，Pod 顺序及数据库见 `pods.log` 和 `final.txt`。附加连通性探针首次误用本地上下文，已用 Provider 配置复测，见 `normal.txt`、`offline.txt`、`restored.txt`。
+
+按 `replay.md` 用新资源运行 `node formal.mjs`，参数依次为 `stop-hold`、`release-hold`、`stop-offline`、`release-offline`。本轮已清理独立容器、卷、网络、镜像和 19084 监听。常驻 18084 仍监听，两个原副本 Ready，两组原卷 Bound，见 `cleanup.log` 和 `base-after.txt`。
+
+## 历史实验基线
+
 验收阶段为 BEN-A04，变更基线为 `9ce2467`（#65）。实验使用隔离 Kubernetes 节点、卷、PostgreSQL 和测试连接。
 
 ## 版本与验证条件
