@@ -27,6 +27,18 @@ Gateway 按环境会话中的成员合并计量 SSE 和 WebSocket。已声明 SS
 
 环境域名仅接受本站路径形式的应用请求。`/_bento` 和其子路径由 Gateway 保留，仅 `GET /_bento/entry` 用于兑换。未知服务主机、无效请求目标及其他保留路由返回 `404`。应用请求在代理前按环境授权校验，错环境会话返回 `401`，错环境或已消费的票据返回 `404`。已通过授权与绑定检查、因无法完成上游请求而尚未发送应用响应时，Gateway 返回带 `Cache-Control: no-store` 的 `502`，保留原 Workspace 与绑定。兑换时票据已经消费，上游恢复后使用门户 `access` 接口为同一 Workspace 重新取票。
 
+### Gateway 请求关联与转发审计
+
+签票、入口兑换、应用请求及未知主机拒绝均由服务端逐请求生成 `X-Bento-Request-ID`。响应和发往 DSH 的请求使用同一个值。客户端提供的同名头不参与关联。入口代理可记录响应头 `$sent_http_x_bento_request_id` 和最终 HTTP 状态。上游按收到的同名请求头关联。不同 HTTP 请求各自有独立 ID。
+
+Server 在标准错误输出 JSON 行，以 `request_id` 关联以下事件。审计字段不包含原始主机、路径、查询参数、凭据或错误正文。
+
+- `gateway.decision` 记录入口类型、允许或拒绝及固定原因码。签票成功不需要访问 DSH。拒绝包括绑定暂不可用等未进入转发的情况。
+- `gateway.forward` 在调用传输层前记录逻辑目标 `scheme://host[:port]` 的 SHA-256。次数按 RoundTrip 调用计算，不能据此推断实际送达、底层重试或网络包数量。
+- `gateway.upstream` 记录传输错误或上游响应状态。入口兑换和代理可能转换响应，浏览器最终状态以入口记录为准。
+
+汇集同一时间段内所有副本的原始日志行，执行 `node scripts/acceptance/gateway-audit.mjs < server.log > report.json`。缺失可识别的请求、事件矛盾或解析异常时检查退出码和报告。日志窗口截断或整条请求缺失不能推断零转发。`recoverySignals` 仅关联同目标失败后再次收到 101 或 2xx 的请求，需另核对时钟、绑定、卷及文件摘要。验证隔离还需对照入口和上游的独立记录。
+
 ## Workspace 与操作 API
 
 | 请求                                            | 入参              | 成功应答                                                          |

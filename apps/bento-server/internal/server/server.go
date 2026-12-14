@@ -218,7 +218,7 @@ func hostRouter(portalHost, domain string, portal, proxy http.Handler) http.Hand
 		case config.EnvironmentHost(r.Host, domain):
 			proxy.ServeHTTP(w, r)
 		default:
-			http.NotFound(w, r)
+			gateway.RejectHost(w, r)
 		}
 	})
 }
