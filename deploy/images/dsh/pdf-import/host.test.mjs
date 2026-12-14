@@ -474,3 +474,29 @@ test("replacement charges only the size delta and leaves a full workspace untouc
     assert.deepEqual(await readFile(path), sameSize);
     assert.deepEqual((await readdir(root)).sort(), [name, "other"]);
 });
+
+test("a smaller confirmed replacement frees its size delta exactly once across a retry", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const before = Buffer.concat([bytes, bytes]);
+    await writeFile(join(root, "original.pdf"), before);
+    await writeFile(join(root, "other"), Buffer.alloc(1024 * 1024 - before.length));
+
+    const original = request("original.pdf", bytes, sha256(bytes));
+    const conflict = await upload(original);
+    assert.equal(conflict.status, 409);
+    const { confirmation } = await conflict.json();
+    assert.equal((await upload(request("extra.pdf"))).status, 507);
+
+    const replace = () => upload(new Request(original.url + "&confirm=" + confirmation, {
+        method: "POST", headers: original.headers, body: bytes,
+    }));
+    assert.equal((await replace()).status, 201);
+    assert.equal((await replace()).status, 200);
+    assert.equal((await upload(request("extra.pdf"))).status, 201);
+    assert.equal((await upload(request("excess.pdf"))).status, 507);
+    for (const name of ["original.pdf", "extra.pdf"]) {
+        assert.deepEqual(await readFile(join(root, name)), bytes);
+    }
+    assert.deepEqual((await readdir(root)).sort(), ["extra.pdf", "original.pdf", "other"]);
+});
