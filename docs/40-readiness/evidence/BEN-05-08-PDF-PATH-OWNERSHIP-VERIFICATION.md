@@ -1,5 +1,23 @@
 # BEN-05-08 PDF 路径与归属限制
 
+## 2026-12-14 B 线 A04 第二轮复验
+
+**正式验收仍受阻。** 两名新成员各自完成导入、取消同名覆盖、改名重试及原生读回。两次 409 均属于同一成员的同名保护，不能证明路径越界或归属拒绝。对照 [BEN-05-08](../../10-requirements/BENTO-REQUIREMENTS.md) 和[证据沿用规则](../../00-governance/VERIFICATION-RULES.md)，复查至 `51c088a` 的证据仍未找到当前部署适用的两类拒绝及其前后其他路径、文件、暂存和配额不变的完整记录。本轮未执行这两类访问。补齐这些合规观测后再判定。
+
+### 版本及运行记录
+
+任务分支 `063b78b7521dea72b29a57481422d45975942ddf`，含主线 `51c088af3eeb61accd97b7bacb2775f043917427`。与 `9a2275c` 比较 apps 和 deploy 无差异。按下节规格另建双 K3s、HTTPS、Keycloak、双 Server、CSI HostPath 和 #159 原生 DSH。运行镜像、双 Server 进程、Node、启动脚本和两端 PDF 扩展摘要与首轮一致。原始输出 versions.log、ready.json、extension 和卷盘点文件分别留存。
+
+两端 Pod 在 08:40:51 UTC 启动，08:42:02 Ready，耗时 71 秒。门户首次显示 DSH 启动失败，就绪前重试仍未在浏览器等待期内进入。就绪后分别重新登录，WebSocket 均为 101。未调整产品超时，冷启动原因未确定。
+
+### 复跑与结果
+
+1. 在独占环境用两份临时身份分别执行 `node "$RUNNER" open "$MEMBER"`。两端使用独立 Chromium 进程，按[生命周期助手](../../../scripts/acceptance/ben-a02-lifecycle.mjs)上传并读回。每阶段等两个成员的标记均出现，执行 `bash meter > "$PROOF/$PHASE"`。依次完成 before、initial、cancel、rename，前三阶段盘点后在运行目录生成对应的 `$PHASE.go` 空文件再继续。
+2. 两端首次上传各自的 `sample508.pdf` 均为 201。另选同名不同内容文件，均收到 409 file_exists 并取消覆盖。对比 initial 和 cancel，两个卷内原件的 inode、修改时间、大小和 SHA-256 均不变。原件均能完整读回。将各自候选内容改名为 `next508.pdf` 再上传，均为 201，内容与取消时的候选摘要一致。六次原生读回均为 200 且摘要与对应输入一致。
+3. 对照 binding 与 final.binding，两组成员、Workspace、卷和实例映射均不变。按下节逻辑字节口径，四阶段分别为 375 字节样本所在卷 0 → 375 → 375 → 750，377 字节样本所在卷 0 → 377 → 377 → 754。暂存目录始终为 0，Workspace 上限均为 1048576 字节，盘点时无在途导入。两卷整体磁盘用量均为 92 → 116 → 132 → 152 KiB，含 DSH 运行数据，未据此判定卷内所有内容不变。
+
+受控包 `BEN-05-08-B-R2.tgz` 的 SHA-256 为 `4f78d757eb20e83b9331194e738b38cfc2877426084d1023512f9cf3fd4df13f`。仅限 B 线获准维护者访问。包内含 run.mjs、scripts、四阶段盘点、样本及浏览器日志。临时环境、身份、卷、网络及转发已释放，复跑需重新分配。
+
 ## 2026-12-14 B 线 A04 正常导入补证
 
 **正式验收未通过，仍受阻。** 本次核准两名临时成员各自正常导入、读回和卷计量。未执行路径探测、跨账号访问或会话交叉使用。下文 `cc1e56c` 的拒绝与无副作用观测来自独立临时挂载，早于 [#159](https://github.com/thundax-lyp/bento/pull/159) 的导入变更和 [#164](https://github.com/thundax-lyp/bento/pull/164) 的 Gateway 变更。[入口隔离](BEN-01-03-SAVED-PDF-ISOLATION-VERIFICATION.md)、[配额边界](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) 和 [双卷正常导入](BEN-02-02-OPEN-VERIFICATION.md) 均未补齐当前组合下的拒绝及无副作用证据。恢复判定需可追溯到适用构建、入口及存储的合规记录，同时覆盖路径限制、归属拒绝及拒绝前后其他路径、文件内容、暂存和配额不变。
