@@ -58,7 +58,7 @@
 
 主表按 BEN-01 至 BEN-13 组织，每个子场景对应 [整体需求](../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)中的同一编号。下方按批次查看 MVP、Kubernetes 生产执行用例及其他后端准入；这些视图与主表关联，不累加计数。
 
-当前 **0/58 个子场景通过，0/13 个一级需求通过**。子场景只有在该行所有适用范围通过后才计入完成。例如，MVP 的准入拒绝通过后，BEN-01-02 的其余生产场景仍须独立取证。BEN-08 仍须按 E2B 与 OpenShell 分开记录结论。
+当前 **1/58 个子场景通过，0/13 个一级需求通过**。子场景只有在该行所有适用范围通过后才计入完成。例如，MVP 的准入拒绝通过后，BEN-01-02 的其余生产场景仍须独立取证。BEN-08 仍须按 E2B 与 OpenShell 分开记录结论。
 
 每个子场景保留一行，更新时覆盖当前结论和待验缺口。版本、环境、断言、执行结果与复跑入口写入对应 evidence。没有实测记录时链接到验收入口。
 
@@ -79,7 +79,7 @@
 | BEN-02-02  | 并发打开及平台回执丢失 | A04      | 已实现   | 受阻     | 隔离双副本验证并发及回执丢失后仍为同一操作 | 目标多副本、实际入口与重投联验    | [证据](evidence/BEN-02-02-OPEN-VERIFICATION.md)        |
 | BEN-02-03  | 后端创建结果未知       | A04      | 已实现   | 受阻     | 隔离 K3s 验证未到达、结果丢失与持续未知    | 目标 Provider、状态观测和接手     | [证据](evidence/BEN-02-03-CREATE-VERIFICATION.md)      |
 | BEN-02-04  | 准备失败               | A04      | 已实现   | 受阻     | 隔离浏览器验证四类准备失败及重试入口       | 真实 Provider 和 DSH 就绪失败联验 | [证据](evidence/BEN-02-04-PREPARATION-VERIFICATION.md) |
-| BEN-02-05  | 绑定不一致             | A04      | 已实现   | 受阻     | A 线原 Pod 换址恢复及真实错绑保护专项通过  | A04 核准目标部署仍待整体验收      | [证据](evidence/BEN-02-05-BINDING-VERIFICATION.md)     |
+| BEN-02-05  | 绑定不一致             | A04      | 已实现   | 通过     | A 线验证原 Pod 换址恢复及真实错绑保护      | 本子场景无剩余项                  | [证据](evidence/BEN-02-05-BINDING-VERIFICATION.md)     |
 
 ### BEN-03 原生 DSH Web 访问
 
@@ -198,6 +198,8 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **2/3 通过**。
 
 ## 按批次查看 · 首批 Kubernetes 生产
+
+BEN-A04 整体仍受阻。BEN-02-05 在指定的 A 线环境通过，其他异常场景仍按各自的必测范围验收。
 
 覆盖 [BEN-A04、BEN-P01 至 P03 及 P05](../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)。下表按生产清单的 9 项拆开记录，当前 **0/9 通过**，尚未达到首批成员开放条件。已有负载、服务指标和 P01 默认方案均为评审配置。
 
