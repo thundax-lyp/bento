@@ -46,7 +46,7 @@ Gateway 按环境会话中的成员合并计量 SSE 和 WebSocket。已声明 SS
 - 本地 Provider 摘要返回 `closeCapabilities`，其中 `stop` 和 `release` 分别声明可受理的操作。不支持的请求在验证成员归属后返回 `409` 和 JSON `{"code":"provider_operation_unsupported"}`，无 `Location`，不登记操作。正常幂等回执可继续读取。
 - 已建立的本地 Provider 绑定暂时不可达时，摘要返回 `environmentState: backend_unavailable`，省略 `appUrl`。通过身份复核的访问收到 `502`。重试需通过原归属与绑定复核，随后门户发放新的入口票据。
 - Provider 观测与原分配的归属或持久绑定矛盾时，摘要返回 `environmentState: binding_pending_confirmation` 和原 `openOperationId`，省略 `appUrl`。原打开操作返回 `pending_confirmation` 和 `preparationPhase: checking_binding`。系统拒绝环境访问及新的停止、释放和销毁确认，保留原归属与绑定。重新观测到可信的原绑定且应用就绪时恢复访问。普通读取失败期间也不发布入口。
-- 关停待确认时，新的重开请求返回 `409`。原卷已由重开操作预留且新绑定尚未发布时，新的关停或另一项重开也返回 `409`，同键重投仍可读取原操作。门户遇到打开冲突时回读当前 Workspace 摘要，关停期间继续显示原操作。Worker 依据持久化的原绑定确认关停或发布重开结果。
+- 关停待确认时，新的重开请求返回 `409`。原卷已由重开操作预留且新绑定尚未发布时，新的关停或另一项重开也返回 `409`，同键重投仍可读取原操作。门户遇到打开冲突时回读当前 Workspace 摘要，关停期间继续显示原操作。重开待确认时，摘要返回 `environmentState: provisioning`、`preparationPhase: checking_reopen` 和当前重开的 `openOperationId`。门户显示 Workspace 未就绪，刷新后可继续查询该操作。Worker 依据持久化的原绑定确认关停或发布重开结果。
 - 首次打开有明确准备故障证据时，操作状态和 Workspace 摘要的环境状态均为 `preparation_failed`，附带 `failureStage`。允许公开的阶段为 `backend_rejected`、`insufficient_capacity`、`volume_mount_failed` 和 `dsh_startup_failed`。门户分别提示解除后端拒绝、补足容量、恢复原卷挂载或恢复 DSH。此状态保留原操作 ID，环境入口保持关闭。故障解除后，同一成员从原入口再次提交 `open`，平台沿用同一分配键和资源归属校验。只有观测到原卷绑定、写入实例与 DSH 就绪后才发布入口。Kubernetes 事件正文和 API 错误详情仅供后端诊断。
 - 使用 `401` 表示没有有效会话，`403` 表示当前角色无权执行某类操作。按 ID 查询他人资源与查询不存在资源采用相同响应。输入无效时返回 `400`，暂时无法受理时返回可重试的 `503`。 默认 Workspace 摘要、操作查询、打开及关停请求无法读取会话存储时返回 `503`，保留原会话及原幂等键用于重试。
 
