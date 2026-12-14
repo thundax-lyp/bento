@@ -413,3 +413,64 @@ test("configured byte limits control the status endpoint and uploads", async (t)
     assert.deepEqual(await readFile(join(memberRoot, "over-quota.pdf")), atLimit);
     assert.deepEqual(await readFile(join(otherRoot, "boundary.pdf")), bytes);
 });
+
+test("replacement requires the same target version and upload, and replay preserves the receipt", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const name = "replace.pdf";
+    const path = join(root, name);
+    const next = Buffer.from("%PDF-new");
+    await writeFile(path, bytes);
+    async function offer() {
+        const response = await upload(request(name, next, sha256(next)));
+        assert.equal(response.status, 409);
+        const { confirmation } = await response.json();
+        assert.match(confirmation, /^[a-f0-9]{64}$/);
+        return confirmation;
+    }
+    function confirm(token, body = next, signal) {
+        const original = request(name, body, sha256(body));
+        return upload(new Request(original.url + "&confirm=" + token, {
+            method: "POST", headers: original.headers, body, signal,
+        }));
+    }
+    const first = await offer();
+    assert.equal((await confirm(first, Buffer.from("%PDF-another"))).status, 409);
+    assert.equal((await confirm(first, next, AbortSignal.abort())).status, 400);
+    assert.deepEqual(await readFile(path), bytes);
+    await writeFile(path, Buffer.from("%PDF-changed"));
+    assert.equal((await confirm(first)).status, 409);
+    const second = await offer();
+    const saved = await confirm(second);
+    assert.equal(saved.status, 201);
+    const replay = await confirm(second);
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), await saved.json());
+    assert.deepEqual(await readFile(path), next);
+    await rm(path);
+    assert.equal((await confirm(second)).status, 409);
+    assert.deepEqual(await readdir(root), []);
+});
+
+test("replacement charges only the size delta and leaves a full workspace untouched on rejection", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const name = "full.pdf";
+    const path = join(root, name);
+    await writeFile(path, bytes);
+    await writeFile(join(root, "other"), Buffer.alloc(1024 * 1024 - bytes.length));
+    async function replace(body) {
+        const original = request(name, body, sha256(body));
+        const { confirmation } = await (await upload(original)).json();
+        return upload(new Request(original.url + "&confirm=" + confirmation, {
+            method: "POST", headers: original.headers, body,
+        }));
+    }
+    const larger = Buffer.concat([bytes, Buffer.from(" ")]);
+    assert.equal((await replace(larger)).status, 507);
+    assert.deepEqual(await readFile(path), bytes);
+    const sameSize = Buffer.from(bytes.toString().replace("fixture", "changed"));
+    assert.equal((await replace(sameSize)).status, 201);
+    assert.deepEqual(await readFile(path), sameSize);
+    assert.deepEqual((await readdir(root)).sort(), [name, "other"]);
+});
