@@ -26,6 +26,10 @@ node scripts/acceptance/gateway-audit.mjs < scope.log > scope.json
 
 C 线本地 `.git/evidence/ben0303-audit-e09834c4/` 留存 scope.log、scope.json、joined.json 和原始记录。scope.log 的 SHA-256 为 `c98047a9512370a5c562e108fdc057568118f4012a9c54bc0b92bd39ffe909aa`。下文保留调整验收口径前的历史记录。
 
+### PR #164 临时响应补测
+
+上述部署记录对应 `7e36f7e` 的运行代码。后续仅对反向代理在 1xx 后清空响应头的行为补充关联头恢复。使用本地 HTTP 服务执行 `go -C apps/bento-server test -race -count=10 -run '^TestGatewayAuditEarlyHints$' ./internal/gateway`。修复前 103 后的 200 与 502 都缺失请求 ID。修复后两条路径均只返回一个与上游请求一致的 ID。此项在本地复验，未在双集群模拟 103。
+
 ## 2026-12-14 C 线 A04 早期复验
 
 当时正式验收受阻。本次单独核准范围为授权成员的正常访问、后端不可达和原绑定恢复。路由拒绝仅复核已有记录。四线同步基线为 `50ba1bb2339f5026d38af0996db67ca21bad2bf6`。server-007 的 l4 使用独立的 `bento-l4-gw` 网络和临时卷，平台与沙盒 kube-system UID 分别为 `247472e6-0c1a-418c-80e9-21022ac3cdb5`、`d06c86af-1b3c-44d9-bbba-6c1d48459a34`。

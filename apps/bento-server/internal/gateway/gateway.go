@@ -238,13 +238,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	at := time.Now()
+	// ReverseProxy clears response headers after each informational response.
+	// Restore our ID on both paths before the final status is written.
 	proxy := httputil.ReverseProxy{Transport: auditedTransport{audit, g.Transport}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+		w.Header().Set(requestIDHeader, audit.id)
 		if g.ObserveUpstream != nil && !errors.Is(err, errConnectionLimit) && !errors.Is(err, errQuotaUnavailable) && ctx.Err() == nil {
 			g.ObserveUpstream(ctx, value.workspace, binding.Version, true, at)
 		}
 		writeProxyError(w, r, err)
 	},
 		ModifyResponse: func(res *http.Response) error {
+			w.Header().Set(requestIDHeader, audit.id)
 			if g.ObserveUpstream != nil {
 				g.ObserveUpstream(ctx, value.workspace, binding.Version, upstreamUnavailable(res.StatusCode), at)
 			}

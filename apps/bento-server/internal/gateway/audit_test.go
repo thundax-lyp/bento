@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +205,56 @@ func TestGatewayEnvironmentScope(t *testing.T) {
 			t.Logf("status=%d scope_lookups=%d binding_lookups=%d transport_calls=%d", w.Code, store.lookups, lookups, transport.calls)
 			if w.Code != tc.wantStatus || store.lookups != 1 || lookups != tc.wantCalls || transport.calls != tc.wantCalls || w.Header().Get(requestIDHeader) == "" {
 				t.Fatal("unexpected environment routing result")
+			}
+		})
+	}
+}
+
+func TestGatewayAuditEarlyHints(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{{"final_response", 200}, {"transport_error", 502}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids := make(chan string, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ids <- r.Header.Get(requestIDHeader)
+				w.WriteHeader(http.StatusEarlyHints)
+				if tc.status == 502 {
+					panic(http.ErrAbortHandler)
+				}
+				w.Header().Set(requestIDHeader, "backend")
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer upstream.Close()
+			b := Binding{Host: "app.invalid", BackendURL: upstream.URL}
+			store := new(memoryStore)
+			g := Gateway{Store: store, Active: func(context.Context, Identity) bool { return true }, Ready: func(context.Context, string, string) (Binding, bool) { return b, true }}
+			server := httptest.NewServer(&g)
+			defer server.Close()
+			key, err := store.put(t.Context(), false, b.Host, grant{user: Identity{MemberID: "sample"}, workspace: "sample", binding: bindingHash(b)}, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = b.Host
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: key})
+			gotHint := false
+			trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, _ textproto.MIMEHeader) error { gotHint = code == http.StatusEarlyHints; return nil }}
+			res, err := server.Client().Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if !gotHint || res.StatusCode != tc.status || len(ids) != 1 {
+				t.Fatalf("hint=%t status=%d calls=%d", gotHint, res.StatusCode, len(ids))
+			}
+			id := <-ids
+			if id == "" || res.Header.Get(requestIDHeader) != id || len(res.Header.Values(requestIDHeader)) != 1 {
+				t.Fatal("final response lost the gateway request ID")
 			}
 		})
 	}
