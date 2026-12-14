@@ -39,3 +39,30 @@ func testKubernetesConfig(k environment.Kubernetes) config.Kubernetes {
 		PDFWorkspaceQuotaBytes: k.PDFWorkspaceQuotaBytes,
 	}
 }
+
+func TestServiceHostDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name, host            string
+		wantStatus, wantCalls int
+	}{
+		{"environment", "one.apps.invalid", http.StatusNoContent, 1},
+		{"unlisted_service", "files.one.apps.invalid", http.StatusNotFound, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			portalCalls, proxyCalls := 0, 0
+			portal := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { portalCalls++ })
+			proxy := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { proxyCalls++; w.WriteHeader(http.StatusNoContent) })
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Host = tc.host
+			w := httptest.NewRecorder()
+			hostRouter("portal.invalid", "apps.invalid", portal, proxy).ServeHTTP(w, req)
+			t.Logf("status=%d portal_calls=%d proxy_calls=%d", w.Code, portalCalls, proxyCalls)
+			if w.Code != tc.wantStatus || portalCalls != 0 || proxyCalls != tc.wantCalls {
+				t.Fatal("unexpected service dispatch")
+			}
+			if tc.wantCalls == 0 && w.Header().Get("X-Bento-Request-ID") == "" {
+				t.Fatal("missing audit correlation")
+			}
+		})
+	}
+}

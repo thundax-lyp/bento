@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -29,6 +30,7 @@ type Binding struct{ Host, InstanceID, Version, BackendURL, LaunchToken string }
 type Timing = config.GatewayTiming
 
 type Gateway struct {
+	Audit           *slog.Logger
 	Timeouts        config.Timing
 	Timing          Timing
 	PortalOrigin    string
@@ -104,74 +106,93 @@ func backendURL(binding Binding) (*url.URL, bool) {
 
 // Access serves POST /api/v1/workspaces/{workspaceId}/access on the portal.
 func (g *Gateway) Access(w http.ResponseWriter, r *http.Request) {
+	audit := beginAudit(w, g.Audit, "access")
 	user, ok := g.Identity(r)
 	if !ok || !g.Active(r.Context(), user) {
+		audit.decision("deny", "identity")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if g.PortalOrigin != "https://"+r.Host || r.Header.Get("Origin") != g.PortalOrigin {
+		audit.decision("deny", "origin")
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	workspace := r.PathValue("workspaceId")
 	binding, ok, unavailable := g.lookup(r.Context(), user.MemberID, workspace)
 	if unavailable {
+		audit.decision("deny", "binding_unavailable")
 		writeUpstreamUnavailable(w)
 		return
 	}
 	if !ok || binding.Host == "" || binding.Host == r.Host {
+		audit.decision("deny", "binding_missing")
 		http.NotFound(w, r)
 		return
 	}
 	if _, ok := backendURL(binding); !ok {
+		audit.decision("deny", "backend_invalid")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	ticket, err := g.Store.put(r.Context(), true, binding.Host, grant{user: user, workspace: workspace, binding: bindingHash(binding)}, cmp.Or(g.Timing.TicketTTL, config.DefaultTicketTTL))
 	if err != nil {
+		audit.decision("deny", "store_unavailable")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	audit.decision("allow", "ticket_issued")
 	w.Header().Set("Content-Type", "application/json")
 	entry := url.URL{Scheme: "https", Host: binding.Host, Path: entryPath, RawQuery: "ticket=" + ticket}
 	json.NewEncoder(w).Encode(map[string]string{"entryUrl": entry.String()})
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	route := "application"
+	if r.URL.EscapedPath() == entryPath {
+		route = "entry"
+	}
+	audit := beginAudit(w, g.Audit, route)
 	if r.Method == http.MethodConnect || r.URL.IsAbs() || r.URL.Host != "" ||
 		!strings.HasPrefix(r.URL.Path, "/") || strings.HasPrefix(r.URL.Path, "//") {
+		audit.decision("deny", "request_target")
 		http.NotFound(w, r)
 		return
 	}
-	if r.URL.EscapedPath() == entryPath {
-		g.exchange(w, r)
+	if route == "entry" {
+		g.exchange(w, r, audit)
 		return
 	}
 	// Only the ticket exchange is exposed in Bento's reserved namespace.
 	for _, route := range []string{r.URL.Path, path.Clean(r.URL.Path)} {
 		if route == "/_bento" || strings.HasPrefix(route, "/_bento/") {
+			audit.decision("deny", "reserved_route")
 			http.NotFound(w, r)
 			return
 		}
 	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
+		audit.decision("deny", "session_missing")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	value, err := g.Store.get(r.Context(), false, r.Host, cookie.Value)
 	if errors.Is(err, sql.ErrNoRows) {
+		audit.decision("deny", "session_invalid")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
+		audit.decision("deny", "store_unavailable")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	origin := r.Header.Get("Origin")
 	if (origin != "" && origin != "https://"+r.Host) ||
 		(origin == "" && (r.Method != http.MethodGet && r.Method != http.MethodHead || r.Header.Get("Upgrade") != "")) {
+		audit.decision("deny", "origin")
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -186,15 +207,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 	binding, current, unavailable := g.current(r, value)
 	if unavailable {
+		audit.decision("deny", "binding_unavailable")
 		writeUpstreamUnavailable(w)
 		return
 	}
 	if !current {
+		audit.decision("deny", "grant_inactive")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	backend, ok := backendURL(binding)
 	if !ok {
+		audit.decision("deny", "backend_invalid")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -207,19 +231,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer stream.finish()
 		if r.Header.Get("Upgrade") != "" || acceptsEventStream(r.Header.Values("Accept")) {
 			if err := stream.reserve(ctx, value.user.MemberID); err != nil {
+				audit.decision("deny", "quota")
 				writeProxyError(w, r, err)
 				return
 			}
 		}
 	}
 	at := time.Now()
-	proxy := httputil.ReverseProxy{Transport: g.Transport, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+	// ReverseProxy clears response headers after each informational response.
+	// Restore our ID on both paths before the final status is written.
+	proxy := httputil.ReverseProxy{Transport: auditedTransport{audit, g.Transport}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+		w.Header().Set(requestIDHeader, audit.id)
 		if g.ObserveUpstream != nil && !errors.Is(err, errConnectionLimit) && !errors.Is(err, errQuotaUnavailable) && ctx.Err() == nil {
 			g.ObserveUpstream(ctx, value.workspace, binding.Version, true, at)
 		}
 		writeProxyError(w, r, err)
 	},
 		ModifyResponse: func(res *http.Response) error {
+			w.Header().Set(requestIDHeader, audit.id)
 			if g.ObserveUpstream != nil {
 				g.ObserveUpstream(ctx, value.workspace, binding.Version, upstreamUnavailable(res.StatusCode), at)
 			}
@@ -234,6 +263,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}}
+	audit.decision("allow", "binding_verified")
 	proxy.ServeHTTP(w, r)
 }
 
@@ -246,34 +276,40 @@ func writeUpstreamUnavailable(w http.ResponseWriter) {
 	http.Error(w, "Workspace application temporarily unavailable", http.StatusBadGateway)
 }
 
-func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
+func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request, audit routeAudit) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	key := r.URL.Query().Get("ticket")
 	if r.Method != http.MethodGet || key == "" {
+		audit.decision("deny", "entry_request")
 		http.NotFound(w, r)
 		return
 	}
 	value, err := g.Store.get(r.Context(), true, r.Host, key)
 	if errors.Is(err, sql.ErrNoRows) {
+		audit.decision("deny", "ticket_invalid")
 		http.NotFound(w, r)
 		return
 	}
 	if err != nil {
+		audit.decision("deny", "store_unavailable")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	binding, current, unavailable := g.current(r, value)
 	if unavailable {
+		audit.decision("deny", "binding_unavailable")
 		writeUpstreamUnavailable(w)
 		return
 	}
 	if !current {
+		audit.decision("deny", "grant_inactive")
 		http.NotFound(w, r)
 		return
 	}
 	backend, ok := backendURL(binding)
 	if !ok {
+		audit.decision("deny", "backend_invalid")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -282,8 +318,9 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 	launch := url.URL{Scheme: backend.Scheme, Host: backend.Host, Path: "/", RawQuery: url.Values{"token": {binding.LaunchToken}}.Encode()}
 	req := (&http.Request{Method: http.MethodGet, URL: &launch, Header: make(http.Header)}).WithContext(ctx)
 	req.Host = r.Host
-	client := http.Client{Transport: g.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: auditedTransport{audit, g.Transport}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	at := time.Now()
+	audit.decision("allow", "binding_verified")
 	res, err := client.Do(req)
 	if err != nil {
 		if g.ObserveUpstream != nil && r.Context().Err() == nil {
