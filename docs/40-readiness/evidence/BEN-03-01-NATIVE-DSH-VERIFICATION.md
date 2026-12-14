@@ -1,5 +1,11 @@
 # BEN-03-01 原生 DSH Web 正常使用
 
+## 2026-12-14 正式验收判定
+
+[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)支持本场景通过。两端 WebSocket 均为 101，各观察到 62 帧，页面分别显示本轮提交对应的标记。核准范围采用固定流式夹具，真实模型推理及生产入口另验。
+
+## 历史验证
+
 场景归属 BEN-A01，变更基线为 `be23049`。核对已就绪 Workspace 的门户与原生 DSH 入口、HTTP 资源、WebSocket 和固定流式回复。
 
 ## 版本与验证条件

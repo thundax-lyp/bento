@@ -1,5 +1,11 @@
 # BEN-01-03 已保存 PDF 的跨用户隔离
 
+## 2026-12-14 正式验收判定
+
+[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)支持本场景通过。两名成员各自可用。跨账号入口和操作查询与不存在资源同为 404 且响应一致，已用票据返回 404，跨账号 WebSocket 被拒。下方已保存 PDF 的隔离验证另列，保留其原环境限定。
+
+## 历史验证
+
 场景归属 BEN-A01。起始提交为 `9cffe836777695eb0bccd352b487011bedd60ff3`。本次补跑已保存 PDF 的文件入口，与同场景的门户入口、操作查询、票据重放及实际 DSH WebSocket 结果一并核对。 [已有隔离双集群浏览器证据](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md)
 
 ## 隔离环境与复测
