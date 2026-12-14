@@ -147,7 +147,7 @@
 | BEN-09-03  | 正常退出                   | A03（正常退出） / P03（全量）           | 已实现   | 受阻     | 核准 MVP 正常退出通过，实测断连、保留原卷与审计取回    | 核准生产保留期限与运营策略后在生产环境联验   | [证据](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)       |
 | BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 已实现   | 受阻     | 隔离双集群已验证活动断连、迟到绑定、销毁等待和回执恢复 | 未挂载关停的可信释放、生产后端与多副本       | [证据](evidence/BEN-09-04-EXIT-VERIFICATION.md)                 |
 | BEN-09-05  | 重投与重新加入             | P03                                     | 已实现   | 受阻     | 核准 MVP 四项通过，修复销毁后首次打开                  | 生产组织 OIDC、部署和运营恢复策略            | [证据](evidence/BEN-09-05-REJOIN-VERIFICATION.md)               |
-| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 已实现   | 受阻     | 分轮隔离验证原卷取回、HTTPS 领取、合成交接记录和拒绝   | 核准组织渠道、真实外部回执和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
+| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 已实现   | 受阻     | 隔离原卷取回与领取通过，另验合成交接与拒绝             | 核准组织渠道、真实外部回执和目标环境         | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
 
 ### BEN-10 Workspace 销毁
 
@@ -189,11 +189,11 @@
 
 A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OIDC、浏览器、原生 DSH Web 和持久卷。跨副本撤权时限、节点故障、并发恢复和备份演练另见生产验收。
 
-| 验收组  | 开发与验收状态 | 当前结论                                                            | 待验缺口                                                | 证据或验收入口                                                                                                                                                                                                 |
-| ------- | -------------- | ------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BEN-A01 | 已实现／通过   | 核准双 K3s、Keycloak、CSI 与原生 DSH 路径八项通过（流式模型夹具）   | 真实模型和生产 OIDC、入口、私网权限、CSI 均需要单独复验 | [证据](evidence/BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)                                                                                                              |
-| BEN-A02 | 已实现／通过   | 核准双集群验证 PDF 定位、原卷重开、写入权回收和限额保护             | 生产入口、CSI、跨节点恢复、生产配额和覆盖及中断复验     | [PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)、[BEN-05-05](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)、[BEN-05-06](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) |
-| BEN-A03 | 已实现／受阻   | A、C 两线隔离通过两组必测项，含超期拒绝、原卷容量单次入账与对照读回 | 核准目标环境联验和真实运营对外交付待办                  | [C 线复验](evidence/BEN-A03-EXIT-VERIFICATION.md#134-与-136-合入后的标准浏览器复验)、[A 线原卷容量回收](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#2026-12-12-a-线原卷容量回收联验)              |
+| 验收组  | 开发与验收状态 | 当前结论                                                             | 待验缺口                                                | 证据或验收入口                                                                                                                                                                                                 |
+| ------- | -------------- | -------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BEN-A01 | 已实现／通过   | 核准双 K3s、Keycloak、CSI 与原生 DSH 路径八项通过（流式模型夹具）    | 真实模型和生产 OIDC、入口、私网权限、CSI 均需要单独复验 | [证据](evidence/BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)                                                                                                              |
+| BEN-A02 | 已实现／通过   | 核准双集群验证 PDF 定位、原卷重开、写入权回收和限额保护              | 生产入口、CSI、跨节点恢复、生产配额和覆盖及中断复验     | [PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)、[BEN-05-05](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)、[BEN-05-06](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) |
+| BEN-A03 | 已实现／受阻   | 84f25ca 隔离通过退出取回、超期拒绝、销毁锁定与容量单次入账，对照可读 | 本轮目标核准、真实运营交接与接收回执待补，备份待确认    | [B 线正常取回](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)、[C 线短保留](evidence/BEN-A03-EXIT-VERIFICATION.md)、[A 线销毁](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)             |
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **2/3 通过**。
 
