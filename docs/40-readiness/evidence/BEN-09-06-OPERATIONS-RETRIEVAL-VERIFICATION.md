@@ -2,6 +2,24 @@
 
 HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实际使用的 Provider、凭证与数据范围保留。记录尚未将每轮运行绑定至精确源码提交。
 
+## 2026-12-14 B 线正常退出与单文件取回预执行
+
+运行 `ben-a03-retrieval-84f25ca` 使用提交 `84f25caa21ce34576d014eb59f1ffc274a358b32` 的 Server、DSH 启动配置和浏览器脚本。Go 1.25.3 构建的 Server 在平台 Pod 回读镜像 ID 为 `sha256:3b1d4c62cff6c5a11c00a08098aabd79093c4016aec58a98e3287ee942d003c4`。两名成员的原生 DSH 0.2.2-rc.5 镜像均为 `sha256:d51e5df30e76e67ad219216f601124eee62076b23701917b7fbeb73806fc7815`。
+
+按[双集群复跑入口](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md#核准-mvp-环境的复跑入口)准备两个独立 K3s v1.34.1+k3s1 集群、Keycloak 26.8.2 测试 realm、PostgreSQL 17.11 专库、Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1。两名受邀成员和一名授权运营经 HTTPS 登录，各成员新建 1 GiB、`Immediate`、`Retain`、`ReadWriteOncePod` 的 Workspace。使用 Chrome 120.0.6099.199、Playwright 1.66.0 和 Node.js 22.23.2，执行 `node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_A03_BROWSER_CONFIG" "$BENTO_A03_EVIDENCE"`。
+
+准备轮前两次在打开环境时中断。给浏览器和请求上下文配置同一回环代理后，对照成员入口仍三次返回 `502`。平台节点直连对照 Pod 被拒，沙盒节点能访问该 Pod。本轮使用单副本 Server、独立 HTTPS 反向代理和沙盒节点内仅转发至原对照 Pod 的 TCP 中继。Server CPU 上限从 2 核调整到 6 核，Gateway 绑定时限 45 秒，认证查询、配额查询和兑换时限各 20 秒。未修改应用代码。
+
+### 本轮判据与原件
+
+- 第六次执行的 11 项断言均通过。两条原生 WebSocket 均为 `101`。运营退出 `c9e0b18d-86b9-45bc-b9f8-d4c023634fb5` 先显示 `pending_confirmation`。旧会话、未兑换票据、旧环境和重新登录分别返回 `401`、`404`、`401`、`403`，原连接在 107 毫秒内关闭。
+- 北京时间 10:24:59.543520 退出生效，10:25:07.955844 确认写入权回收。CRI/CSI 回执关联关闭操作 `bd48c3a1-d581-4abf-baf6-ddcd76d3472f`。门户显示保留截止 11:24:59.543520 与组织工单渠道。原 PVC/PV UID `6cec27c4-398b-46d6-8a8e-e83d98a49eca` / `ffd2b003-c7b8-4a02-851d-cb8b7ab50020` 前后不变，均为 `Bound`。对照成员的连接、Pod、原卷与文件保持可用。
+- 普通成员授权请求返回 `403`，审计无取回记录。运营通过测试工单仅授权 `bento-a03-902c1056-34b0-4a04-9b63-0ce4457096d5.pdf`。取回 `db968517-6359-4f63-8bd4-4095b1366e93` 关联原退出、关闭、原卷、工单和操作者。独立受限 Runner 的 Job UID 为 `a9e5d95a-075e-459a-a27a-9acb3416b5ab`。审计显示清理已确认，回读无取回 Job 或 Pod。
+- 原卷只读复核、暂存和浏览器领取均为 345 字节，SHA-256 为 `48e5a9d641811d3f48cbf4722e14c26263830ced5d93b6e1fde42f6471e10990`。领取 `f869db09-9359-426e-84ac-649aaf602b52` 为 `server_write_completed`，页面交接状态为未确认，专库交接记录为零。另在独立数据库运行 `TestRetrievalAcceptanceHTTP` 通过，仅覆盖合成交接与拒绝逻辑。
+- B 线受限归档 `evidence/ben-a03-retrieval-84f25ca/` 中 `run6.json` 的 SHA-256 为 `da0e62adbf67e40f2200bbef84753eb69d32ef1a0c540c5b3a38de072be66c25`。同目录保留前五次失败记录、`masked.json`、`exit.json`、`fence.json`、`audit.json`、原卷快照、版本、`replay.md` 和 `cleanup.log`。预执行环境已拆除，`sha256sum -c SHA256SUMS --quiet` 校验 22 项通过。
+
+本轮仅为隔离技术预执行。目标环境负责人须核准适用版本、拓扑和保留策略并复验。组织授权运营须核验真实工单与领取人，经核准渠道交付，取得接收回执并关联原领取审计后复核交接状态。正式验收保持受阻。
+
 ## 2026-12-12 本机双 K3s 联验
 
 应用基线 `9f684b3bc237789a915022e40901db8ddb9e5046`，部署镜像 `bento-local-server:9f684b3`，镜像 ID `sha256:ac60a3f399d1d9eb6b5bf1f61cedf6e1f0731b724cb3c70c97c2ebd71c2678cf`。两份样本使用验收脚本提交 `2c2b4932d24485bb0cbe5fd95ffbe4cb7641f372`。WORKER A 取得共享时段后运行本线专用 NGINX HTTPS、Keycloak 26.8.2、PostgreSQL 17.12、Agent Sandbox 1.0.10、HostPath CSI 1.17.1 及 DSH 0.2.2-rc.5。平台与沙盒均运行 K3s `v1.34.1+k3s1`，`kube-system` UID 分别为 `f1fade84-0281-4dcf-8b61-daf7df1bdf8d` 与 `25c865b3-3045-4eb3-9aab-af6bed26d0a9`。
