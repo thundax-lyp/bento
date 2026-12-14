@@ -1,5 +1,7 @@
 # BEN-07-01 运营退出与后端观测联验
 
+在线删除与容量回收以本轮样本和 HostPath 分配记录为限。物理空间释放、备份处置分别核对，不能由卷对象消失推定。相关 PR [#163](https://github.com/thundax-lyp/bento/pull/163)。
+
 ## 2026-12-14 A04 正式验收
 
 **BEN-07-01 通过。** 用户经 MASTER 单项核准独占双 K3s 上的测试运营角色查询异常、授权退出、回读审计及本轮临时样本的处置分项。按[需求](../../10-requirements/BENTO-REQUIREMENTS.md)和[接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)，以状态页、原操作、实际资源与数据库记录一致为判据。缺回执时不能推定成功。此次重新实测，未沿用下方 C 线结果。

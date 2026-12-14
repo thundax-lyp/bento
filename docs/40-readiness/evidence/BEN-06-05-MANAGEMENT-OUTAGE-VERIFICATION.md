@@ -1,5 +1,7 @@
 # BEN-06-05 后端管理入口和管理网络故障
 
+预设 30 秒中断时，新请求在 32.516 秒成功。额外长中断轮耗时 87.523 秒，超过 60 秒门槛，该轮只支持保护行为。相关 PR [#172](https://github.com/thundax-lyp/bento/pull/172)。
+
 适用 BEN-A04、BEN-P01，变更基线为 `de2f279`（#71）。复用 [创建对账](BEN-02-03-CREATE-VERIFICATION.md)和[双集群部署装配](BEN-06-01-DUAL-CLUSTER-VERIFICATION.md)。
 
 ## 2026-12-14 A 线单项验证
@@ -9,7 +11,7 @@
 ### 版本和拓扑
 
 - 任务基线 `c6b479149a689b1d7abc01ee1c92a8ea9e8f28d0`，经 #170 和 #171 快进至 `0405bbd`。沿用 [BEN-06-01 的镜像构建](BEN-06-01-DUAL-CLUSTER-VERIFICATION.md)和 [BEN-06-02 的平台装配](BEN-06-02-PLATFORM-FAILOVER-VERIFICATION.md)。`git diff --name-only 9a2275c 0405bbd` 仅有文档。平台两节点各一份 Nginx 1.27 和 Server `9a2275c-r1`，Server 二进制 SHA-256 均为 `152a5da75aee4fa9772344c593a00e5f50d3ec7d682ccc4662e497188cf4e41b`。原生 DSH `2439893` 含 #159，镜像 ID `7a6c162cf0938ebb04eaeb7c955d23a3ff62a3ea51432c604b58f41eba3a1d3b`，`dsh --version` 为 `0.2.2-rc.5`，PDF 包 client.mjs SHA-256 为 `78e70b894a01c2ded1ec5417aa035fc3c4653e4c0ee4038c9d43e9597cff1e6b`。模型响应固定。
-- server-007 的 l2 独占目录 `ben0605-c6b4791`。K3s v1.34.1+k3s1 双集群各两节点，kube-system UID 前缀分别为 f75b742e 和 59244948。独立 PostgreSQL 17、Keycloak 26.8.2、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 RWOP 卷。两个平台节点经独立 TCP 入口访问沙盒 API，保留 TLS 证书校验。应用流量经独立路由直达 Pod 3000。管理与应用共用宿主网络，注入仅影响管理端点。
+- 受控主机的 l2 独占目录 `ben0605-c6b4791`。K3s v1.34.1+k3s1 双集群各两节点，kube-system UID 前缀分别为 f75b742e 和 59244948。独立 PostgreSQL 17、Keycloak 26.8.2、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 RWOP 卷。两个平台节点经独立 TCP 入口访问沙盒 API，保留 TLS 证书校验。应用流量经独立路由直达 Pod 3000。管理与应用共用宿主网络，注入仅影响管理端点。
 
 ### 复跑和首次记录
 
