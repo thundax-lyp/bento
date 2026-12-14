@@ -1,5 +1,7 @@
 # BEN-05-02 重开原卷验证
 
+四种卷异常均阻止进入，恢复后从原路径读回原文件。缺卷用缺失的 PVC 引用验证，未销毁原盘。相关 PR [#161](https://github.com/thundax-lyp/bento/pull/161)。
+
 ## 2026-12-14 B 线 A04 原卷异常与恢复
 
 ### 结论与范围
@@ -88,12 +90,12 @@ Server 绑定不符阶段以替身返回归属一致的就绪观测，分别报�
 | 绑定版本             | `9ffd427e-5b1e-4507-8989-c76738014154` → `9ffd427e-5b1e-4507-8989-c76738014154/364da058630fb1296b4120cbdc9c1c7a7028c05e944be28e412ab9b067e5e229` |
 | 同路径与前后 SHA-256 | `/workspace/reopen-proof.txt` · `5bef8b869f48220c7763d8092fb90056499126252ce3189921ccf24767f6d0d9`                                               |
 
-## server-007 独占复跑
+## 独占复跑
 
-2026-12-11 10:43:33（北京时间），在 `server-007` 的 C 线目录 `/home/ser-zj/bento-dev/bento-l4/ben0502` 启动正式复跑。`scenario.log` 首两行记录启动时间、主机、资源和实际 Go 测试入口。节点与命名空间为 `bento-l4-ben0502`，PostgreSQL 容器为 `bento-l4-ben0502-db`。环境为 Linux amd64，K3s、Agent Sandbox、HostPath CSI 和 PostgreSQL 版本与本机验收相同。镜像在本机拉取后导入独占 K3s。
+2026-12-11 10:43:33（北京时间），在受控主机的 C 线目录 `$RUN_ROOT/ben0502` 启动正式复跑。`scenario.log` 首两行记录启动时间、主机、资源和实际 Go 测试入口。节点与命名空间为 `bento-l4-ben0502`，PostgreSQL 容器为 `bento-l4-ben0502-db`。环境为 Linux amd64，K3s、Agent Sandbox、HostPath CSI 和 PostgreSQL 版本与本机验收相同。镜像在本机拉取后导入独占 K3s。
 
 ```text
-BEN-05-02 start=2026-12-11T10:43:33+08:00 host=server-007 node=bento-l4-ben0502 postgres=bento-l4-ben0502-db
+BEN-05-02 start=2026-12-11T10:43:33+08:00 host=受控主机 node=bento-l4-ben0502 postgres=bento-l4-ben0502-db
 === RUN   TestReopenOriginalVolumeKubernetesHTTP
 --- PASS: TestReopenOriginalVolumeKubernetesHTTP (76.49s)
 ```

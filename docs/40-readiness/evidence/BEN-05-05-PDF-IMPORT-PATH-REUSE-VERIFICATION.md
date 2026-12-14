@@ -1,5 +1,7 @@
 # BEN-05-05 · PDF 导入与原路径复用实测
 
+导入成功只证明文件已发布。原生 DSH 在新会话按原路径读回同一 PDF，才支持路径复用结论。相关 PR [#149](https://github.com/thundax-lyp/bento/pull/149)。
+
 **BEN-05-05 通过。** [BEN-A02 核准 MVP 验收](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-核准-mvp-验收)使用 Chromium 导入 PDF，核对保存回执与界面路径。停止后重开，在新 DSH 会话按文件名和路径分别找回文件并校验摘要。
 
 ## 核准前的验证记录

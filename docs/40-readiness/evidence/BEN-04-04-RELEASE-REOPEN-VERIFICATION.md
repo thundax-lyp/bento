@@ -1,5 +1,7 @@
 # BEN-04-04 释放计算资源后重开
 
+释放与重开分两步核对。先确认旧 Pod 消失且写入端归零，再确认新 Pod 复用原 PVC。相关 PR [#149](https://github.com/thundax-lyp/bento/pull/149)。
+
 **BEN-04-04 通过。** [BEN-A02 核准 MVP 验收](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-核准-mvp-验收)确认释放后原 Pod 已删除、可写 Pod 为零，旧入口失效。新 Pod 挂载原 PVC/PV，文件摘要一致。
 
 ## 核准前的验证记录

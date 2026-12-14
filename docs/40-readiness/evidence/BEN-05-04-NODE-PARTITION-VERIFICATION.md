@@ -1,5 +1,7 @@
 # BEN-05-04 节点失联时的写入权验证
 
+失联期间两次 409 保留了旧写入端的保护。核对断电和旧卷分离后再判断新节点能否写入。应用数据连续性见 [BEN-05-09](BEN-05-09-DSH-RECONNECT-VERIFICATION.md)。相关 PR [#165](https://github.com/thundax-lyp/bento/pull/165)。
+
 ## 2026-12-14 B 线 A04 正式验收
 
 **BEN-05-04 通过。** 用户在主会话核准本项使用独占双 K3s、两个沙盒候选节点、真实 CSI、独立 Fence、双 Server、原生 DSH、Keycloak 和 HTTPS。旧节点失联且仍可写时，两副本均拒绝重开。独立观察器确认原客体断电、原卷解绑后，Server 先提交写入权回收，再接受新代次。接替节点从同一原卷读回已确认文件和失联期写入，并完成新文件写入。判据见[需求](../../10-requirements/BENTO-REQUIREMENTS.md)和 [K8S-P04](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p04-沙盒与存储单节点故障旧写入权回收) 的节点失联步骤。
