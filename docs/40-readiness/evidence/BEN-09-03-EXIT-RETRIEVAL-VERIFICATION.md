@@ -8,6 +8,12 @@
 
 本地首次未设置数据库时退出测试跳过。改用隔离 PostgreSQL 17.12，设置 `BENTO_WORKSPACE_TEST_DATABASE_URL` 后执行 `go -C apps/bento-server test -count=1 -v ./internal/workspace -run '^TestExit'`，立即撤权与释放后保留、待重开不能误判保留、迟到初始绑定协调三项均通过。
 
+### 取回授权的判据与复验
+
+现场普通成员无入口且运营页面返回 403，数据库仅 operator 持有运营角色。服务端另由[取回处理器](../../../apps/bento-server/internal/workspace/retrieval.go)先检查运营角色，受理事务内再用 [RequireOperator](../../../apps/bento-server/internal/workspace/roles.go) 复核。对比旧轮 `c80e403` 与本轮，两个文件及 internal/auth 无差异，http.go 有其他改动，未改变取回路由注册。下文旧轮普通成员提交 403 且无记录只作为同一权限逻辑的历史佐证。
+
+在本轮代码和另一空白 PostgreSQL 17.12 上执行 `go -C apps/bento-server test -count=1 -v ./internal/workspace -run '^TestRetrievalAcceptanceHTTP$'`，实跑通过。[HTTP 回归](../../../apps/bento-server/internal/workspace/retrieval_test.go)使用独立合成身份和 Provider 替身，普通成员提交取回、领取及查领取审计均为 403，不合格申请未进入 Provider。现场运营受理、Job 及领取证据见下文。未在现场额外构造普通成员的取回请求。
+
 ### 运行版本与复跑
 
 执行期间快进到 `d95ff4138b2e1bbc8c2441e616c73d3aea7fb855`，#170 仅改 BEN-05-08 相关文档，复核 apps 和 deploy 无变化。双 Server 构建提交 `9a2275c6f4c3245de88787142692195c13ddcc3f`，两副本镜像 ID 前缀 `f7e6db83ad0b`，运行文件 SHA-256 均为 `50dddd79dca04038b935995b258646c61a7ab8f925aaf745b78db518a3f792d2`。两原生 DSH 0.2.2-rc.5 使用 #159 的 `29d50360d269224b7d2e6af6174ff0f1235e21f6`，镜像 ID 前缀 `939f43c333b0`，进程、PDF client、host 摘要前缀依次为 `bc17c508ffee`、`78e70b894a01`、`26933292fd5b`。后两项与仓库相符。K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、Keycloak 26.8.2、PostgreSQL 17.11、Chromium 160.0.8195.19。使用独立数据库、realm、临时身份、RWOP 原卷、Immediate、Retain 和 720h。仅运营身份具有 operator 角色。
