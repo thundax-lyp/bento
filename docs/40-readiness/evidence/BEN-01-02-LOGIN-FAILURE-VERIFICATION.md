@@ -70,3 +70,13 @@ A 线从 `eeb21d0` 建分支，快进至 `94d7249`。执行 `git diff --name-onl
 执行 `bash teardown.sh` 按资源 ID 和标签清理临时容器、卷、网络、凭据和浏览器配置。常驻 Bento 2/2，回环 18082 仍监听。原件和脚本留在上述私有目录，执行 `sha256sum -c SHA256SUMS` 复核，清单 SHA-256 为 `aa1aeaf84a8fc6453e555b19f93fa9c69afa6749bd9bd3ca088880be4126ee4b`。复跑需新建独占环境和临时成员。
 
 验后同步 `29d5036`。新增运行变化仅在 DSH PDF 导入，`git diff --exit-code 805f4ec 29d5036 -- apps/bento-server` 无差异。本次没有启动 DSH 沙盒，未重新部署 PDF 导入组件。
+
+### 2026-12-14 补测失效提示与实际资源增量
+
+**模拟发行方联验通过，BEN-01-02 整项仍受阻。** 本轮任务提交 `f5d4d75`，与主线 `29d5036` 仅差本页。复核 `git diff --exit-code 805f4ec HEAD -- apps/bento-server` 无差异。两副本运行镜像 ID 与上节一致。未修改业务代码或原有成员数据。
+
+在 server-007 的 `bento-l2/ben0102-f5d4d75` 重建独占双 K3s v1.34.1+k3s1、Bento 2/2、PostgreSQL 17.11、Sandbox 控制器 1/1、CSI 4/4 和私有 HTTPS 入口。用 Node.js 22.23.5 固定返回失效错误，未签发真实凭据。准备三条临时准入记录。部署就绪后执行 `bash run.sh`，Playwright 1.66.0 驱动 Chromium 从门户首页正常进入登录。模拟发行方记录两次 `invalid_grant`，浏览器一次回调返回 401，显示 `Authorization code is invalid or expired. Start a new login.`。
+
+核对 `evidence/before`、`after` 和 `delayed`。从首份快照到延迟复查共 28 秒，三次登录会话、默认 Workspace 绑定、Sandbox、业务 Pod 和 PVC 均为 0，准入记录均为 3。两次沙盒命名空间事件查询均为空。执行 `bash teardown.sh` 清理本轮临时资源，常驻服务仍为 2/2。原件与脚本在上述目录可用 `sha256sum -c SHA256SUMS` 核对，清单摘要为 `9feac3381d6d90562281eb15173c0297855306b0a105d647f34e13480f7e5942`。
+
+本机另以临时 PostgreSQL 17.12 重跑上文竞态测试两轮，失效和重复回调均通过。重复回调只在仓库隔离测试中验证，Provider 为替身。独占集群本次只验证失效错误处理，不能证明真实 Keycloak 过期行为或重复回调下的实际沙盒增量。正式结论须核准模拟发行方的适用范围，并补齐剩余断言的合规目标证据。
