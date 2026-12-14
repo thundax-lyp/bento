@@ -1,5 +1,7 @@
 # BEN-02-04 准备失败
 
+当前结论见[双集群正式复验](#2026-12-14-c-线双集群正式复验)。以下为历史记录。
+
 验收阶段为 BEN-A04，变更基线为 `eaf4749`（#60）。隔离实验使用真实 Chromium、Bento HTTPS 门户与 Gateway、签名测试 OIDC、PostgreSQL 17、可控 Provider 及私有文件后端。Kubernetes 命令替身用于核对拒绝与事件分类。
 
 ## 版本与验证条件
@@ -41,3 +43,32 @@ BENTO_WORKSPACE_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
 ## 历史验收记录
 
 BEN-02-04 在本地隔离 Chromium、HTTPS、签名 OIDC、PostgreSQL 与测试 Provider 验证四类准备失败。刷新保留操作，失败期间入口关闭，恢复后复用原分配并读回旧文件，控制 Workspace 持续可读。核准目标上的 Kubernetes、CSI 和原生 DSH 故障注入待完成。
+
+## 2026-12-14 C 线双集群正式复验
+
+BEN-02-04（A04）通过。用户本轮单独核准四类故障与恢复。仅操作 server-007 的 C 线独立临时集群、成员与卷。常驻入口和绑定未切换，结束时常驻两个 Pod 零重启，两块 PVC 仍绑定原 PV。结论限于首次分配，不外推到其他后端或整个 A04。
+
+### 版本和边界
+
+源码 `29d50360d269224b7d2e6af6174ff0f1235e21f6`。与 `765bf2a` 比较，运行变更仅为 #159 PDF 扩展。两份 Server 的 imageID 均为 `sha256:e8e2f602cb177cb12be4c86e690a370a6d05764b729363b212c8e83ab7f04280`，各自进程 SHA-256 均为 `b692505243e6e12e921ff0f99e708880ff4548fee4ef3127c38c6e6fa609333d`。沿用原生 DSH 0.2.2-rc.5 基层，按当前源码重新复制启动文件与扩展。运行 imageID 为 `sha256:f5c3b14f724ef7d1ff1e579a69663b6f3e7bf62244ab497f9c29815da217b462`。容器内 host.mjs、client.mjs 的 SHA-256 分别为 `26933292fd5b4a116512e00c6be983df34fa5dd057b90d97c0f5a5df39ab6f70`、`78e70b894a01c2ded1ec5417aa035fc3c4653e4c0ee4038c9d43e9597cff1e6b`，与源码一致。
+
+双 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、RWOP、PostgreSQL 17、Keycloak 26.8.2。独立网络内 HTTPS 18084，门户与 OIDC 发现链校验通过。Chromium 160.0.8195.19 固定临时叶证书公钥，经门户登录和点击。Provider 角色可列举命名空间 Event。
+
+### 复跑与结果
+
+只在新建的空白同构环境执行。给四名临时成员分配独立账户。先在沙盒命名空间将 ResourceQuota 的 `count/sandboxes.agents.x-k8s.io` 设为 0，逐人从门户打开。确认每块卷已绑定且无 Pod 引用，在对应 CSI 测试目录写入以 PV 名加换行组成的 a04.txt，记录摘要。其余成员用这一步预置原卷，解除配额后分别注入下表故障。表中为原操作、PVC 和最终 Pod 的 UID 前八位。
+
+| 故障及解除方式                                                                                                           | 公开阶段与重试条件                                  | 操作 / PVC / Pod               |
+| ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | ------------------------------ |
+| Sandbox 配额拒绝创建，保留配额重试仍拒绝，删除配额后重试                                                                 | backend_rejected，联系管理员解除拒绝                | 329463bd / 2f346008 / 1bb89fe5 |
+| 64 CPU 节点用空闲 Pod 申请 60 CPU，LimitRange 默认申请 6 CPU，确认 FailedScheduling 的 Insufficient cpu 后撤除两者       | insufficient_capacity，等待管理员补足计算或存储容量 | 12a3dca3 / fc7af309 / ab95a9a5 |
+| 未挂载临时卷目录改名保留，原位放空文件，确认该 Pod 的 FailedMount 后移走空文件并恢复原目录                               | volume_mount_failed，联系管理员恢复原卷挂载         | 04bca62a / 4794bd38 / 3b889f31 |
+| 临时卷中把 .dsh/profiles/web/cordis.yml 预置为空目录，确认原生容器退出及 CrashLoopBackOff，仅移除空目录，原 Pod 重启恢复 | dsh_startup_failed，联系管理员恢复 DSH 服务         | 8136fb27 / af46513f / ad0c039b |
+
+每项均核对操作与摘要同为 `preparation_failed`，阶段一致，无 appUrl，申请 access 返回 404。刷新后显示「重试准备」。解除故障后点击重试，若控制器仍在恢复，待就绪后重新从门户进入。四个原操作逐一回查 HTTP 200、`succeeded`，原 Workspace 均 ready，原生 DSH 的 remote.mux 均返回 101 且双向有帧。按 Pod 的 PVC 引用、Sandbox owner UID 与 PV 绑定逐一核对，每个样本仅一套资源。五块卷从 /workspace 读回的样本摘要均与预置值一致。
+
+额外的第五份样本为首次 DSH 注入尝试。无效 YAML 被原生启动流程重写，短暂挂载告警和探针失败未计为 DSH 故障通过。改用新成员和空目录复测。部分首次观察在页面跳转后等待门户元素超时，或在控制器恢复前仍显示失败。保留这些日志，以重新登录的 ready 记录、双向帧及原操作终态核对恢复。
+
+### 原始证据
+
+C 线受控目录 `ben0204-29d5036/evidence`，清单 SHA-256 为 `97e25de03be87d1dcfd71797d789aa3b3b2f7360933bbf5b4220b15c51f2ad3f`。执行 `sha256sum -c SHA256SUMS`。核对 preflight.txt、images.txt、live.txt、各阶段浏览器日志、operations.log、events.txt、crash.txt、links.txt、ready.txt、seed.txt、seed5.txt 和 final.txt。浏览器观察脚本为 run.mjs，终态回查为 verify.sh 与 verify.mjs。复跑时更新临时环境地址，使用空的信号目录，在确认故障并修复后创建对应成员的 .go 文件。不得重用常驻成员或卷。
