@@ -393,7 +393,7 @@ sequenceDiagram
     B-->>U: 转发读取结果
 ```
 
-导入由沙盒内 DSH Web 能力或插件处理，并写入原 Workspace。Bento 提供授权代理、持久数据绑定和重挂载。DSH 自行加载会话与配置。
+导入由镜像内的 [DSH Web 扩展](../../deploy/images/dsh/pdf-import/host.mjs)处理。扩展核对文件版本、导入额度和覆盖确认，在原 Workspace 内发布文件。Bento 提供授权代理、持久数据绑定和重挂载。DSH 自行加载会话与配置。
 
 ### 创建超时与副本接手
 

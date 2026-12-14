@@ -1,5 +1,7 @@
 # BEN-09-06 运营授权取回与领取
 
+单文件取回预执行记录到 `server_write_completed`。仍缺真实运营交接确认，不能由 [BEN-09-03](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md) 的单项通过推定。相关 PR [#145](https://github.com/thundax-lyp/bento/pull/145)。
+
 HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实际使用的 Provider、凭证与数据范围保留。记录尚未将每轮运行绑定至精确源码提交。
 
 ## 2026-12-14 B 线正常退出与单文件取回预执行
@@ -47,7 +49,7 @@ HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实�
 
 ## BEN-A03 / BEN-09-06 组织渠道交接记录
 
-2026-12-11，在 Bento A 的 `/Volumes/storage/workspace/bento-a` 执行。起始提交为 `fa6acc74df15bb50886e032a48587a76d0f565d9`，实现提交为 `6a50fb84a40effddb043285f40f51e797099aa8c`，浏览器验收提交为 `35e19716f111d9cfec2262bf892a992f0fb53519`。测试使用本线专用的本机 PostgreSQL 17.12（UTC、独立 Unix socket）、Go 1.25.3、Node.js 22.23.2 和 Playwright 1.66.0 的 Chromium。Bento 应用通过真实 HTTPS 入口访问，Provider 使用替身，组织工单和证据引用均为合成值。真实 PVC 的证据见后续分轮记录。
+2026-12-11，在 Bento A 的 `$REPO_ROOT` 执行。起始提交为 `fa6acc74df15bb50886e032a48587a76d0f565d9`，实现提交为 `6a50fb84a40effddb043285f40f51e797099aa8c`，浏览器验收提交为 `35e19716f111d9cfec2262bf892a992f0fb53519`。测试使用本线专用的本机 PostgreSQL 17.12（UTC、独立 Unix socket）、Go 1.25.3、Node.js 22.23.2 和 Playwright 1.66.0 的 Chromium。Bento 应用通过真实 HTTPS 入口访问，Provider 使用替身，组织工单和证据引用均为合成值。真实 PVC 的证据见后续分轮记录。
 
 ### 复跑
 

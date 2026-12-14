@@ -1,5 +1,7 @@
 # BEN-07-02 运营权限与退出证据不足
 
+分别核对无权限时的 403 和证据不足时保留的待确认记录。后者仍需补足证据才能继续处置。相关 PR [#151](https://github.com/thundax-lyp/bento/pull/151)。
+
 ## 2026-12-14 A 线正式验收
 
 **BEN-07-02 通过。** 版本、临时账号、原件目录和清理见[本批记录](BEN-02-02-OPEN-VERIFICATION.md#账号准备与复跑)。使用常驻 Keycloak、运营角色、真实 PostgreSQL、Sandbox 和 CSI，未修改常驻成员绑定。

@@ -1,8 +1,10 @@
 # BEN-03-01 原生 DSH Web 正常使用
 
+两端均完成 WebSocket 升级并收到流式帧。固定模型夹具只证明原生 DSH 的交互链路，真实推理能力另验。相关 PR [#150](https://github.com/thundax-lyp/bento/pull/150)。
+
 ## 2026-12-14 正式验收判定
 
-[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)支持本场景通过。两端 WebSocket 均为 101，各观察到 62 帧，页面分别显示本轮提交对应的标记。核准范围采用固定流式夹具，真实模型推理及生产入口另验。
+[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)支持本场景通过。两端 WebSocket 均为 101，各观察到 62 帧，页面分别显示本轮提交对应的标记。核准范围采用固定流式夹具，真实模型推理及生产入口另验。
 
 ## 历史验证
 
@@ -72,7 +74,7 @@ WORKER C 从 `9f684b3bc237789a915022e40901db8ddb9e5046` 启动独立的 `bento-c
 
 初次尝试期间，Bento 仍预期原镜像，因此待重开环境一直核对绑定。对齐 Provider 镜像配置后，诊断发现 Playwright 的 Node APIRequestContext 未走隔离 Chromium 的域名映射和证书路径。专用验收入口改由同一浏览器上下文读取门户摘要后通过。
 
-本机原件位于 `/Volumes/storage/workspace/bento-worker-stacks/c/ben-03-01/`。浏览器 JSON 和数据库读回保留状态、计数及测试绑定标识。
+本机原件位于 `$RUN_ROOT/ben-03-01/`。浏览器 JSON 和数据库读回保留状态、计数及测试绑定标识。
 
 | 原件                | SHA-256                                                            |
 | ------------------- | ------------------------------------------------------------------ |
@@ -81,4 +83,4 @@ WORKER C 从 `9f684b3bc237789a915022e40901db8ddb9e5046` 启动独立的 `bento-c
 
 两次 Workspace 释放均为 `succeeded`，已恢复平台与 Sandbox 的原镜像配置，清理夹具并正常停止 C 线四只测试容器；共享时段已交还。原件为 `release.jsonl` 和 `stack-stop.log`。
 
-本轮通过本机双 K3s 的 BEN-03-01 路径。server-007 的固定流式夹具结果沿用 [BEN-A01 核准 MVP 记录](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)。组织生产 OIDC、入口和私网权限、生产 CSI 以及真实模型端点与推理结果待目标联验。
+本轮通过本机双 K3s 的 BEN-03-01 路径。受控主机的固定流式夹具结果沿用 [BEN-A01 核准 MVP 记录](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)。组织生产 OIDC、入口和私网权限、生产 CSI 以及真实模型端点与推理结果待目标联验。

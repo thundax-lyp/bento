@@ -1,8 +1,10 @@
 # BEN-09-03 正常退出与授权取回联合验收
 
+30 天测试策略覆盖正常退出和授权取回。服务端写完响应不代表领取人已确认收件。短保留实验见 [BEN-A03](BEN-A03-EXIT-VERIFICATION.md)。相关 PR [#171](https://github.com/thundax-lyp/bento/pull/171)。
+
 ## 2026-12-14 C 线 A03 正常退出与 P03 单项等效联验
 
-**BEN-09-03 在核准范围通过。** 起始基线 `c6b479149a689b1d7abc01ee1c92a8ea9e8f28d0`。在 C 线执行 `git diff 9a2275c HEAD -- apps deploy/kubernetes/retrieval` 为空。使用 server-007 的 l4 独立双 K3s、独立数据库和 Keycloak，入口为 HTTPS 18084。退出生效起保留 30 天，按测试工单核验领取人并限定单个文件。此次核准仅适用于 BEN-09-03。真实组织交接、生产策略发布及其他行的备份、销毁和到期处置仍须单独取证。
+**BEN-09-03 在核准范围通过。** 起始基线 `c6b479149a689b1d7abc01ee1c92a8ea9e8f28d0`。在 C 线执行 `git diff 9a2275c HEAD -- apps deploy/kubernetes/retrieval` 为空。使用受控主机的 l4 独立双 K3s、独立数据库和 Keycloak，入口为 HTTPS 18084。退出生效起保留 30 天，按测试工单核验领取人并限定单个文件。此次核准仅适用于 BEN-09-03。真实组织交接、生产策略发布及其他行的备份、销毁和到期处置仍须单独取证。
 
 12 月 11 日的 11 项正常轮证据可对照当时的撤权、断连、停止写入、原卷及取回结果。其 Server、DSH 导入实现、环境和一小时期限都与本轮不同，不能证明本轮通过。两分钟短保留轮仅证明当时的到期行为。旧脚本会复制会话并发送旧票据，本轮只从正常页面及持久状态核对撤权。
 
@@ -18,7 +20,7 @@
 
 执行期间快进到 `d95ff4138b2e1bbc8c2441e616c73d3aea7fb855`，#170 仅改 BEN-05-08 相关文档，复核 apps 和 deploy 无变化。双 Server 构建提交 `9a2275c6f4c3245de88787142692195c13ddcc3f`，两副本镜像 ID 前缀 `f7e6db83ad0b`，运行文件 SHA-256 均为 `50dddd79dca04038b935995b258646c61a7ab8f925aaf745b78db518a3f792d2`。两原生 DSH 0.2.2-rc.5 使用 #159 的 `29d50360d269224b7d2e6af6174ff0f1235e21f6`，镜像 ID 前缀 `939f43c333b0`，进程、PDF client、host 摘要前缀依次为 `bc17c508ffee`、`78e70b894a01`、`26933292fd5b`。后两项与仓库相符。K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、Keycloak 26.8.2、PostgreSQL 17.11、Chromium 160.0.8195.19。使用独立数据库、realm、临时身份、RWOP 原卷、Immediate、Retain 和 720h。仅运营身份具有 operator 角色。
 
-受控归档在 server-007 的 `~/bento-dev/bento-l4/ben0903/evidence/`。在该目录执行 `sha256sum SHA256SUMS`，应为 `f8da702d2e11e57d4eb739a95d9dd63756768158df82b1d72ec8af1de12c6f81`，再执行 `sha256sum -c SHA256SUMS --quiet`，本次 24 项通过。查阅 `browser.jsonl`、`before.*`、`pending`、`fence`、`release`、`match`、`ticket`、`job`、`after.*`。浏览器记录移除了 DSH 会话编号。
+受控归档在受控主机的 `$RUN_ROOT/ben0903/evidence/`。在该目录执行 `sha256sum SHA256SUMS`，应为 `f8da702d2e11e57d4eb739a95d9dd63756768158df82b1d72ec8af1de12c6f81`，再执行 `sha256sum -c SHA256SUMS --quiet`，本次 24 项通过。查阅 `browser.jsonl`、`before.*`、`pending`、`fence`、`release`、`match`、`ticket`、`job`、`after.*`。浏览器记录移除了 DSH 会话编号。
 
 1. 按[退出条件](../../10-requirements/BENTO-REQUIREMENTS.md#ben-09-成员准入与退出)及下文 Runner 条件新建隔离双集群。远端本次依次执行 `bash start.sh`、`bash bootstrap.sh`、`bash airgap.sh`、`bash services.sh`。首次 bootstrap 未等到节点注册，确认尚未生成集群记录后重试成功。入口就绪前探测一次 502，就绪后 HTTPS 根路径 303。勿在已有环境重跑初始化。
 2. 在全新本地目录使用归档 `run.mjs`、`sample.pdf`、本次仓库 scripts 和 node_modules，配置新临时身份来源、对应 CA 及入口证书、指向隔离入口的本地 CONNECT 代理 28084。替换脚本中的临时目录和工单引用，确保不存在三个继续标记。执行 `node run.mjs`，通过 Keycloak 表单登录。打开时两人均等待 DSH 就绪后从门户重试，未验首次启动可靠性。使用[原生 PDF 导入和读回](../../../scripts/acceptance/ben-a02-lifecycle.mjs)核对不同文件。按脚本在每个确认点最多等待 600 秒。
@@ -32,17 +34,17 @@
 - 测试工单为 `BEN-09-03-` 加上述 Workspace ID，领取人引用 `verified-alice-0e8ab04b` 对应 Keycloak 主体前缀 `f429a8ec`。operator 仅授权原 PDF，返回 202。取回 `18c96fc7-6693-40d2-94ed-63f03b155d2f` 持久关联退出、关闭、操作者、工单、文件及原 PVC/PV `1727fb4c-4599-4cb9-b993-38d34f4baa4e/b8b77232-047a-4b2a-b081-ff1b191210f4`。Job `0a695b81` 只读挂载原 PVC，最终 extracted、清理 confirmed，Job 和取回 Pod 已消失。原卷仍 Bound。导入、读回、提取和浏览器领取均为 374 字节，SHA-256 为 `21554ea44a37103393db1d94b3780d426a33f9bb26e4b32c11f17b8570387f88`。领取审计 `c1c64585-f1b4-4cc1-84f6-3c4b5674cd46` 为 `server_write_completed`，外部交接未确认。
 - bob 的 Workspace、Sandbox、Pod、PVC/PV 和连接保持不变，领取后仍通过原连接所在页面读回 374 字节，前后 SHA-256 均为 `e7537818a19511f60ad6769d8df572d22e16be1f8181016ad373e6e08ef7d86f`。以上不覆盖生产备份还原和 BEN-09-06 的实际对外交付。
 
-## 2026-12-11 server-007 核准 MVP 目标
+## 2026-12-11 核准 MVP 目标
 
 17:14:47–17:16:53（北京时间），浏览器从真实 Keycloak 进入受信 HTTPS 门户，BEN-09-03 正常轮 11 项断言通过。Bento Server 从 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1` 构建，两个 Server 副本部署在平台 K3s，另一个 K3s 运行 Sandbox Controller。两个集群的 `kube-system` UID 各自独立。使用 Keycloak 26.8.2、PostgreSQL 17.11、K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、原生 DSH 0.2.2-rc.5 和 Chrome Headless Shell 160.0.8195.19。两个成员各用 1 GiB `ReadWriteOncePod` 原卷，StorageClass 为 `Immediate` 和 `Retain`，正常轮保留期为 1 小时。
 
-本轮使用 server-007 的 l3 独占 Docker 网段、运行目录和回环入口 `127.0.0.1:18083`。Bento Server 与浏览器信任本轮 CA。准备轮遇到 Keycloak 测试账号缺少邮箱而停在资料补全页，补齐资料后正常登录。早期浏览器轮的 DSH 资源请求出现 `401`，提高平台副本的 CPU 限额至 1.8 核并将绑定查询时限设为 45 秒后，两个原生 WebSocket 均成功建立。正常轮与短保留轮的准备阶段均曾遇到 PDF 读回 `502`，在原 Workspace 上重新从门户进入后通过。该 `502` 的根因尚未定位。
+本轮使用受控主机的 l3 独占 Docker 网段、运行目录和回环入口 `127.0.0.1:18083`。Bento Server 与浏览器信任本轮 CA。准备轮遇到 Keycloak 测试账号缺少邮箱而停在资料补全页，补齐资料后正常登录。早期浏览器轮的 DSH 资源请求出现 `401`，提高平台副本的 CPU 限额至 1.8 核并将绑定查询时限设为 45 秒后，两个原生 WebSocket 均成功建立。正常轮与短保留轮的准备阶段均曾遇到 PDF 读回 `502`，在原 Workspace 上重新从门户进入后通过。该 `502` 的根因尚未定位。
 
-| 检查                     | 现场结果                                                                                                                                                                                                                                                                                                        |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 正常退出与访问撤销       | 两位受邀成员的原生 WebSocket 均为 `101`，各自写入并读回同一份测试 PDF。运营确认退出返回 `202`，原操作先显示 `pending_confirmation`。旧门户会话、未兑换票据、旧环境入口和重新登录分别返回 `401`、`404`、`401`、`403`。退出由 `10.245.46.12` 上的 Server 受理，`10.245.46.11` 上的原 WebSocket 在 600 ms 内关闭。 |
-| 停止、原卷与可见保留状态 | `k3s-cri/hostpath-csi` 回执关联原 Pod、关闭操作和原卷。门户显示已确认回收旧写入权、保留中、截止 18:16:08（北京时间）及组织工单渠道。原 PVC/PV UID 保持不变，独立 Pod 只读挂载后读回 589 字节，SHA-256 与写入前一致。对照成员保持原 Workspace、Pod、PVC/PV、WebSocket 和 PDF。                                   |
-| 角色、审计与领取         | 活跃普通成员提交取回返回 `403`，数据库无取回记录。授权运营提交单文件授权返回 `202`，原退出、关闭、原卷、工单和操作者在同一持久记录中关联。受限 Runner 完成原卷提取和清理，浏览器领取的 589 字节摘要一致，审计为 `server_write_completed`。                                                                      |
+| 检查                     | 现场结果                                                                                                                                                                                                                                                                                              |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 正常退出与访问撤销       | 两位受邀成员的原生 WebSocket 均为 `101`，各自写入并读回同一份测试 PDF。运营确认退出返回 `202`，原操作先显示 `pending_confirmation`。旧门户会话、未兑换票据、旧环境入口和重新登录分别返回 `401`、`404`、`401`、`403`。退出由 `addr-08` 上的 Server 受理，`addr-07` 上的原 WebSocket 在 600 ms 内关闭。 |
+| 停止、原卷与可见保留状态 | `k3s-cri/hostpath-csi` 回执关联原 Pod、关闭操作和原卷。门户显示已确认回收旧写入权、保留中、截止 18:16:08（北京时间）及组织工单渠道。原 PVC/PV UID 保持不变，独立 Pod 只读挂载后读回 589 字节，SHA-256 与写入前一致。对照成员保持原 Workspace、Pod、PVC/PV、WebSocket 和 PDF。                         |
+| 角色、审计与领取         | 活跃普通成员提交取回返回 `403`，数据库无取回记录。授权运营提交单文件授权返回 `202`，原退出、关闭、原卷、工单和操作者在同一持久记录中关联。受限 Runner 完成原卷提取和清理，浏览器领取的 589 字节摘要一致，审计为 `server_write_completed`。                                                            |
 
 - Workspace · `b44f070b-add2-40f7-9d77-7da6cd7eedbd`
 - 原 PVC/PV UID · `57ef6dfa-4cbb-4dfd-b028-420e4128b970` / `49e961bb-73a9-4002-9db3-1bf3c7f43458`
@@ -57,13 +59,13 @@
 - 短保留原 PVC/PV UID · `fecc5412-e601-467d-b984-936a2232d9cd` / `0b3b77c6-d6b0-472b-ae15-1dbd2c6ae7a4`
 - `short-02.json` SHA-256 · `401a62851f57ccf74e490e684ef0efc634bdd8ce21469b9fe5c3b6a99d21707a`
 
-两轮浏览器证据、入口记录及原卷回读的归档位置为 server-007 的 `~/bento-dev/bento-l3/evidence/ben-09-03-mvp-c80e403/`，可用 `sha256sum -c SHA256SUMS --quiet` 核对。
+两轮浏览器证据、入口记录及原卷回读的归档位置为受控主机的 `$RUN_ROOT/evidence/ben-09-03-mvp-c80e403/`，可用 `sha256sum -c SHA256SUMS --quiet` 核对。
 
 BEN-09-03 在核准 MVP 环境通过。BEN-09-06 的组织对外交付、BEN-10 的销毁与生产期限、生产运营策略仍需各自取证。
 
 ## 核准 MVP 环境的复跑入口
 
-在 server-007 的 B 线独占目录和回环端口部署两套 K3s，平台集群运行 Bento Server 和 HTTPS 入口，沙盒集群运行 Agent Sandbox、原生 DSH 与 HostPath CSI。使用真实 Keycloak 的独立 realm、独立 PostgreSQL 和测试 CA。门户与环境子域使用同一 HTTPS 站点。正常浏览器入口使用 Keycloak 表单账号，平台通过专用 Provider 身份访问沙盒 API。按下文启用受限取回 Runner、原卷观察和数据库只读审计。
+在受控主机的 B 线独占目录和回环端口部署两套 K3s，平台集群运行 Bento Server 和 HTTPS 入口，沙盒集群运行 Agent Sandbox、原生 DSH 与 HostPath CSI。使用真实 Keycloak 的独立 realm、独立 PostgreSQL 和测试 CA。门户与环境子域使用同一 HTTPS 站点。正常浏览器入口使用 Keycloak 表单账号，平台通过专用 Provider 身份访问沙盒 API。按下文启用受限取回 Runner、原卷观察和数据库只读审计。
 
 使用[退出配置示例](../../../scripts/acceptance/ben-a03-exit.example.json)配置正式门户地址、Keycloak 地址、登录表单和三名独立测试身份。配置 `operationsExit.retrieval.actorId` 和 `auditCommand`，在保存凭据的外部环境中运行：
 

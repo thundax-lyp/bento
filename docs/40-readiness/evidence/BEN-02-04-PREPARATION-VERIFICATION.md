@@ -1,52 +1,10 @@
 # BEN-02-04 准备失败
 
-当前结论见[双集群正式复验](#2026-12-14-c-线双集群正式复验)。以下为历史记录。
-
-验收阶段为 BEN-A04，变更基线为 `eaf4749`（#60）。隔离实验使用真实 Chromium、Bento HTTPS 门户与 Gateway、签名测试 OIDC、PostgreSQL 17、可控 Provider 及私有文件后端。Kubernetes 命令替身用于核对拒绝与事件分类。
-
-## 版本与验证条件
-
-保存记录的 [PR #63](https://github.com/thundax-lyp/bento/pull/63) 最终候选为 [`c4a19488c6d1`](https://github.com/thundax-lyp/bento/commit/c4a19488c6d198aacba4066fa37a40cee87efb78)。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
-
-## 实验步骤与复跑入口
-
-使用本次实验专用 PostgreSQL 和本地 Chromium。测试创建并清理自己的 schema、浏览器上下文、回环监听器和文件目录。
-
-```sh
-BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
-BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
-BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
-  go -C apps/bento-server test -race ./internal/server -run '^TestPortalOpenPreparationBrowser$' -count=1 -v
-
-go -C apps/bento-server test ./internal/environment \
-  -run '^TestKubernetes(CreatePreparationClassification|PreparationEvents)$' -count=1 -v
-
-BENTO_WORKSPACE_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
-  go -C apps/bento-server test ./internal/workspace -run '^TestConcurrentDefaultOpenHTTP$' -count=1 -v
-```
-
-## 验收记录
-
-| 注入               | 门户显示与恢复条件                       |
-| ------------------ | ---------------------------------------- |
-| 创建明确拒绝       | 后端拒绝请求。解除拒绝后重试。           |
-| 调度或存储容量不足 | 环境容量不足。补足计算或存储容量后重试。 |
-| 原卷挂载失败       | 工作区卷挂载失败。恢复原卷挂载后重试。   |
-| DSH 启动失败       | DSH 启动失败。恢复 DSH 服务后重试。      |
-
-2026-12-10，浏览器、适配器与并发打开检查均通过，包含 Go 竞态检测。四类故障分别从登录后的门户首次点击进入。检查同一操作 ID、公开分类、刷新后的提示、受拒绝的 Gateway 访问和独立 Workspace 的原文件。修复后从门户重试，核对原操作成功、数据库与测试后端仅有一个对应卷和写入端，并通过 Gateway 读回每个成员的原文件。写入探针只落入该成员原分配对应的文件目录，控制 Workspace 未收到写入。适配器命令替身覆盖明确拒绝、未知结果、原 PVC 容量事件、Pod 调度容量、挂载、DSH 就绪探针失败、旧 UID 事件以及读取事件失败。
-
-核准目标待复核平台 Provider 身份的命名空间 Event 读取权限，并逐项注入 API 拒绝、实际调度或 CSI 容量不足、原卷挂载失败及原生 DSH 启动失败。使用核准环境的门户、Ingress、PVC/PV 和 Pod UID 复核同一操作、独占写入权与原文件。控制 Workspace 同时维持访问。完全通过 A04 前，验收保持「部分验收」。
-
-本次实验未建立目标集群连接。
-
-## 历史验收记录
-
-BEN-02-04 在本地隔离 Chromium、HTTPS、签名 OIDC、PostgreSQL 与测试 Provider 验证四类准备失败。刷新保留操作，失败期间入口关闭，恢复后复用原分配并读回旧文件，控制 Workspace 持续可读。核准目标上的 Kubernetes、CSI 和原生 DSH 故障注入待完成。
+后端拒绝、容量不足、挂载失败和原生 DSH 启动失败均完成提示与恢复复验。首次配置无效的样本不计入这四项。相关 PR [#160](https://github.com/thundax-lyp/bento/pull/160)。
 
 ## 2026-12-14 C 线双集群正式复验
 
-BEN-02-04（A04）通过。用户本轮单独核准四类故障与恢复。仅操作 server-007 的 C 线独立临时集群、成员与卷。常驻入口和绑定未切换，结束时常驻两个 Pod 零重启，两块 PVC 仍绑定原 PV。结论限于首次分配，不外推到其他后端或整个 A04。
+BEN-02-04（A04）通过。用户本轮单独核准四类故障与恢复。仅操作受控主机的 C 线独立临时集群、成员与卷。常驻入口和绑定未切换，结束时常驻两个 Pod 零重启，两块 PVC 仍绑定原 PV。结论限于首次分配，不外推到其他后端或整个 A04。
 
 ### 版本和边界
 
@@ -72,3 +30,47 @@ BEN-02-04（A04）通过。用户本轮单独核准四类故障与恢复。仅�
 ### 原始证据
 
 C 线受控目录 `ben0204-29d5036/evidence`，清单 SHA-256 为 `97e25de03be87d1dcfd71797d789aa3b3b2f7360933bbf5b4220b15c51f2ad3f`。执行 `sha256sum -c SHA256SUMS`。核对 preflight.txt、images.txt、live.txt、各阶段浏览器日志、operations.log、events.txt、crash.txt、links.txt、ready.txt、seed.txt、seed5.txt 和 final.txt。浏览器观察脚本为 run.mjs，终态回查为 verify.sh 与 verify.mjs。复跑时更新临时环境地址，使用空的信号目录，在确认故障并修复后创建对应成员的 .go 文件。不得重用常驻成员或卷。
+
+## 早期验证与复跑记录
+
+验收阶段为 BEN-A04，变更基线为 `eaf4749`（#60）。隔离实验使用真实 Chromium、Bento HTTPS 门户与 Gateway、签名测试 OIDC、PostgreSQL 17、可控 Provider 及私有文件后端。Kubernetes 命令替身用于核对拒绝与事件分类。
+
+### 版本与验证条件
+
+保存记录的 [PR #63](https://github.com/thundax-lyp/bento/pull/63) 最终候选为 [`c4a19488c6d1`](https://github.com/thundax-lyp/bento/commit/c4a19488c6d198aacba4066fa37a40cee87efb78)。现存记录未把所述运行明确绑定到该候选，实际运行 SHA 待核实。
+
+### 实验步骤与复跑入口
+
+使用本次实验专用 PostgreSQL 和本地 Chromium。测试创建并清理自己的 schema、浏览器上下文、回环监听器和文件目录。
+
+```sh
+BENTO_AUTH_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
+BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core/index.mjs 的绝对路径>' \
+BENTO_TEST_CHROMIUM='<Chromium 可执行文件的绝对路径>' \
+  go -C apps/bento-server test -race ./internal/server -run '^TestPortalOpenPreparationBrowser$' -count=1 -v
+
+go -C apps/bento-server test ./internal/environment \
+  -run '^TestKubernetes(CreatePreparationClassification|PreparationEvents)$' -count=1 -v
+
+BENTO_WORKSPACE_TEST_DATABASE_URL='<本次实验测试数据库 DSN>' \
+  go -C apps/bento-server test ./internal/workspace -run '^TestConcurrentDefaultOpenHTTP$' -count=1 -v
+```
+
+### 验收记录
+
+| 注入               | 门户显示与恢复条件                       |
+| ------------------ | ---------------------------------------- |
+| 创建明确拒绝       | 后端拒绝请求。解除拒绝后重试。           |
+| 调度或存储容量不足 | 环境容量不足。补足计算或存储容量后重试。 |
+| 原卷挂载失败       | 工作区卷挂载失败。恢复原卷挂载后重试。   |
+| DSH 启动失败       | DSH 启动失败。恢复 DSH 服务后重试。      |
+
+2026-12-10，浏览器、适配器与并发打开检查均通过，包含 Go 竞态检测。四类故障分别从登录后的门户首次点击进入。检查同一操作 ID、公开分类、刷新后的提示、受拒绝的 Gateway 访问和独立 Workspace 的原文件。修复后从门户重试，核对原操作成功、数据库与测试后端仅有一个对应卷和写入端，并通过 Gateway 读回每个成员的原文件。写入探针只落入该成员原分配对应的文件目录，控制 Workspace 未收到写入。适配器命令替身覆盖明确拒绝、未知结果、原 PVC 容量事件、Pod 调度容量、挂载、DSH 就绪探针失败、旧 UID 事件以及读取事件失败。
+
+核准目标待复核平台 Provider 身份的命名空间 Event 读取权限，并逐项注入 API 拒绝、实际调度或 CSI 容量不足、原卷挂载失败及原生 DSH 启动失败。使用核准环境的门户、Ingress、PVC/PV 和 Pod UID 复核同一操作、独占写入权与原文件。控制 Workspace 同时维持访问。完全通过 A04 前，验收保持「部分验收」。
+
+本次实验未建立目标集群连接。
+
+### 历史验收记录
+
+BEN-02-04 在本地隔离 Chromium、HTTPS、签名 OIDC、PostgreSQL 与测试 Provider 验证四类准备失败。刷新保留操作，失败期间入口关闭，恢复后复用原分配并读回旧文件，控制 Workspace 持续可读。核准目标上的 Kubernetes、CSI 和原生 DSH 故障注入待完成。

@@ -1,5 +1,7 @@
 # BEN-04-01 与 BEN-05-01 停止后重开及原路径复用
 
+同一轮实验分别支持停止后重开和原路径复用。前者核对会话与生命周期，后者核对新会话读到的原文件。相关 PR [#149](https://github.com/thundax-lyp/bento/pull/149)。
+
 **BEN-04-01、BEN-05-01 均通过。** [BEN-A02 核准 MVP 验收](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-核准-mvp-验收)记录了门户确认停止、旧入口失效、原写入端回收和原卷重开。新 DSH 会话从原路径读回文件，摘要一致。
 
 ## 核准前的验证记录

@@ -1,8 +1,10 @@
 # BEN-02-01 首次分配
 
+从空库核对两名成员各自的 Pod 和 RWOP 卷。首次分配看资源归属，并发打开另见 [BEN-02-02](BEN-02-02-OPEN-VERIFICATION.md)。相关 PR [#150](https://github.com/thundax-lyp/bento/pull/150)。
+
 ## 2026-12-14 正式验收判定
 
-[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)支持本场景通过。从空库和空沙盒分别打开两个账号，数据库归属、Workspace、RWOP PVC、CSI PV 与 Pod 一一对应。两端均进入原生页面并建立 101 连接，Bob 查询自己的操作返回 200。进度轮询时序见下方隔离记录，核准轮未逐次归档轮询响应。
+[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)支持本场景通过。从空库和空沙盒分别打开两个账号，数据库归属、Workspace、RWOP PVC、CSI PV 与 Pod 一一对应。两端均进入原生页面并建立 101 连接，Bob 查询自己的操作返回 200。进度轮询时序见下方隔离记录，核准轮未逐次归档轮询响应。
 
 ## 历史验证
 

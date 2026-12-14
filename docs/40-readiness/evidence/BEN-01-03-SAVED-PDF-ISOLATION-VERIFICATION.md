@@ -1,8 +1,10 @@
 # BEN-01-03 已保存 PDF 的跨用户隔离
 
+双成员隔离的正式依据来自核准 MVP。下方已保存 PDF 的隔离实验单独记录，不能替代真实成员入口的验证。相关 PR [#150](https://github.com/thundax-lyp/bento/pull/150)。
+
 ## 2026-12-14 正式验收判定
 
-[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)支持本场景通过。两名成员各自可用。跨账号入口和操作查询与不存在资源同为 404 且响应一致，已用票据返回 404，跨账号 WebSocket 被拒。下方已保存 PDF 的隔离验证另列，保留其原环境限定。
+[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)支持本场景通过。两名成员各自可用。跨账号入口和操作查询与不存在资源同为 404 且响应一致，已用票据返回 404，跨账号 WebSocket 被拒。下方已保存 PDF 的隔离验证另列，保留其原环境限定。
 
 ## 历史验证
 
