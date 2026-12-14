@@ -2,6 +2,32 @@
 
 本记录覆盖 BEN-A03 中的 BEN-09-03 正常退出。两名成员和一名运营人员使用独立的测试身份，接入隔离 HTTPS、PostgreSQL、Kubernetes Provider 和原生 DSH。
 
+## 2026-12-14 C 线 BEN-09-06 短保留预执行
+
+本轮仅验证 [BEN-A03 第一组](../../10-requirements/BENTO-REQUIREMENTS.md)的正常单文件取回与超期拒绝。使用隔离测试工单和核验引用，外部交接保持 `unconfirmed`。未获得本轮目标核准、真实工单或组织渠道接收回执，正式验收待验证。未执行第二组销毁。
+
+### 版本和复跑条件
+
+从 Bento 提交 `84f25caa21ce34576d014eb59f1ffc274a358b32` 的 `git archive` 解包，用 Go 1.25.3 执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -o ../../bento-server .`。二进制 SHA-256 为 `5e4edf91377535fef471185a5726db4d60841570eb2dff1870aa56b1d58bcf95`。平台集群两副本回读的镜像 ID 均为 `sha256:43c3ca88d5f9b3ec73f235f51169a43f6e67e24174a3ee1a3704fd16c1135b1b`。
+
+server-007 的 l4 使用两套 K3s v1.34.1+k3s1、Keycloak 26.8.2 独立 realm、PostgreSQL 17.11 专库、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和原生 DSH 0.2.2-rc.5。沿用 C 线历史部署模板，补齐容量 1 GiB 和 PDF 限额，环境域名去掉端口，启用独立取回身份，原卷采用 `Immediate`、`Retain`、`ReadWriteOncePod`。按[取回步骤](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)配置四表只读审计。使用 Chrome 160.0.8195.19，从 `https://portal.expiry.test:18084` 登录退出成员、对照成员和授权运营三个测试账号。
+
+按[实验步骤](#实验步骤与复跑入口)设置 `BENTO_WORKSPACE_RETENTION=180s`、`operationsExit.retrieval.verifyExpiry=true` 和 `timeoutMs=220000`，执行 `node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_A03_BROWSER_CONFIG" "$BENTO_A03_EVIDENCE"`。首次直连失败，改用仅转发本轮域名的回环代理和测试证书公钥固定。第二次未完成双 WebSocket 建立，门户准备阶段观察到 `dsh_startup_failed`。从门户重试准备，两个原 Pod 就绪后复用原 Workspace 和原库，确认退出与取回均为零，再执行第三次。
+
+### 原卷和领取对账
+
+退出 Workspace `fd14e927-7588-4d75-a2e5-1821b4a67efc` 的 PVC / PV UID 为 `52d0ee68-91ae-4992-a254-c3c65985ba51` / `d8be5762-ea12-47a3-a50c-ee859ee60669`。退出操作 `4af26642-ca21-4277-990b-6dbfefdab1ea` 撤销旧会话与入口，断开原连接。写入权回收后，只读挂载核对原文件。普通成员提交取回返回 `403`，未创建记录。
+
+授权运营取回 `3419f59a-0e2c-4853-bdb1-5b3cba6e8ed5`，只读 Runner 的 Job UID 为 `90de1ee3-394b-43e3-a0b1-909f6083198b`。北京时间 10:22:08，领取 `6b488934-ab02-48d1-abff-93fb258de96a` 记录为 `server_write_completed`。下载与原 PDF 均为 374 字节，SHA-256 为 `177b7eea1330050a0dc47e54433ff2117a1635e15a4facc8dc313af8e88716c2`。10:22:35 只读查询仍有一份暂存。按[领取契约](../../20-interfaces/BENTO-SERVER-INTERFACE.md)，同一取回可用新键再次申请，每次独立复核资格。
+
+### 截止前后回读
+
+第三次执行（北京时间 10:20:36–10:24:41）通过 12 项断言。退出后原 WebSocket 在 115 毫秒内关闭，旧会话、未兑换入口和旧环境分别返回 `401`、`404`、`401`。按退出记录的 `2026-12-14T02:24:21.954316Z` 真实截止时间等待，等待及超期检查共 138.471 秒。10:24:20 暂存仍为 374 字节。到期后原操作显示 `retention_expired`，不再返回取回渠道，页面显示“保留期已结束”并隐藏提交按钮。
+
+10:24:25，新键取回和对原取回使用新键领取均返回 `409`，响应体均为零字节，无附件。领取审计 `7d6fb649-ac63-4c15-a6ad-1a9e6c549fa9` 为 `eligibility_denied`，授权时间为空。10:24:26 仍只有原取回操作，暂存文件数和字节数均为零。原 PVC / PV 身份未变，均为 `Bound`，Runner Job 和 Pod 均已清理。对照成员连接仍有效，原绑定及文件摘要一致。
+
+原件位于 server-007 的 `~/bento-dev/bento-l4/evidence/ben-a03-expiry-84f25ca/`。按 `replay.md` 复跑，核对 `run1.json` 至 `run3.json`、遮盖身份的 `redacted.json`、`boundary-*.jsonl`、`requests.txt`、`ready.txt` 和 `after.txt`。取证后拆除本轮隔离环境，`cleanup.log` 记录端口与资源回读。目录内执行 `sha256sum -c SHA256SUMS --quiet`，34 项通过。
+
 ## 2026-12-12 C 线独立复验
 
 被测主干为 `4d2dfab36d69bbf230f21d5a56b21fb398392d87`，包含 #129 的容量回收实现。仅调整验收入口，用于固定隔离测试签发方、启用独立 180 秒保留样本以及核对销毁重投和持久入账。测试运行在 C 线专用环境，使用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、DSH 0.2.2-rc.5、PostgreSQL 17.12、Go 1.25.3 和 Chrome 158.0.8127.108。Bento 夹具在沙盒节点网络内运行，通过签名测试 OIDC 登录，使用专用取回、PVC 删除、证据发布身份和独立测试库。原卷的测试 StorageClass 为 `bento-c-a03-delete`，模式为 `Immediate`，回收策略为 `Delete`，申请使用 `ReadWriteOncePod`。
