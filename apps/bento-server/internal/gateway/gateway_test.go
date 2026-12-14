@@ -378,9 +378,9 @@ func TestCloseWorkspaceCancelsMatchingConnections(t *testing.T) {
 	defer cancelAnother()
 	otherWorkspace, cancelOther := context.WithCancel(context.Background())
 	defer cancelOther()
-	g.connections.Store(&connection{user: Identity{"alice", "first"}, workspace: "target", cancel: cancelOwner}, struct{}{})
-	g.connections.Store(&connection{user: Identity{"alice", "second"}, workspace: "target", cancel: cancelAnother}, struct{}{})
-	g.connections.Store(&connection{user: Identity{"bob", "third"}, workspace: "other", cancel: cancelOther}, struct{}{})
+	g.connections.Store(&connection{user: Identity{"alice", "first"}, workspace: "target", cancel: cancelOwner}, streamRoute{})
+	g.connections.Store(&connection{user: Identity{"alice", "second"}, workspace: "target", cancel: cancelAnother}, streamRoute{})
+	g.connections.Store(&connection{user: Identity{"bob", "third"}, workspace: "other", cancel: cancelOther}, streamRoute{})
 
 	g.CloseWorkspace("target")
 
@@ -397,9 +397,9 @@ func TestCloseMemberCancelsEveryLoginSession(t *testing.T) {
 	defer cancelSecond()
 	other, cancelOther := context.WithCancel(context.Background())
 	defer cancelOther()
-	g.connections.Store(&connection{user: Identity{"exiting", "first"}, workspace: "old", cancel: cancelFirst}, struct{}{})
-	g.connections.Store(&connection{user: Identity{"exiting", "second"}, workspace: "other", cancel: cancelSecond}, struct{}{})
-	g.connections.Store(&connection{user: Identity{"remaining", "third"}, workspace: "new", cancel: cancelOther}, struct{}{})
+	g.connections.Store(&connection{user: Identity{"exiting", "first"}, workspace: "old", cancel: cancelFirst}, streamRoute{})
+	g.connections.Store(&connection{user: Identity{"exiting", "second"}, workspace: "other", cancel: cancelSecond}, streamRoute{})
+	g.connections.Store(&connection{user: Identity{"remaining", "third"}, workspace: "new", cancel: cancelOther}, streamRoute{})
 	g.CloseMember("exiting")
 	if first.Err() != context.Canceled || second.Err() != context.Canceled || other.Err() != nil {
 		t.Fatal("exit must close every session of the exiting member and leave the other member connected")
