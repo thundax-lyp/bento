@@ -1,5 +1,17 @@
 # BEN-07-02 运营权限与退出证据不足
 
+## 2026-12-14 A 线正式验收
+
+**BEN-07-02 通过。** 版本、临时账号、原件目录和清理见[本批记录](BEN-02-02-OPEN-VERIFICATION.md#账号准备与复跑)。使用常驻 Keycloak、运营角色、真实 PostgreSQL、Sandbox 和 CSI，未修改常驻成员绑定。
+
+1. `LABEL=pending bash "$y/run.sh" allocate`，核对 `bound07` 后执行 `bash "$y/change.sh"`，仅删除匹配临时 UID 的 Pod。Workspace db2d099d 的原实例 e269c055 由控制器同名重建为 96ec80a5。记录 `changed`。用 `bash "$y/run.sh" ops` 核对普通成员查询返回 403 空响应。初次脚本误将空响应按 JSON 解析，修正后见 `ops-1797223723`。
+2. 运营通过「Workspace 处置查询」核对归属、提交和确认退出，收到 202。操作 46ed4b3a 保持 pending_confirmation，未确认写入权回收。页面提示核对原实例、卷、绑定版本及旧写入权回收。另一临时样本 744b8343 的 Pod 已终止，操作 c7f635c7 仅提示核对写入权回收。执行 `bash "$y/run.sh" audit` 两次，见 `audit-1797223749` 和 `audit-1797223826`。两次页面、处置接口和原操作的待核对项一致，均未显示成功。原绑定未被替换。替换 Pod 和卷保留，Sandbox 代数仍为 1。就绪以 `ready07` 的 DependenciesReady 和 Pod 1/1 为准，state.sh 的首个 condition 并非 Ready 条件。
+3. `bash "$y/run.sh" roles` 由独立普通成员 peer 访问管理页、该临时成员处置查询、退出提交，均为 403 空响应，原操作为 404，四项均 no-store 且无目标身份、绑定、操作信息。见 `roles-1797223795`。用 `bash "$y/state.sh"` 获取的 `rolesbefore`、`rolesafter` 和 `final-state` 相同，退出和撤权均为两条，未新增取回、销毁或后端资源变动。对照 `changed` 与 `after07` 也未发现运营操作误停替换实例。
+
+本行结论限定在拒绝和持续待确认。未把临时清理计为产品恢复成功。缺绑定及证据恢复后的收口仍仅有下方隔离记录。
+
+## 早期隔离验收
+
 ## 执行范围
 
 2026-12-11 在 C 线 checkout 执行，起始提交为 `1e06602c3b89d551cdf86af59c550133075e5e13`，任务分支为 `codex/ben-07-02`。本次验证 A04 的 BEN-07-02 开发阶段。使用专属临时 PostgreSQL 17.12 进程及 Unix socket，各场景使用独立 PostgreSQL schema。Bento 生产路由、门户 JavaScript、Bento 会话、退出受理和关停 Worker 实际运行。测试 OIDC 使用签名令牌。Chromium 158.0.8127.18 通过回环 HTTPS 访问 Bento 测试服务器，测试上下文接受本地证书。
@@ -30,7 +42,7 @@ npm run check
 | 写入权尚无确认           | 原绑定已记录，Stop 返回待确认。门户和原操作只提示核对写入权回收，关停记录没有进入成功，Workspace 没有释放。                                                                                     |
 | 三种故障恢复             | 各场景未提前开放授权取回，直接受理返回 `409` 且无持久取回或销毁记录。证据恢复后 Worker 针对原关停操作和原实例、卷、版本完成。原退出 ID 的两处投影一致变为已完成及保留，待核对项移除，无新分配。 |
 
-目标部署的运营权限映射、现场绑定和实际运行时写入端与存储回执仍待联合验收。Readiness 的目标验收维持受阻。
+当时目标部署的运营权限映射、现场绑定和实际运行时写入端与存储回执仍待联合验收。Readiness 的目标验收维持受阻。
 
 ## 回归边界
 
