@@ -121,6 +121,7 @@ type Service struct {
 type record struct {
 	environment.Allocation
 	operationID, closeKind, closeOperationID string
+	reopenOperationID                        string
 	initialCreateRejected                    bool
 	closing, released, destructionLocked     bool
 	volume, instance, version, target        sql.NullString
@@ -132,7 +133,9 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
 	err = s.DB.QueryRowContext(ctx, `SELECT w.workspace_id, w.operation_id, w.allocation_key,
  w.template, w.volume, w.instance, w.version, w.target, w.closing, w.released, w.initial_create_rejected, w.binding_mismatch_at,
  EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = w.workspace_id),
- COALESCE(latest.kind, ''), COALESCE(latest.operation_id, '')
+ COALESCE(latest.kind, ''), COALESCE(latest.operation_id, ''),
+ COALESCE((SELECT r.operation_id FROM workspace_reopen_operation r
+ WHERE r.workspace_id = w.workspace_id AND r.status = 'pending_confirmation'), '')
  FROM default_workspace w
  LEFT JOIN LATERAL (
    SELECT c.kind, c.operation_id FROM workspace_close_operation c WHERE c.workspace_id = w.workspace_id
@@ -140,7 +143,7 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
    ORDER BY c.created_at DESC LIMIT 1
  ) latest ON true
  WHERE member_id = $1 AND NOT archived`, member).
-		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.initialCreateRejected, &r.bindingMismatchAt, &r.destructionLocked, &r.closeKind, &r.closeOperationID)
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.initialCreateRejected, &r.bindingMismatchAt, &r.destructionLocked, &r.closeKind, &r.closeOperationID, &r.reopenOperationID)
 	return
 }
 

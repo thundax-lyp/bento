@@ -306,6 +306,9 @@ func TestLifecycleCompetitionAndLateCloseHTTP(t *testing.T) {
 			res = check(send("POST", base+"/open", "reopen-key"), http.StatusAccepted)
 			openLocation := res.location
 			reopenOp := readOperation(res, "open", "pending_confirmation")
+			if pending := assertSummary("provisioning", ""); pending.OpenOperationID != reopenOp.ID || pending.PreparationPhase != "checking_reopen" {
+				t.Fatalf("pending reopen summary: %+v", pending)
+			}
 			reopenStarted, allowReopen := make(chan struct{}), make(chan struct{})
 			reopenDone := make(chan error, 1)
 			go func() {
