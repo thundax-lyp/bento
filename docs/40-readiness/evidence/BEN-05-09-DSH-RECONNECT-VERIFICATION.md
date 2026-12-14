@@ -1,5 +1,42 @@
 # BEN-05-09 DSH 数据挂载与重连
 
+## 2026-12-14 B 线 BEN-A04 单项复验
+
+本次按 [BEN-05-09](../../10-requirements/BENTO-REQUIREMENTS.md) 核对关页、显式停止、节点故障三条路径。仅使用本次核准的 server-007 l3 双 K3s、双候选节点、Longhorn V1、独立 Fence、双 Server、HTTPS 和 Keycloak。时间为北京时间。
+
+### 基线与复跑
+
+1. 原任务基线 d6e5e4c，暂停恢复后从 #170 的 d95ff41 建立 `codex/ben-05-09-b-a04`，同步 #171 至 `0405bbda2ac60bc2298bc1adec52fec2fba1a085`，四线 main 由 MASTER 回读。验后同步 #172 至 dab8d19。9a2275c 至该提交的 apps 和 deploy 无差异。复用 [05-04 独占部署](BEN-05-04-NODE-PARTITION-VERIFICATION.md) 的 b504p、b504c、b504h 和 #164 镜像。旧写节点 b504w 保持断电隔离。以同一 guest.yaml 新建 b509w，导入完整 K3s v1.34.1+k3s1、原生 DSH 和 Longhorn v1.13.0 镜像，安装同版本标签，等待 CSI、引擎、Manager 和 Instance Manager 就绪。原应用卷恢复 healthy，测试卷另建。仅 b509w 匹配 ben0604-dsh，观察器 patch 权限限定 b509w。
+2. 保留原成员，追加临时 Keycloak 26.8.2 成员 writer509 与独立 subject 映射。Keycloak 冷启动时 OIDC 发现曾返回 502，待发现文档可读后逐副本重启核对。两份 Server imageID 均为 `sha256:875bb86412258ac97cdfcbe21593cff901c2cdb967c2c8f55e90d17d65cf4f8b`，运行进程 SHA-256 均为 `01f87cac8d649fd1c95f2ffc81a9a4ca70a9d2229bee46ff0288fc93f749774c`。首次门户等待超时，平台缺少新节点 Pod 路由，补入 10.75.4.0/24 经 b509w 后从门户重进。
+3. Chromium 160.0.8195.19 走限定域名的本地 HTTPS 转发。按[原生重连脚本](../../../scripts/acceptance/ben-05-09-dsh-reconnect.mjs)的 RPC 和弹窗断言适配真实登录。用 session/create、fileUploads/upload、session/prompt 和 settings/update 写入唯一提示、文本附件和 ui-theme.textFontFamily。导入按钮等待超时，浏览器按[原生客户端](../../../deploy/images/dsh/pdf-import/client.mjs)向同源 workspace-pdf 接口提交文件，返回 201。用 [readPdf](../../../scripts/acceptance/ben-a02-lifecycle.mjs) 的 workspaceFiles/readBytes 逐次读回。附件字节从挂载路径独立核对。
+4. 关页前确认历史事件同时包含原提示和附件 ID。关闭唯一标签页，确认页面数为零。每次用新 Chromium 进程登录，从门户打开后检查兑换、首页、mux、session/events、settings/describe、页面 CSS 字体及 PDF。每轮对照同名 Pod 的 UID、PVC/PV UID、VolumeAttachment、挂载路径和附件摘要。关页后先取消停止，再确认停止。依照[写入权回收判定](../../30-designs/BENTO-SERVER-DESIGN.md#写入权回收判定)，在独立运维端运行 05-04 的 observer，正常停止省略 `-power-off-held`。仅在操作 succeeded 后重开。
+5. 重开后只阻断 b509w 到 b504c 的 TCP 6443。待 Ready=Unknown，使用本次容器的 CRI 写入并同步标记。门户停止后核对操作和重开限制，再追加并同步。复核节点 UID 后对 b509w 断电并保持，调度标签转给 b504h。观察器以 `-control b504c -writer b509w -sandbox dsh-a2086bbfc37d8b3a3d09cf9d4a78e894 -operation "$STOP_ID" -power-off-held` 复核，等待原卷解绑及操作成功再重开。核对数据库的 write_release_confirmed_at 早于下一次 accepted_at。
+
+### 三条路径均通过
+
+- **关页**。17:28:16 关闭唯一页面，17:28:26 门户仍为 ready，无关停操作。重进后 Pod UID 仍为 `ba558994-46a6-4a68-98d2-8b3baddf944f`。取消「停止 Workspace 可能中断正在运行的 DSH 任务」后仍为同一就绪 Pod。
+- **显式停止**。17:29:14 确认后返回 202，操作 `1a10fa80-0de1-40fb-ad71-2b84976d6126`。第一次观察时未解绑，17:29:28 才发布 lima-cri/longhorn-v1 回执。旧 Pod 和本卷挂载均消失。17:29:34.992 确认回收，17:29:44.403 受理重开，b509w 新 Pod UID 为 `94b7109b-a7d3-471a-8644-60f30b9ce069`。
+- **节点故障**。17:30:59 注入，17:31:47 写节点失联，原容器仍可写。17:31:57 停止返回 202，操作 `a52b5873-dbe8-4abb-b88a-f79b3c15502e` 保持 pending_confirmation。重开 409、access 404，未产生新回执或第二写端。原容器继续追加并同步。17:32:18 断电，观察器标记 out-of-service，前四次未确认退出。17:32:44.949 确认 lima-poweroff/longhorn-v1，17:32:49.939 确认回收，17:32:56.004 受理重开。b504h 的新 Pod `f384b90c-b475-4e4f-ba36-7a0376133f02` 在两个存活副本上重挂原卷，卷为 degraded。17:34:37 mux 已连接，17:34:51 文件读回完成。两次停止与两次重开最终均 succeeded。
+
+三次重进均得到入口 303、首页 200、mux 101。原会话提示和附件 ID 可读，原字体配置值与页面样式相符。DSH 0.2.2-rc.5 使用 #159 原生镜像，三只 Pod 的 imageID 均为 `sha256:0b1b21be344f2f7a6d9a15180de105816dabbb318a742546695b5a59f3e592e1`，Node 与 start.mjs 摘要同 05-04。
+
+| 对象                              | 核对值                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------- |
+| Workspace                         | `79880dc0-0378-4871-a4ac-f28728b20806`                                          |
+| RWOP PVC / PV UID                 | `9be21027-7b03-448a-9c2c-75e16415afbf` / `aff8e9ce-78ba-454c-af33-2d7163e2208c` |
+| 会话                              | `session-5a3be2eb-6d3a-4d93-954e-170c793a19ff`                                  |
+| 附件 SHA-256                      | `79343c1bbe10843c4f071c823dcc34127a4fbb26cc0e5e3794c43867af77fae7`              |
+| confirmed-509.pdf，377 字节       | `0e73c574da5fd81ced3b62c09f1224d665f6ee6b7a53e713e2b8b09fd0f2f26b`              |
+| 失联期间追加后的 partition509.txt | `394123ff84d4893d124668c92a9a5f6ded2cf17c32c3bf4b181aef73d9f6d954`              |
+
+### 证据与边界
+
+在 server-007 的 `~/bento-dev/bento-l3/ben0509` 执行 `sha256sum -c SHA256SUMS`。清单 SHA-256 为 `817528322d342dbd26630e075e78e344deacff7265f910fca1a089f80f83af08`。proof 下的 browser.mjs 适配本线，initial 创建数据、seed 调用上传接口、reenter/reopen/recover 只读复核。seed.log 包含先前等待按钮的尝试，以 17:28 的 201 和摘要为准。receipt1、receipt、times、recovery 对应正常停止、断电、数据库时序和跨节点挂载。仅覆盖核准环境；未验证生产模型回复、侧栏选择、浏览器下载附件、导入按钮成功或生产恢复时限。
+
+清理停止 `23a312a1-2edf-4f19-b264-1bb0437e09ad` 已成功。核对解绑和资源 UID 后删除本次独占 Sandbox、PVC、PV、Longhorn 卷及三份已归档回执。原 05-04 卷曾自动在 b509w 补副本，保留其断电磁盘与隔离状态。原应用卷回到本次开始时的 degraded，原 Pod 仍就绪。已恢复原 Keycloak 和双 Server 配置并移除临时 Secret、路由和观察权限，保留数据库操作记录。
+
+## 历史开发阶段验证
+
 本轮验证 BEN-A04 的开发阶段。C 线基线为 `468b598559013c4463d4d23b78ba18d4c5412ebd`，任务分支为 `codex/ben-05-09`。需求约定关页保持计算运行，显式停止提示执行风险，恢复时原 DSH Home 随原卷挂载。停止和重开通过实际门户、Server、Gateway 和 Kubernetes Provider 执行。[需求](../../10-requirements/BENTO-REQUIREMENTS.md) · [生命周期接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md) · [写入权回收判定](../../30-designs/BENTO-SERVER-DESIGN.md#写入权回收判定)
 
 ## 环境和复跑入口
