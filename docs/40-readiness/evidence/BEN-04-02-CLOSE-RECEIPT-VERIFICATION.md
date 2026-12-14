@@ -43,3 +43,15 @@ node --test scripts/acceptance/ben-02-02-portal.test.mjs
 ## 历史验收记录
 
 BEN-04-02 的门户可在回执丢失或刷新后回读原关停操作。关停待确认时拒绝访问与重开，可信写入权回收后才允许使用原卷重开。核准目标仍待完整联合验收。
+
+## 2026-12-14 双副本 stop 回执暂扣预执行
+
+本轮仅补测 BEN-04-02 / BEN-A04、K8S-P05 的 stop 分支。未取得目标核准，仍属隔离预执行。未复测 release、Provider 不可达或旧实例仍运行分支。
+
+在 server-007 的 l4 从干净基线 `969f0f192fb44e2d93c2a545a7211964a7e8bfe9` 用 Go 1.25.3 构建 Linux amd64 Server 和节点观察器。两套 K3s v1.34.1+k3s1 使用 Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11 和 Keycloak 26.8.2。两个 Server 运行镜像 ID 均为 `sha256:22572ea578721c4482024d7e20909fb94e19e2a123c8fe51d84eb61be8be72b0`，容器内二进制摘要与构建结果一致。Chrome 160.0.8195.19 通过测试证书 SPKI 例外访问 `https://portal.ben0402.test:18084`，以测试成员 alice 登录，门户进入原生 DSH 0.2.2-rc.5。关停和重开通过浏览器同源 API 执行，隔离 Nginx 按请求头选副本并回传上游地址。
+
+1. 副本 A（`10.244.86.7`）受理 stop 返回 202。原生 `/api/remote.mux` 连接从 101、收发帧到断开。观察器将真实回执先发布到独立的 `held` 命名空间，02:40:35 UTC 已观察到 `RuntimeStopped=true` 和 `StorageFenced=true`。此时 `bento-fence` 无匹配回执，沙盒命名空间无 Pod。
+2. 副本 B（`10.244.86.6`）以原键 `efbc8138-05a0-480c-9ee0-515952e86740` 重投返回 202。两副本回读同一操作 `1b388b9d-cf2b-4ce5-b692-541d915a64f3` 为 `pending_confirmation`，摘要为 `closing` 且指向原操作。首次提前重开返回空体 409，探针解析 JSON 中断。修正探针后重新登录，沿用原键和原操作复核，再次得到 409。发布前仍为零 Pod，未观察到第二写入端。
+3. 02:41:08 UTC 同一观察器重新观测并向 `bento-fence` 发布回执，两份回执的 Target 完全一致。数据库仅一条关停操作，副本 B 回读原操作为 `succeeded`。重开操作 `18752ca3-0a4b-4a2d-ae67-d49584583af8` 受理后，副本 A 回读就绪。唯一 Pod 从 `88ab9382-e8a5-465b-87b8-872995d857e4` 换为 `a544236d-786c-4fe0-9c4b-ef91509fc219`，RWOP PVC/PV UID 保持 `ecabf70e-9f48-4236-8e8d-517f5ed40e87/ae94be66-a648-45a3-b354-2fc98446a698`。两端读取 `/workspace/proof` 的 SHA-256 均为 `ca6f79c117676813fee15011fbd5241dbae11955a46b57c1cb07d177e230cfc4`。
+
+原件位于 server-007 的 `/home/ser-zj/bento-dev/bento-l4/evidence/ben-04-02-969f0f1/`。先运行 `sha256sum -c SHA256SUMS`，清单自身 SHA-256 为 `c5fcc1ea5a808ef4bd25d5c29ae12caf2a5d00b808b1ed461c9349e67a77854a`。按 `replay.md` 在新隔离资源复跑，核对 `run.log`、`continue.log`、`ingress.txt`、`hold.json`、`publish.json` 和 `final.txt`。首次冷启动等待超时后重新进入门户。上文独立 Go 测试本轮因未配置专用集群跳过。清理前核验双集群 UID 和网络成员，清理后回读确认本轮容器、卷、镜像、网络和 18084 监听均已释放，见 `cleanup.log`。
