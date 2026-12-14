@@ -32,7 +32,7 @@ get:pvc) echo '{"metadata":{"uid":"claim","labels":{"bento-owner":"%[1]x"}},"spe
 get:pv) echo '{"metadata":{"uid":"pv"},"spec":{"claimRef":{"uid":"claim","name":"workspace-%[2]x","namespace":"ns"}},"status":{"phase":"Bound"}}';;
 get:sandboxes.agents.x-k8s.io) echo '{"metadata":{"uid":"sandbox","labels":{"bento-owner":"%[1]x","bento-pvc":"claim","bento-pv":"pv"}},"spec":{"operatingMode":"Running"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}';;
 get:pod) echo '{"metadata":{"uid":"'"${POD_ID:-pod}"'","ownerReferences":[{"controller":true,"uid":"sandbox"}]},"spec":{"nodeName":"node","volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":"workspace-%[2]x"}}],"containers":[{"name":"dsh","image":"dsh","volumeMounts":[{"name":"workspace","mountPath":"/workspace"}]}]},"status":{"phase":"Running","podIP":"10.0.0.2","conditions":[{"type":"Ready","status":"True"}]}}';;
-exec:*) case "$*" in *mountinfo*) echo "1 0 0:1 / /workspace rw - ext4 /dev/test rw";; *) echo fixture;; esac;;
+exec:*) case "$*" in *mountinfo*) echo "1 0 0:1 / /workspace ${MOUNT_MODE:-rw} - ext4 /dev/test rw";; *) echo fixture;; esac;;
 *) exit 1;;
 esac
 `, owner[:28], work[:16])
@@ -45,8 +45,32 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, ok := s.Ready(ctx, "alice", "work")
-	if !ok || b.Target != "http://10.0.0.2:3000" {
+	exec("INSERT INTO bento_member_revocations(member_id) VALUES('alice')")
+	if _, ok := s.Ready(ctx, "alice", "work"); ok {
+		t.Fatal("refreshed revoked member")
+	}
+	exec("DELETE FROM bento_member_revocations WHERE member_id='alice'")
+	t.Setenv("MOUNT_MODE", "ro")
+	if _, ok := s.Ready(ctx, "alice", "work"); ok {
+		t.Fatal("accepted read-only mount")
+	}
+	t.Setenv("MOUNT_MODE", "rw")
+	original, err := s.load(ctx, "alice")
+	if err != nil || original.bindingMismatchAt == nil || original.target.String != stale.target.String {
+		t.Fatal("lost pending binding")
+	}
+	results := make(chan bool, 2)
+	for range 2 {
+		go func() {
+			b, ready, _, _, _ := s.inspect(ctx, original)
+			results <- ready && b.Target == "http://10.0.0.2:3000"
+		}()
+	}
+	first, second := <-results, <-results
+	if first == second {
+		t.Fatal("expected exactly one winner for original snapshot")
+	}
+	if b, ok := s.Ready(ctx, "alice", "work"); !ok || b.Target != "http://10.0.0.2:3000" {
 		t.Fatal("same Pod route did not recover")
 	}
 	exec("UPDATE default_workspace SET target='http://10.0.0.3:3000'")
