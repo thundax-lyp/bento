@@ -1,5 +1,13 @@
 # BEN-02-05 绑定不一致验收
 
+## 当前判定
+
+**BEN-02-05 已实现，正式验收通过。** 在指定的 A 线 Kubernetes 双集群环境中，[绑定不一致的验收要求](../../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)已逐项验证。同名异 UID、归属不符及卷引用不符时，Gateway 拒绝已有应用请求和新入口，未观察到应用转发。停止、释放和销毁确认均被拒绝，待核对记录保留，未发生误删除。独立空卷错挂载也保持拒绝，对照成员正常。
+
+[Readiness 主表](../CURRENT-READINESS.md)将本场景计入通过数。BEN-02 其余子场景独立判定，BEN-A04 整体仍受阻，生产开放条件不变。
+
+## 历史隔离验证
+
 验收阶段为 BEN-A04，变更基线为 `c992ecc`（#66）。使用隔离 PostgreSQL、签名测试 OIDC，分别在 Provider 测试替身和 Kubernetes 命令替身上注入故障。
 
 ## 版本与验证条件
@@ -26,13 +34,13 @@ npm run check
 
 对于已受理的关停，队列先提交原写入绑定核对，再在后续尝试调用停止。回归验证停止回执丢失且原写入实例已不可见时，原关停操作仍可继续对账。
 
-## A04 余项
+## 隔离验证时的待验项
 
-Readiness 为「已实现 / 受阻」。核准目标仍需在同一次验收中从正常 HTTPS 门户登录，用本次实验独立测试资源复验实际 Provider 的 UID、Gateway 转发、CSI 处置和对照 Workspace。[BEN-02-03 执行记录](BEN-02-03-CREATE-VERIFICATION.md)
+隔离验证后，Readiness 记为「已实现 / 受阻」，仍需在同一次验收中从正常 HTTPS 门户登录，用本次实验独立测试资源复验实际 Provider 的 UID、Gateway 转发、CSI 处置和对照 Workspace。[BEN-02-03 执行记录](BEN-02-03-CREATE-VERIFICATION.md)
 
 ## 历史验收记录
 
-BEN-02-05 已在隔离 HTTPS 门户、Gateway 和 PostgreSQL 上验证。同名实例 UID 变化或归属不符时，原操作和原绑定进入待核对，受影响 Workspace 无应用转发和破坏性操作，另一 Workspace 正常可用。Kubernetes 命令替身另证实同名 PVC/PV 替换时适配器不会发出变更命令。A04 核准目标部署待完整验收。
+BEN-02-05 已在隔离 HTTPS 门户、Gateway 和 PostgreSQL 上验证。同名实例 UID 变化或归属不符时，原操作和原绑定进入待核对，受影响 Workspace 无应用转发和破坏性操作，另一 Workspace 正常可用。Kubernetes 命令替身另证实同名 PVC/PV 替换时适配器不会发出变更命令。当时尚未完成目标部署验证。
 
 ## 2026-12-14 A 线原 Pod 地址变化专项
 
@@ -89,4 +97,14 @@ x=route-a-4065c35/independent
 
 closure/original-1797219189.json 记录清理后复验。两名原成员均再次取得 303 / 200 / 101，双向隔离及原文件摘要不变。closure/verify.py 可对比首轮及收尾结果。收尾清单 SHA-256 为 7ba9a497d44c0158ae21029419b6d2f20116f80229577fd766b68465f26a9106。
 
-**专项正式验收通过。** 仅覆盖用户指定的 A 线原 Pod 换址恢复及 BEN-02-05 绑定保护。整项 A04 与生产核准保持原结论。
+### 审查修复后的增量复验
+
+[PR #147](https://github.com/thundax-lyp/bento/pull/147) 最终提交 `805f4ec730875433438e9089eb7a177d0d53c206` 补齐了跨副本长连接的路由复核。相对 `ac670fa`，运行代码只调整 Gateway 的连接登记与周期检查。Workspace 路由刷新、Kubernetes 身份和挂载核验、入口授权逻辑未变，沿用上述换址和真实错绑记录，未重复注入故障。
+
+双 Gateway、PostgreSQL 与 SSE 回归 `TestRemoteRouteRefreshClosesStream` 在修复前复现旧流未断开，修复后连续三次通过。A 线双副本更新后，两名原成员的原生 DSH、WebSocket、双向隔离、原文件摘要和绑定复验通过。MASTER 已独立复核两轮证据。在原归档目录执行以下命令复核增量记录。
+
+```sh
+cd route-a-4065c35/review-805f4ec
+sha256sum -c SHA256SUMS --quiet
+python3 verify.py
+```
