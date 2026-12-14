@@ -22,6 +22,19 @@ HTTPS 门户与登录使用 `127.0.0.1:18082`，环境通配域通过同一平�
 
 按下文[双集群正常路径](#ben-a02-双集群-https-正常路径复测)复跑。部署与取证归档位于 `server-007:~/bento-dev/bento-l2/a02-c80e403/evidence/final/`，包含命令、NGINX 配置、数据库读回、CRI/CSI 回执与 `SHA256SUMS`。浏览器记录为 `normal-20261211-170825.json`、`normal-stop-reopen-20261211-171157.json` 与 `normal-release-reopen-20261211-171340.json`。生产 CSI 与跨节点恢复、跨副本撤权时限，以及生产容量和故障场景另行验收。
 
+### 子场景判定与证据沿用
+
+2026-12-14 对照[需求断言](../../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)复核上列归档。清单 SHA-256 为 `57de01ec91a37290fcb52108cffdac71c3e1c3104d3c8b07339e44256c4df5bb`，清单校验通过。正常路径 18 项、门户停止和释放各 12 项均通过。三轮包含重复断言，主表按以下四个子场景分别计一次。
+
+| 子场景                     | 核准 MVP 判定 | 判定依据                                                                           |
+| -------------------------- | ------------- | ---------------------------------------------------------------------------------- |
+| BEN-04-01 停止后重开       | 通过          | 门户确认中断提示，停止后旧入口失效，CRI/CSI 回执和零写入端确认后重开原 Workspace。 |
+| BEN-04-04 释放计算资源     | 通过          | 释放后原 Pod 不存在，原卷保留，新 Pod 读回原文件。                                 |
+| BEN-05-01 原路径复用       | 通过          | 三个 DSH 会话使用相同 Workspace、PVC/PV 和文件路径，内容摘要一致。                 |
+| BEN-05-05 浏览器导入并复用 | 通过          | 浏览器导入回执与界面路径一致，重开后按文件名和路径均可定位并读回原内容。           |
+
+本次复核沿用 `c80e403` 的核准 MVP 实测。对比 `1fd4332`，生命周期验收脚本和 PDF 导入运行代码未变。后续 Longhorn 停止证据、其他 Provider 的关停能力检查及已销毁 Workspace 的重新分配不改变本轮 HostPath 原卷正常重开的判据。Gateway 跨副本连接复核的变化另见[增量复验](BEN-02-05-BINDING-VERIFICATION.md#审查修复后的增量复验)。本次未在新版本重跑完整 A02，不扩展到生产 CSI、跨节点恢复或 BEN-05-06 的其余边界。
+
 ## BEN-A02 原生 PDF 上传取证
 
 2026-12-09，Chromium 在固定 DSH `0.2.2-rc.5`、全新 DSH Home 和空挂载上选择 `/workspace`，用原生附件控件上传 594 字节的 `bento-a02.pdf`。浏览器出现同名附件。源文件和 `$DSH_HOME/attachments/v1/files/db/<sha256>/bento-a02.pdf` 的 SHA-256 均为 `dbce3f05e37d19f19a4e516b1e09ece19cbb52b11ac33eab5630ee047e14871e`，`/workspace` 仍为空。原生附件路径的 Workspace 导入受阻。原有 Provider 重挂证据仍适用于各自用例。 [浏览器探测与读回脚本](../../../scripts/acceptance/ben-a02-pdf.mjs) · [固定版原生文件上传实现](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts)

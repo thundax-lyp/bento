@@ -1,5 +1,9 @@
 # BEN-05-05 · PDF 导入与原路径复用实测
 
+**BEN-05-05 通过。** [BEN-A02 核准 MVP 验收](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-核准-mvp-验收)使用 Chromium 导入 PDF，核对保存回执与界面路径。停止后重开，在新 DSH 会话按文件名和路径分别找回文件并校验摘要。
+
+## 核准前的验证记录
+
 2026-12-10，基于提交 `8fe26d47f04ab30674b1ccadab4c6707f2b416ff`，隔离双集群的 29 项浏览器检查全部通过。平台及沙盒为 K3s v1.34.1+k3s1，使用 Traefik 3.3.6、Keycloak 26.8.2、PostgreSQL 17.11、Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1。原生 DSH 为 0.2.2-rc.5，浏览器为 Chrome for Testing 158.0.8127.18。
 
 ## 版本与验证条件

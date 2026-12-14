@@ -1,5 +1,9 @@
 # BEN-04-04 释放计算资源后重开
 
+**BEN-04-04 通过。** [BEN-A02 核准 MVP 验收](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-核准-mvp-验收)确认释放后原 Pod 已删除、可写 Pod 为零，旧入口失效。新 Pod 挂载原 PVC/PV，文件摘要一致。
+
+## 核准前的验证记录
+
 2026-12-10 记录 BEN-A02 门户释放与重开。变更基线为 `4ee928e`（含 #61）。当前门户和 Provider 复验与历史双集群观测分别记录。
 
 ## 版本与验证条件
