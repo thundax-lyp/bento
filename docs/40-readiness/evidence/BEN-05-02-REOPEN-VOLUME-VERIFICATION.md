@@ -1,6 +1,46 @@
 # BEN-05-02 重开原卷验证
 
-## 环境与验收范围
+## 2026-12-14 B 线 A04 原卷异常与恢复
+
+### 结论与范围
+
+BEN-05-02 在核准环境正式复验通过。依据[原卷异常要求](../../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)，每轮分别核对门户、打开操作、写入入口、原绑定、CSI 实际挂载和对照文件。[A 线真实错挂载](BEN-02-05-BINDING-VERIFICATION.md#a-线独立真实错绑补验)验证了在用绑定失配时的保护，错挂时 Pod UID 同时改变。本次从已确认停止的状态重开，单独覆盖发布新绑定前的保护。
+
+### 版本和条件
+
+- 核准的临时双 K3s v1.34.1+k3s1，平台和沙盒各一节点。双 Server、PostgreSQL 17.11、Keycloak 26.8.2、HTTPS、Chromium 160.0.8195.19、真实 Kubernetes Provider、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、Immediate、ReadWriteOncePod。独立 Fence 观察器二进制 SHA-256 为 `24831b335458a8a1f5f8945e5b6762d1455dc6717338f06c269d9ab74c0b0c18`。
+- 原生 DSH 使用 [#159](https://github.com/thundax-lyp/bento/pull/159) 合入版本 `29d50360d269224b7d2e6af6174ff0f1235e21f6` 的导入组件，沿用升级演练产物，实际镜像 ID 为 `sha256:0b1b21be344f2f7a6d9a15180de105816dabbb318a742546695b5a59f3e592e1`。
+- 初测 Server `765bf2a7715c45982cd59846b14322cd886f6c87`，二进制 SHA-256 为 `ddc9585115339f30a86dd3449ce21cf161ab51fafb3698b167b8d232d4eff1d4`。重开 `c8d7bb0b-c9d4-463c-a72a-43cbecf2be5c` 待确认时入口 404，但刷新后仍显示已停止并提供打开按钮。此轮未通过。首次准备文件时选择早于限额加载，未观察到上传，改为等待导入按钮可用后再选文件。
+- 修复后[摘要](../../../apps/bento-server/internal/workspace/http.go)返回当前重开操作和 `checking_reopen`，[门户](../../../apps/bento-server/internal/web/portal.html)继续查询。构建时为 `50ba1bb2339f5026d38af0996db67ca21bad2bf6` 加未提交差异，完整变更随后提交为 `c7720e43af86c02c822c616fd4d0ae219f9c351f`。在 `apps/bento-server` 运行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$OUT/bento-server" .`，以同版本 K3s 为基础镜像。两副本镜像 ID 均为 `sha256:15ded754524624724e0e4f3f82bbdead1db0d0227baa0894705b61d173d46dae`，容器内二进制 SHA-256 均为 `b80066b69fbae05ad9bce3d789886fcae0bfc54e67ce3b1f46406a4fec03c36f`。
+
+### 复跑
+
+1. 在独占集群安装[控制器](../../../deploy/kubernetes/controller/kustomization.yaml)、[Provider 权限](../../../deploy/kubernetes/sandbox/access.yaml)和[观察器权限](../../../deploy/kubernetes/fence/hostpath-isolated.yaml)。通过 Keycloak 分别登录两个临时成员，在原生 DSH 导入不同 PDF，核对创建 201、文件读取 200、卷内同路径摘要和 mountinfo。保存原 Sandbox 模板、UID、PVC/PV 和 CSI handle。
+2. 每轮从门户停止，等待观察器按本次关停目标生成回执，确认关停 succeeded、写入权释放时间已落库、Sandbox 已暂停且旧 Pod 消失。仅在临时测试 Sandbox 上核对 UID 和资源版本后逐轮施加下表单项条件。保持原 PVC/PV，不编辑业务库。
+3. 门户打开，记录 202 的 Location。刷新、继续查询同一操作，再请求 `POST /api/v1/workspaces/{workspaceId}/access`。核对数据库预留、Pod 及 PVC 清单、挂载来源和对照文件。对于已运行的异常沙盒先暂停并等 Pod 消失，再恢复原模板和标签，恢复原运行模式。等待同一操作确认，重新登录并从门户进入 DSH，在浏览器按原路径和 SHA-256 读取文件，再与容器内文件及 CSI 身份交叉核对。
+4. 仓库运行 `npm run check`。在 `apps/bento-server` 配置独立 PostgreSQL 的 `BENTO_WORKSPACE_TEST_DATABASE_URL`，执行 `go test -v ./internal/workspace -run 'TestLifecycleCompetitionAndLateCloseHTTP|TestReopenReservesAndPublishesOriginalVolume'`。本轮以 Linux 测试二进制运行，停止和释放分支均通过。旧隔离 K3s 测试因缺少专用拒读配置跳过。
+
+### 现场结果
+
+| 故障及实际观测                                                                                                                                      | 重开操作 ID                            | 恢复后 Pod UID                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------- |
+| 将 Sandbox 的 `bento-pv` 改为不同 UID，保持 Suspended，未创建写入 Pod                                                                               | `39c78d91-8f50-450d-a808-6a2d603526b5` | `ece309c1-f99e-4730-a17b-d702525cf6a3` |
+| 将 workspace 卷指向不存在的 PVC，调度器报告 `persistentvolumeclaim "absent-502" not found`，Pod 未调度                                              | `aa9c01ee-c670-4007-b985-860922caf03b` | `115e1fbc-5249-40ab-9c7a-4c95bfcfb993` |
+| 原卷挂载子路径设为已有 PDF 下的子目录，附加成功后 kubelet 报告 `failed to prepare subPath`，容器未启动                                              | `c1abf115-cb40-44cb-be3c-99145496af72` | `7c66b68d-b9e1-4402-ba1f-4d977e47aff5` |
+| 将卷指向独立空 PVC，Pod Ready 后 mountinfo 确认 handle 为 `e0909757-f78a-11f1-9e25-b2779704557f`，仅有 DSH 初始化目录，无 PDF。再次请求入口仍为 404 | `3bab6d83-dc19-4304-a630-23f156986fde` | `25ec6440-3b0e-4c53-a5a0-a2f79345d871` |
+
+四轮停止均经 Fence 确认，门户先显示“Workspace 已停止，原文件保留”。打开返回 202 后显示“Workspace 未就绪，正在确认原卷挂载和 DSH 就绪”。重新登录后点击“继续查询”仍读取同一操作，查询 200，状态为 `pending_confirmation`，入口 404。数据库保留旧实例、原卷与已释放标记，两个 Sandbox 和两个原 PVC 保留，只有最后一轮额外创建了指定的空 PVC。未签发写入入口，未分配替代 Workspace 或替换原绑定。
+
+- 原 Workspace `36378708-904b-4b67-8ef9-773bb12b43f8`，原 PVC/PV UID `8e16c472-67da-44e7-a402-34d2ca7287f0/262f28ad-02b5-4e65-84a0-8bc8ee691c6b`，CSI handle `2de22ed0-f789-11f1-9e25-b2779704557f`。每轮恢复后原操作 succeeded，门户入口 200、原生 WebSocket 101、文件读取 200。`/workspace/f502-writer502-4f97b41aae.pdf` 的 SHA-256 始终为 `4f97b41aae90aa82ebc03261b8692aa3277d51734b3f06297b5207d42d8a1ab3`。
+- 对照 Pod `a8eca282-e026-4eff-bc55-97a7f2b0316d` 和 CSI handle `5f3bd1d0-f789-11f1-9e25-b2779704557f` 保持不变。对照文件 SHA-256 为 `f4d0dc05c1f9214dc885e84fcb1cd6c6fcf33970b89295be2fe02210df3aa02d`，卷内复核与最终浏览器读回一致。
+
+### 边界与追溯
+
+缺卷覆盖重开 Pod 找不到所需 PVC，保留原卷用于恢复。不可挂载覆盖 kubelet 无法准备原卷挂载路径。未删除原数据，不涵盖物理介质损毁、其他 CSI 驱动或节点分区。拒写按用户入口不签发判定，不代表错挂 Pod 的文件系统为只读。
+
+受控证据包 `BEN-05-02-B.tgz`，SHA-256 为 `198caede0a14639488e50a45cdde48fbd564771a0ad0e7749659acbff1362535`。解包后运行 `node proof.mjs` 核对每轮的操作、前后快照和浏览器记录。
+
+## 历史隔离环境与验收范围
 
 - 起始提交 `9cffe836777695eb0bccd352b487011bedd60ff3`。C 线 `codex/ben-05-02` 使用独占 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11。集群只有一个节点。
 - [验收测试](../../../apps/bento-server/internal/workspace/reopen_kubernetes_test.go)挂载 Server 的实际 Workspace HTTP handler、Gateway access handler、PostgreSQL 存储和 Kubernetes Provider。会话身份由测试固定，文件由测试容器内写入和读回。测试按持久化的计划时间调用生产关停与重开 worker 的单次推进方法。

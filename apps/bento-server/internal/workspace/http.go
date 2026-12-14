@@ -148,7 +148,9 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 			if ready || r.instance.Valid {
 				state.WorkspaceState = "available"
 			}
-			if r.released {
+			if r.released && r.reopenOperationID != "" {
+				state.OpenOperationID, state.PreparationPhase = r.reopenOperationID, "checking_reopen"
+			} else if r.released {
 				state.EnvironmentState = "released"
 			} else if r.closing {
 				state.EnvironmentState = "closing"
