@@ -58,7 +58,7 @@
 
 主表按 BEN-01 至 BEN-13 组织，每个子场景对应 [整体需求](../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)中的同一编号。下方按批次查看 MVP、Kubernetes 生产执行用例及其他后端准入；这些视图与主表关联，不累加计数。
 
-当前 **24/58 个子场景通过，5/13 个一级需求通过**。子场景只有在该行所有适用范围通过后才计入完成。BEN-01 的四项子场景均已在各自核准范围通过。BEN-08 仍须按 E2B 与 OpenShell 分开记录结论。
+当前 **25/58 个子场景通过，5/13 个一级需求通过**。子场景只有在该行所有适用范围通过后才计入完成。BEN-01 的四项子场景均已在各自核准范围通过。BEN-08 仍须按 E2B 与 OpenShell 分开记录结论。
 
 每个子场景保留一行，更新时覆盖当前结论和待验缺口。版本、环境、断言、执行结果与复跑入口写入对应 evidence。没有实测记录时链接到验收入口。
 
@@ -105,7 +105,7 @@
 | BEN-05-01  | 原路径复用         | A02                                 | 已实现   | 通过     | A02 验证新 DSH 会话从原路径读回同一卷上的文件，摘要一致                 | 本子场景无剩余项                         | [BEN-04-01](evidence/BEN-04-01-STOP-REOPEN-VERIFICATION.md)、[PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)        |
 | BEN-05-02  | 卷不可用或挂错     | A04                                 | 已实现   | 通过     | 四类卷异常均拒绝入口，恢复同一原卷后文件摘要一致                        | 本子场景无剩余项                         | [证据](evidence/BEN-05-02-REOPEN-VOLUME-VERIFICATION.md) · [真实错挂载](evidence/BEN-02-05-BINDING-VERIFICATION.md#a-线独立真实错绑补验) |
 | BEN-05-03  | 写入失败           | A04                                 | 已实现   | 通过     | B 线验证卷满、只读和保存中断，原件保留且重进重试成功                    | 本子场景无剩余项                         | [证据](evidence/BEN-05-03-WRITE-FAILURE-VERIFICATION.md)                                                                                 |
-| BEN-05-04  | 节点失联时的写入权 | A04                                 | 已实现   | 受阻     | 隔离双节点确认失联旧端仍可写时无新写入权，恢复后重挂                    | 目标节点、CSI 及可信隔离信号联验         | [证据](evidence/BEN-05-04-NODE-PARTITION-VERIFICATION.md)                                                                                |
+| BEN-05-04  | 节点失联时的写入权 | A04                                 | 已实现   | 通过     | 失联旧端仍可写时拒绝重开，断电解绑后跨节点单写并读回原文件              | 本子场景无剩余项                         | [证据](evidence/BEN-05-04-NODE-PARTITION-VERIFICATION.md)                                                                                |
 | BEN-05-05  | 浏览器导入并复用   | A02                                 | 已实现   | 通过     | A02 验证浏览器导入、保存回执及重开后按文件名和路径找回                  | 本子场景无剩余项                         | [证据](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)                                                                         |
 | BEN-05-06  | 超限与重名         | A02（基本限额与重名） / A04（其余） | 已实现   | 通过     | 核准双集群验证默认限额、流式单在途、改名、确认覆盖及中断重试            | 本子场景无剩余项                         | [证据](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#2026-12-14-双集群默认限额与确认覆盖)                                         |
 | BEN-05-07  | 导入中断或回执丢失 | A04                                 | 已实现   | 通过     | B 线验证传输和写入中断、回执丢失、原卷核对及安全重试                    | 本子场景无剩余项                         | [证据](evidence/BEN-05-07-PDF-IMPORT-INTERRUPTION-VERIFICATION.md)                                                                       |
