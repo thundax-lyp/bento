@@ -338,9 +338,11 @@ func (k Kubernetes) inspectWriter(ctx context.Context, a Allocation) (Observatio
 		return empty, fields{}, fields{}, errors.New("sandbox binding not confirmed")
 	}
 	pod, err := k.get(ctx, "pod", name)
-	if err != nil || pod.Metadata.UID == "" || pod.Metadata.DeletionTimestamp != nil ||
-		!pod.mounted(claim, k.Image) {
+	if err != nil || pod.Metadata.UID == "" || pod.Metadata.DeletionTimestamp != nil {
 		return empty, fields{}, fields{}, errors.New("sandbox Pod mount not confirmed")
+	}
+	if !pod.mounted(claim, k.Image) {
+		return empty, fields{}, fields{}, ErrBindingMismatch
 	}
 	for _, ref := range pod.Metadata.OwnerReferences {
 		if ref.Controller && ref.UID == sandbox.Metadata.UID {
@@ -398,4 +400,23 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 	observation.AppURL = "https://" + a.WorkspaceID + "." + k.AppDomain
 	observation.LaunchToken = launchToken
 	return observation, nil
+}
+
+// ConfirmRoute verifies a live writable mount and re-reads the entire writer
+// after the probe. The caller compares the result with its original observation.
+func (k Kubernetes) ConfirmRoute(ctx context.Context, a Allocation) (Observation, error) {
+	_, name, _ := names(a)
+	probe, cancel := context.WithTimeout(ctx, kubernetesRequestTimeout)
+	defer cancel()
+	data, err := k.run(probe, nil, "exec", name, "-c", "dsh", "--", "cat", "/proc/self/mountinfo")
+	if err != nil {
+		return Observation{}, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 6 && f[4] == "/workspace" && strings.Contains(","+f[5]+",", ",rw,") {
+			return k.Inspect(ctx, a)
+		}
+	}
+	return Observation{}, ErrBindingMismatch
 }

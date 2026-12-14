@@ -137,3 +137,7 @@ Kubernetes 通过 Go 进程内接口接入 Workspace 服务。本地 E2B Embed �
 | `Reopen`             | `ReopenTarget`，含原释放目标、新操作 ID 和预留的写入世代       | 用原目标重试，返回观测或错误。只有确认观测匹配预留，并持久化新绑定后才发布入口。                                                                  |
 
 Gateway 使用复核后的绑定连接 DSH 私网地址。应用连接、门户凭据兑换与 DSH 启动认证按 [门户与环境入口](#门户与环境入口) 执行。Kubernetes 取证边界见 [写入权回收判定](../30-designs/BENTO-SERVER-DESIGN.md#写入权回收判定)。E2B 和 OpenShell 的接入方案及验证条件见 [整体设计](../30-designs/BENTO-DESIGN.md#交付与后端准入)。
+
+### 原实例路由刷新
+
+Kubernetes Inspect 返回的 Target 取自就绪 Pod 的当前 IP 和配置端口。仅原分配、实例、代次和卷完全一致且再次确认真实挂载与当前目标后，服务可刷新地址，包括恢复旧地址引发的待核对。旧地址的入口票据及环境会话无法用于新地址。调用方从门户重新申请入口。其他 Provider 的目标变化仍按绑定不一致处理。
