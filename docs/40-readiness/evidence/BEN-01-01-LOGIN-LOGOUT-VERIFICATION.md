@@ -1,5 +1,26 @@
 # BEN-01-01 正常登录与登出
 
+## 2026-12-14 正式验收判定
+
+[核准 MVP 的 BEN-A01 实测](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-server-007-核准-mvp-目标)支持本场景通过。原轮已验证旧会话被拒、连接关闭、邻居不受影响和重登归属。以下 A 线补验在同一次运行中核对保存、登出、重登与文件内容。
+
+### A 线正式补验
+
+2026-12-14 12:21:41–12:22:46（北京时间），server-007 的 bento-l2 常驻隔离环境，入口 18082。双 K3s v1.34.1-k3s1、PostgreSQL 17、Keycloak 26.8.2、DSH 镜像标签 `364cea8`，Node.js 22.23.2、Playwright Core 1.66.0 和 Chrome for Testing 160.0.8195.19 走受信 HTTPS。两台就绪 Server 副本均为 `805f4ec730875433438e9089eb7a177d0d53c206`，镜像 ID `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。与文档基线 `39886ee` 对比，apps、deploy、scripts 无差异。
+
+1. 原成员登录回调 303，刷新 200。原生 DSH 导入新生成的 405 字节 PDF，保存返回 201，登出前从应用读回。
+2. 同一浏览器上下文提交 POST /logout 得到 303。先不跟随 /login，旧 WebSocket 关闭，门户概览及原应用均返回 401。再访问 /login，Keycloak 单点登录回调 303，概览恢复 200。登出撤销的是 Bento 会话，身份提供方仍可重新认证。
+3. 另开全新浏览器上下文，以同一账号重新填写登录表单。两次进入原环境均为入口 200、兑换 303、文档 200、7 个资源及 WebSocket 101。前后快照一致，Workspace `9ccc6953-78fc-4e0c-8806-e85a7adb2da6`、Pod UID `5246137f-5c0a-4927-8def-eb4e4f8362ed`、卷绑定 `442d039c-c101-4f95-a92f-d1f278ae4f27/71a03c44-20d0-482f-9319-34e9f9d8da5e` 和代次未变。
+4. 从原路径 `/workspace/relogin-35c00251-2c55-49ae-8eeb-b038c9c3c90f.pdf` 读回 405 字节。输入、登出前读回、重登后读回及原 Pod 内独立计算的 SHA-256 均为 `66d9ca9451225aef108056e29bd4817ca3065ff7b8e54198f758f5d9ecfc87e5`。
+
+### 复核和重跑
+
+server-007 的 `~/bento-dev/bento-l2/acceptance-base-20261214/a01-relogin-39886ee/` 内，`SHA256SUMS` 摘要为 `31d8a8002fb698c0e22bff982544703c936f93f16febec2f3160e5d69330bb2c`。执行 `sha256sum -c SHA256SUMS --quiet` 通过。按该目录 RUNBOOK.md 从上一级运行 verify.mjs，核对 `run-1797222100` 的 result.json、before、after 和重建输入，再与 pod.sha256 对照。重跑入口为 `bash a01-relogin-39886ee/run.sh`，每轮使用独立目录和新文件名。
+
+保留前三次未通过的探针记录。第一、三轮跟随登出跳转后才检查门户，观察到 200，无法据此判断旧会话。第二轮在上传前因脚本提前引用应用地址退出。最终轮分开检查跳转前后的响应。未变更服务、绑定或原有文件。该结论限于核准场景，生产组织 OIDC 与生产配置另验。
+
+## 历史验证
+
 场景归属 BEN-A01。变更基线为 `22024e0`（#51）。隔离 PostgreSQL 17、签名测试 OIDC、真实 Chromium、Bento HTTPS 门户和 Gateway 参与验证。两个服务副本共用 PostgreSQL，入口按请求轮询。Workspace Provider 使用替身，文件经实际 Gateway 从受控私有后端读回。
 
 ## 版本与验证条件

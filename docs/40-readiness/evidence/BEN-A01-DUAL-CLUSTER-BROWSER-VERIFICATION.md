@@ -49,6 +49,8 @@ BEN-A01 在核准的 server-007 MVP 环境通过。组织生产 OIDC、生产入
 
 复核 `c80e403` 的 `evidence/c80e403-focused.json` 八项成功记录及绑定原件，清单校验通过。脚本摘要与 `34c56b4` 的 `scripts/acceptance/ben-a01.mjs` 一致。按核准 MVP 范围分别计入[跨用户访问](BEN-01-03-SAVED-PDF-ISOLATION-VERIFICATION.md)、[首次分配](BEN-02-01-FIRST-OPEN-VERIFICATION.md)和[原生 DSH 正常使用](BEN-03-01-NATIVE-DSH-VERIFICATION.md)。生产配置与真实模型未纳入本次判定。
 
+补充[正常登录与登出](BEN-01-01-LOGIN-LOGOUT-VERIFICATION.md)的 A 线正式验收。原轮保留旧会话撤销及邻居连接断言，2026-12-14 在原成员的常驻环境中新建 PDF，核对登出前与重登后的同路径文件及 Pod 内 SHA-256，一致后计入通过。
+
 ## BEN-A01 隔离双集群与浏览器取证
 
 2026-12-10，Bento Server 基线 `2822c14` 与浏览器验收脚本 `ddd40d7` 在两套隔离 K3s `v1.34.1+k3s1` 上复验。平台以 Traefik 3.3.6 提供 HTTPS 门户和环境通配子域，使用 Keycloak 26.8.2 与 PostgreSQL 17。沙盒使用 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和原生 DSH `0.2.2-rc.5`。DSH 默认目录初始化在 PVC 的 `/workspace/deepseek-harness/default-workspace` 下。模型服务使用固定的 Messages 流式应答。
