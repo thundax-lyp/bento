@@ -92,14 +92,14 @@ async function workspaceBytes(root, directory = root) {
             continue;
         if (info.isDirectory()) total += await workspaceBytes(root, entry);
         else if (info.isFile()) total += info.size;
-        if (total >= limits.workspaceQuotaBytes) break;
     }
     return total;
 }
 
-const conflict = () =>
+const conflict = (confirmation) =>
     reply(409, {
         code: "file_exists",
+        confirmation,
         error: "同名文件已存在。原文件已保留，请改名后重试。",
     });
 
@@ -286,18 +286,22 @@ export function uploadTo(root) {
                 return reply(503, { error: "Workspace 挂载不可用。" });
             }
             const path = join(root, name);
-            async function existingFile() {
-                const version = digest && await readVersion(path);
-                return version?.sha256 === checksum ? reply(200, version) : conflict();
-            }
-            try {
-                await lstat(path);
-                return await existingFile();
-            } catch (error) {
-                if (error.code !== "ENOENT") throw error;
+            const confirmations = params.getAll("confirm");
+            const current = await mutationEntry(path);
+            if (digest && current?.sha256 === checksum)
+                return reply(200, { path, bytes: size, sha256: checksum });
+            // Bind the decision to both the observed file version and the chosen upload.
+            const confirmation = digest && current?.version
+                ? sha256(JSON.stringify([name, current.version, checksum]))
+                : undefined;
+            if (confirmations.length) {
+                if (!confirmation || confirmations.length !== 1 || confirmations[0] !== confirmation)
+                    return reply(409, { code: "version_mismatch", error: "目标文件已变化，请重新核对。" });
+            } else if (current) {
+                return conflict(confirmation);
             }
             if (
-                (await workspaceBytes(root)) + size >
+                (await workspaceBytes(root)) - (current?.bytes ?? 0) + size >
                 limits.workspaceQuotaBytes
             ) {
                 return reply(507, {
@@ -316,12 +320,18 @@ export function uploadTo(root) {
             }
             if (request.signal.aborted)
                 return reply(400, { error: "上传已取消。" });
-            // A same-filesystem hard link publishes complete bytes and never replaces an existing leaf.
-            try {
-                await link(temporary, path);
-            } catch (error) {
-                if (error.code === "EEXIST") return await existingFile();
-                throw error;
+            if (current) {
+                if ((await mutationEntry(path))?.version !== current.version)
+                    return reply(409, { code: "version_mismatch", error: "目标文件已变化，请重新核对。" });
+                if (request.signal.aborted) return reply(400, { error: "上传已取消。" });
+                await rename(temporary, path);
+            } else {
+                try {
+                    await link(temporary, path);
+                } catch (error) {
+                    if (error.code === "EEXIST") return conflict();
+                    throw error;
+                }
             }
             return reply(201, {
                 path,

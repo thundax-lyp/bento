@@ -249,15 +249,19 @@ window.__ModuleLoader__.load({
                 setStatus("正在导入 PDF");
                 try {
                     const query = new URLSearchParams({ name: file.name, sha256: await fingerprint(file) });
-                    const response = await fetch(
-                        endpoint + "?" + query,
-                        {
-                            method: "POST",
-                            headers: { "Content-Type": "application/pdf" },
-                            body: file,
-                        },
-                    );
-                    const result = await response.json();
+                    const send = () => fetch(endpoint + "?" + query, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/pdf" },
+                        body: file,
+                    });
+                    let response = await send();
+                    let result = await response.json();
+                    if (response.status === 409 && result.code === "file_exists" && result.confirmation &&
+                        window.confirm(`同名文件 ${file.name} 已存在。确认覆盖原文件？取消将保留原文件，可改名后重试。`)) {
+                        query.set("confirm", result.confirmation);
+                        response = await send();
+                        result = await response.json();
+                    }
                     setStatus(
                         response.ok
                             ? `${response.status === 200 ? "相同版本已保存到" : "已保存到"} ${result.path}`
