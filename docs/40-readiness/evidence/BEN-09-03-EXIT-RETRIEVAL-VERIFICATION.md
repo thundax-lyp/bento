@@ -1,5 +1,37 @@
 # BEN-09-03 正常退出与授权取回联合验收
 
+## 2026-12-14 C 线 A03 正常退出与 P03 单项等效联验
+
+**BEN-09-03 在核准范围通过。** 起始基线 `c6b479149a689b1d7abc01ee1c92a8ea9e8f28d0`。在 C 线执行 `git diff 9a2275c HEAD -- apps deploy/kubernetes/retrieval` 为空。使用 server-007 的 l4 独立双 K3s、独立数据库和 Keycloak，入口为 HTTPS 18084。退出生效起保留 30 天，按测试工单核验领取人并限定单个文件。此次核准仅适用于 BEN-09-03。真实组织交接、生产策略发布及其他行的备份、销毁和到期处置仍须单独取证。
+
+12 月 11 日的 11 项正常轮证据可对照当时的撤权、断连、停止写入、原卷及取回结果。其 Server、DSH 导入实现、环境和一小时期限都与本轮不同，不能证明本轮通过。两分钟短保留轮仅证明当时的到期行为。旧脚本会复制会话并发送旧票据，本轮只从正常页面及持久状态核对撤权。
+
+本地首次未设置数据库时退出测试跳过。改用隔离 PostgreSQL 17.12，设置 `BENTO_WORKSPACE_TEST_DATABASE_URL` 后执行 `go -C apps/bento-server test -count=1 -v ./internal/workspace -run '^TestExit'`，立即撤权与释放后保留、待重开不能误判保留、迟到初始绑定协调三项均通过。
+
+### 取回授权的判据与复验
+
+现场普通成员无入口且运营页面返回 403，数据库仅 operator 持有运营角色。服务端另由[取回处理器](../../../apps/bento-server/internal/workspace/retrieval.go)先检查运营角色，受理事务内再用 [RequireOperator](../../../apps/bento-server/internal/workspace/roles.go) 复核。对比旧轮 `c80e403` 与本轮，两个文件及 internal/auth 无差异，http.go 有其他改动，未改变取回路由注册。下文旧轮普通成员提交 403 且无记录只作为同一权限逻辑的历史佐证。
+
+在本轮代码和另一空白 PostgreSQL 17.12 上执行 `go -C apps/bento-server test -count=1 -v ./internal/workspace -run '^TestRetrievalAcceptanceHTTP$'`，实跑通过。[HTTP 回归](../../../apps/bento-server/internal/workspace/retrieval_test.go)使用独立合成身份和 Provider 替身，普通成员提交取回、领取及查领取审计均为 403，不合格申请未进入 Provider。现场运营受理、Job 及领取证据见下文。未在现场额外构造普通成员的取回请求。
+
+### 运行版本与复跑
+
+执行期间快进到 `d95ff4138b2e1bbc8c2441e616c73d3aea7fb855`，#170 仅改 BEN-05-08 相关文档，复核 apps 和 deploy 无变化。双 Server 构建提交 `9a2275c6f4c3245de88787142692195c13ddcc3f`，两副本镜像 ID 前缀 `f7e6db83ad0b`，运行文件 SHA-256 均为 `50dddd79dca04038b935995b258646c61a7ab8f925aaf745b78db518a3f792d2`。两原生 DSH 0.2.2-rc.5 使用 #159 的 `29d50360d269224b7d2e6af6174ff0f1235e21f6`，镜像 ID 前缀 `939f43c333b0`，进程、PDF client、host 摘要前缀依次为 `bc17c508ffee`、`78e70b894a01`、`26933292fd5b`。后两项与仓库相符。K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、Keycloak 26.8.2、PostgreSQL 17.11、Chromium 160.0.8195.19。使用独立数据库、realm、临时身份、RWOP 原卷、Immediate、Retain 和 720h。仅运营身份具有 operator 角色。
+
+受控归档在 server-007 的 `~/bento-dev/bento-l4/ben0903/evidence/`。在该目录执行 `sha256sum SHA256SUMS`，应为 `f8da702d2e11e57d4eb739a95d9dd63756768158df82b1d72ec8af1de12c6f81`，再执行 `sha256sum -c SHA256SUMS --quiet`，本次 24 项通过。查阅 `browser.jsonl`、`before.*`、`pending`、`fence`、`release`、`match`、`ticket`、`job`、`after.*`。浏览器记录移除了 DSH 会话编号。
+
+1. 按[退出条件](../../10-requirements/BENTO-REQUIREMENTS.md#ben-09-成员准入与退出)及下文 Runner 条件新建隔离双集群。远端本次依次执行 `bash start.sh`、`bash bootstrap.sh`、`bash airgap.sh`、`bash services.sh`。首次 bootstrap 未等到节点注册，确认尚未生成集群记录后重试成功。入口就绪前探测一次 502，就绪后 HTTPS 根路径 303。勿在已有环境重跑初始化。
+2. 在全新本地目录使用归档 `run.mjs`、`sample.pdf`、本次仓库 scripts 和 node_modules，配置新临时身份来源、对应 CA 及入口证书、指向隔离入口的本地 CONNECT 代理 28084。替换脚本中的临时目录和工单引用，确保不存在三个继续标记。执行 `node run.mjs`，通过 Keycloak 表单登录。打开时两人均等待 DSH 就绪后从门户重试，未验首次启动可靠性。使用[原生 PDF 导入和读回](../../../scripts/acceptance/ben-a02-lifecycle.mjs)核对不同文件。按脚本在每个确认点最多等待 600 秒。
+3. 在远端执行 `node snapshot.mjs`，用只读事务执行 `state.sql`，并查询 `extra.sql`。核对确认框、目标、两条活动连接后本地执行 `touch confirmed`。核对退出记录并执行 `node observe.mjs fence <退出成员的 Workspace ID>`，由独立观察器按持久关闭目标观测并发布真实回执。用 `valid.sql` 和关闭记录复核后执行 `touch released`。按 `node verify.mjs <同一 Workspace ID>` 比对测试领取人、准入主体和角色，逐项核实测试工单和唯一文件后执行 `touch ticket`。只领取并校验内容，不登记外部交接。最后重复资源和数据库快照。
+
+### 实测结果（UTC）
+
+- 两个原生 WebSocket 均为 101 且双向收发。两个普通成员运营入口均不可见，页面请求 403，运营为 200。确认框列出 alice、Workspace `0e8ab04b-9aed-4933-bf60-ba4ff687cd0f`、撤权、断连、停写和保留影响。确认返回 202，退出 `31eea4a1-df49-4545-9193-6610a27285b2` 为 revoked、closing、pending_confirmation，写入权尚未确认释放。
+- 09:16:05.460 浏览器观测原连接关闭，原门户正常刷新后登录回调 403。有效登录会话从 1 降至 0。仍有一条尚未到期的网关记录，关联有效会话且未撤权的授权为 0，对照为 1。没有复制或重放会话。普通成员对取回 API 的直接拒绝仅有历史证据，本次按正常运营入口验证角色限制。
+- 关闭 `08b7ee3e-b950-4716-8a4d-96ab34ac5551` 关联原 Pod `3e494ada`、原 Sandbox `34221f26` 和卷。09:16:18 生成回执 `fence-8ee5ccfe95232e24fb4307e9f4aa2a6b5cc50b8d0bd4aac0`，09:16:20.853191 关闭成功。原 Pod 消失，门户显示已撤权、旧写入权回收已确认、保留中和组织工单。生效于 2026-12-14 09:16:02.863897，截止 2027-01-13 09:16:02.863897，数据库相差 30 天，未等待实际到期。
+- 测试工单为 `BEN-09-03-` 加上述 Workspace ID，领取人引用 `verified-alice-0e8ab04b` 对应 Keycloak 主体前缀 `f429a8ec`。operator 仅授权原 PDF，返回 202。取回 `18c96fc7-6693-40d2-94ed-63f03b155d2f` 持久关联退出、关闭、操作者、工单、文件及原 PVC/PV `1727fb4c-4599-4cb9-b993-38d34f4baa4e/b8b77232-047a-4b2a-b081-ff1b191210f4`。Job `0a695b81` 只读挂载原 PVC，最终 extracted、清理 confirmed，Job 和取回 Pod 已消失。原卷仍 Bound。导入、读回、提取和浏览器领取均为 374 字节，SHA-256 为 `21554ea44a37103393db1d94b3780d426a33f9bb26e4b32c11f17b8570387f88`。领取审计 `c1c64585-f1b4-4cc1-84f6-3c4b5674cd46` 为 `server_write_completed`，外部交接未确认。
+- bob 的 Workspace、Sandbox、Pod、PVC/PV 和连接保持不变，领取后仍通过原连接所在页面读回 374 字节，前后 SHA-256 均为 `e7537818a19511f60ad6769d8df572d22e16be1f8181016ad373e6e08ef7d86f`。以上不覆盖生产备份还原和 BEN-09-06 的实际对外交付。
+
 ## 2026-12-11 server-007 核准 MVP 目标
 
 17:14:47–17:16:53（北京时间），浏览器从真实 Keycloak 进入受信 HTTPS 门户，BEN-09-03 正常轮 11 项断言通过。Bento Server 从 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1` 构建，两个 Server 副本部署在平台 K3s，另一个 K3s 运行 Sandbox Controller。两个集群的 `kube-system` UID 各自独立。使用 Keycloak 26.8.2、PostgreSQL 17.11、K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、原生 DSH 0.2.2-rc.5 和 Chrome Headless Shell 160.0.8195.19。两个成员各用 1 GiB `ReadWriteOncePod` 原卷，StorageClass 为 `Immediate` 和 `Retain`，正常轮保留期为 1 小时。
