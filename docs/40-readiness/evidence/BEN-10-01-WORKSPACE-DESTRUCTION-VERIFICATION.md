@@ -26,6 +26,14 @@
 
 **证据与范围。** 本线 `evidence/ben1001-backup-a4bd821/` 执行 `sha256sum -c SHA256SUMS`，清单摘要 `c1a5e96b7858d248c369227f3c7b0146c9ecc7fa9be8a6bfd92b452758506221`。见 REPLAY.md、backup.log、backup2.log、timer.log、second-content.log、receipts.log、remaining.log、final-db.log 及两轮 retained、disposed 日志。常驻短期处置和单卷恢复隔离通过。依赖可信源库和本机受控目录，不含源库丢失、整站切换、生产介质、历史未登记副本或备份捕获前已删除的卷。后两类缺少证据时保持待确认。P03 仍须生产存储池计量、生产保留期限及恢复实证和双人授权。
 
+### 常驻任务中断恢复复验
+
+PR #181 审阅发现，捕获中断后仅凭版本键跳过重试，会让未完成清册阻塞后续任务。`014a13d2084b7924e473e7c72c5a4fa065ada2c9` 将 Workspace 归属提前写入签名清册。下轮先核验锚点，隔离未封口字节，按实际停写状态重新捕获。隔离记录未核清时该卷不能确认，其他卷可独立对账。两次非空中断后停止该卷自动重试。缺少归属的历史中断或残留进程锁由介质负责人核查，禁止直接清空。工作器 SHA-256 `4f15852271a02523af1e44e4d694ec18d1439f2d323c78f8b6b3f25ad11cba97`。本地和 B 线运行 retention.test.mjs 验证中断字节保留、原目标阻断、重新捕获及独立处置。本项故障注入仅在临时目录执行。
+
+常驻复验沿用已部署 DSH 及小 PDF，操作 `b4f54ad3-3984-4fd9-973f-9352fb7dd762`，04:52:10 捕获。原生历史、附件、配置标记摘要前缀均为 032f0fee5a67。04:52:49 在线删除并自动确认 163,840 字节。04:52:54 定时器已登记 retained，旧隔离脚本轮询要求仍为 pending_confirmation，触发断言中止。保留失败日志，重新登录并按原操作只读续验，04:53:26 读回 retained 与正确期限，旧入口 401。复跑常驻场景须按原操作、清册期限与回执核对实际状态，允许在首次读回前已经登记保留，不要求观察到每个瞬态。第三轮未重放销毁请求，幂等性沿用前两轮。
+
+对照 PDF 读回哈希不变。04:55:10.464 到期，04:55:10.734 读回 pending_confirmation，04:55:14.778 完成处置，04:55:16.850 读回 expired_disposed。到期前后临时恢复均拒绝登录、可恢复卷为零。无剩余卷归档或临时库。证据目录 `evidence/ben1001-backup-014a13d/`，SHA256SUMS 摘要 `693ab379916f92abefef825b551ddb51ec84c299361dae55d251b9207ad784e5`，见 retry.log、backup3.log、continued.log、timer.log、retained.log、disposed.log 与 receipt.log。
+
 ## 2026-12-15 B 线常驻业务入口复验
 
 **结论与版本。** 用户指定的 B 线常驻环境通过在线销毁与物理回执复验。基线从 999ebad 快进至 f8cf473，实测源码对应 `0fd44b03e6850c8f0b832854ae500ebd2b635add`。Go 1.25.3、linux/amd64，平台原服务与专用服务各两副本，运行文件 SHA-256 `0790d995dc362a2d44c830204f10f3264eea69e0b018a2bcde21192718dcb4ba`，镜像 `sha256:74f134fce8123a59fe598732d593404f8f8b3e412b18c63beb5f661e44fff17e`。观察与回收服务镜像 `sha256:28f64450b34e5ef2987b999e7d6275745fe9474d0a08692a9df8eec71c4ec91f`，DSH `sha256:c8be2864497633a8e96f56f1da4200bfffd2698652c0c8726e095bef0bdf8f6d`。原账号绑定、健康和 Provider 配置复核通过。
