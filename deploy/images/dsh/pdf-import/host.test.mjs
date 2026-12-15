@@ -500,3 +500,41 @@ test("a smaller confirmed replacement frees its size delta exactly once across a
     }
     assert.deepEqual((await readdir(root)).sort(), ["extra.pdf", "original.pdf", "other"]);
 });
+
+for (const action of ["rename", "delete"]) {
+    test(`${action} rejects an active replacement and the stale version after publication`, async (t) => {
+        const root = await workspace(t);
+        const upload = uploadTo(root);
+        const path = "source.pdf";
+        const next = Buffer.from("%PDF-new-content");
+        assert.equal((await upload(request(path))).status, 201);
+        const { source } = await (await mutation(upload, { path })).json();
+        const query = { path, version: source.version };
+        if (action === "rename") query.to = "destination.pdf";
+        const offer = request(path, next, sha256(next));
+        const conflict = await upload(offer);
+        assert.equal(conflict.status, 409);
+        const { confirmation } = await conflict.json();
+        const { readable, writable } = new TransformStream();
+        const writer = writable.getWriter();
+        const saving = upload(new Request(offer.url + "&confirm=" + confirmation, {
+            method: "POST", headers: offer.headers, body: readable, duplex: "half",
+        }));
+        await writer.write(next);
+        const busy = await mutation(upload, query, "POST");
+        assert.equal(busy.status, 409);
+        assert.equal((await busy.json()).code, "file_operation_in_progress");
+        assert.deepEqual(await readdir(root), [path]);
+        assert.deepEqual(await readFile(join(root, path)), bytes);
+        await writer.close();
+        assert.equal((await saving).status, 201);
+        const stale = await mutation(upload, query, "POST");
+        assert.equal(stale.status, 409);
+        assert.equal((await stale.json()).code, "version_mismatch");
+        assert.deepEqual(await readdir(root), [path]);
+        assert.deepEqual(await readFile(join(root, path)), next);
+        const { source: current } = await (await mutation(upload, { path })).json();
+        assert.equal(current.bytes, next.length);
+        assert.equal(current.sha256, sha256(next));
+    });
+}
