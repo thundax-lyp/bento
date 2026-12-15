@@ -29,7 +29,11 @@ export function replayStanding(row, records, rows) {
     const final = records.confirmation;
     if (row.instance === final.instance && row.version === final.binding_version) return replayDestruction(row, records);
     assert.match(row.close_id, /^[a-f0-9-]{36}$/);
-    const proof = rows(`SELECT jsonb_build_object('instance', w.instance, 'version', w.version)
+    const proof = rows(`SELECT jsonb_build_object('instance', w.instance, 'version', w.version,
+            'close', old.operation_id, 'previousInstance', old.instance, 'previousVersion', old.binding_version,
+            'released', old.write_release_confirmed_at, 'resumed', e.resumed_at,
+            'reopened', r.accepted_at, 'operation', d.operation_id, 'workspace', w.workspace_id,
+            'volume', w.volume, 'member', w.member_id, 'status', r.status)
         FROM workspace_close_operation old
         JOIN workspace_reopen_operation r ON r.close_operation_id=old.operation_id AND r.workspace_id=old.workspace_id
         JOIN workspace_member_exit e ON e.close_operation_id=old.operation_id AND e.workspace_id=old.workspace_id
@@ -46,4 +50,19 @@ export function replayStanding(row, records, rows) {
         AND (w.instance,w.version,w.volume)=(c.instance,c.binding_version,c.volume)`);
     assert.equal(proof.length, 1, 'Missing trusted reopen for archived binding');
     return replayDestruction({ ...row, instance: proof[0].instance, version: proof[0].version }, records);
+}
+
+// Only accept a projection obtained over the trusted source link or from the sealed local ledger.
+export function replayReplica(row, records, proof) {
+    return replayStanding(row, records, () => {
+        assert(proof && proof.close === row.close_id && proof.previousInstance === row.instance &&
+            proof.previousVersion === row.version && proof.workspace === row.workspace_id &&
+            proof.member === row.member_id && proof.volume === row.volume &&
+            proof.operation === records.operation.operation_id && proof.status === 'succeeded' &&
+            Date.parse(proof.released) <= Date.parse(proof.reopened) &&
+            Date.parse(proof.reopened) <= Date.parse(records.operation.accepted_at) &&
+            Date.parse(proof.resumed) <= Date.parse(records.operation.accepted_at),
+        'Missing trusted reopen for replica binding');
+        return [proof];
+    });
 }

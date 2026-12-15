@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { retentionMedia } from './retention.mjs';
+import { receiptBody, verifyReceipt } from './replica-receipt.mjs';
 
 test('retry purges a recorded disposal and rejects an unexplained missing archive', async t => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'bento-retention-')));
@@ -132,7 +133,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
 });
 
 test('historical backup requires a successful reopen of the same binding and original volume', async () => {
-    const { replayStanding } = await import('./destruction-replay.mjs');
+    const { replayStanding, replayReplica } = await import('./destruction-replay.mjs');
     const row = { workspace_id: 'w', member_id: 'm', instance: 'old', version: 'v1', volume: 'pv',
         allocation_key: 'key', template: 'dsh', close_id: 'aabbccdd-aaaa-bbbb-cccc-001122334455' };
     const records = {
@@ -148,4 +149,36 @@ test('historical backup requires a successful reopen of the same binding and ori
         assert.throws(() => replayStanding({ ...row, [field]: 'other' }, records, () => [final]), /original binding/);
     }
     assert.equal(replayStanding(row, records, () => [final]).length, 3);
+    records.operation.accepted_at = '2026-12-14';
+    const proof = { ...final, status: 'succeeded', close: row.close_id, previousInstance: 'old',
+        previousVersion: 'v1', workspace: 'w', member: 'm', volume: 'pv', operation: 'op',
+        released: '2026-12-11', reopened: '2026-12-12', resumed: '2026-12-13' };
+    assert.equal(replayReplica(row, records, proof).length, 3);
+    assert.throws(() => replayReplica(row, records));
+    for (const key of Object.keys(proof)) {
+        assert.throws(() => replayReplica(row, records, { ...proof, [key]: 'other' }));
+    }
+});
+
+test('replica disposal requires a timely signature for the exact source, operation and archive', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const peer = { source: 'primary', publicKey: publicKey.export({ type: 'spki', format: 'pem' }) };
+    const binding = { workspace: 'w', volume: 'v', bindingVersion: '1', version: 'copy', handle: 'h',
+        sha256: 'a'.repeat(64), retainUntil: new Date(1000).toISOString() };
+    const now = new Date(2000).toISOString();
+    function receipt(ms) {
+        const disposedAt = new Date(ms).toISOString();
+        const body = receiptBody(peer.source, binding, 'op', disposedAt);
+        return { disposedAt, signature: sign(null, Buffer.from(body), privateKey).toString('base64') };
+    }
+    const valid = receipt(1500);
+    assert.equal(verifyReceipt(peer, binding, 'op', valid, now), valid.disposedAt);
+    for (const bad of [undefined, receipt(999), receipt(2001), { ...valid, signature: '' }]) {
+        assert.throws(() => verifyReceipt(peer, binding, 'op', bad, now));
+    }
+    for (const key of Object.keys(binding)) {
+        assert.throws(() => verifyReceipt(peer, { ...binding, [key]: 'changed' }, 'op', valid, now));
+    }
+    assert.throws(() => verifyReceipt(peer, binding, 'other', valid, now));
+    assert.throws(() => verifyReceipt({ ...peer, source: 'other' }, binding, 'op', valid, now));
 });

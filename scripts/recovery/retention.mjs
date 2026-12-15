@@ -21,7 +21,7 @@ function flush(path) {
 
 export function retentionMedia({
     key, evidence, worker, sign, readSigned, writeSigned, hashFile, assert, literal, mount,
-    postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction, externalInventoryAnchor,
+    postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction, externalInventoryAnchor, replicaDisposal,
 }) {
     const control = join(evidence, 'worker-c-retention');
     const inventory = join(control, 'inventory.json');
@@ -349,7 +349,7 @@ export function retentionMedia({
                 if (archives.length === 0) continue;
                 const [archive] = archives;
                 replayDestruction(archive.row, records);
-                target.push(await inspectArchive(state, pair, archive, operation));
+                target.push({ ...await inspectArchive(state, pair, archive, operation), peer: pair.manifest.peer });
             }
             assert(target.length > 0, 'No matching managed archive is known');
             for (const item of target) {
@@ -392,7 +392,16 @@ export function retentionMedia({
             const remaining = target.filter(item => !item.receipt);
             const retainUntil = remaining.map(item => item.binding.retainUntil).sort().at(-1);
             const nextDue = remaining.map(item => item.binding.retainUntil).sort()[0];
-            const disposedAt = retainUntil ? undefined : target.map(item => item.receipt.disposedAt).sort().at(-1);
+            const completed = [];
+            for (const item of target) {
+                if (!item.receipt) continue;
+                completed.push(item.receipt.disposedAt);
+                if (item.peer) {
+                    assert(replicaDisposal, 'Replica receipt verifier unavailable');
+                    completed.push(replicaDisposal(item.peer, item.binding, operation, now));
+                }
+            }
+            const disposedAt = retainUntil ? undefined : completed.sort().at(-1);
             verifyMedium(state);
             const sqlDate = value => value ? literal(value) + '::timestamptz' : 'NULL';
             postgres(db, `INSERT INTO workspace_destruction_backup (operation_id, retain_until, next_due, disposed_at)

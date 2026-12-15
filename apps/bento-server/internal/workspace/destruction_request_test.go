@@ -28,7 +28,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
         ('bob','bob-work','bob-open','bob-key','v1',NULL,NULL,NULL,NULL);`); err != nil {
 		t.Fatal(err)
 	}
-	for _, member := range []string{"alice", "bob", "operator"} {
+	for _, member := range []string{"alice", "bob", "operator", "reviewer"} {
 		if _, err := db.Exec(`INSERT INTO bento_login_sessions VALUES ($1,$2,now() + interval '1 hour')`,
 			fmt.Sprintf("%x", sha256.Sum256([]byte(member+"-token"))), member); err != nil {
 			t.Fatal(err)
@@ -50,12 +50,13 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	}
 
 	binding := environment.Binding{Instance: "pod", Version: "version", Target: "http://pod", AppURL: "https://alice.example"}
-	service := Service{DB: db, ExitSession: identity.FromRequest, Operators: map[string]bool{"operator": true}, Provider: &exitInitialProvider{
+	service := Service{DB: db, ExitSession: identity.FromRequest, Operators: map[string]bool{"operator": true, "reviewer": true}, Provider: &exitInitialProvider{
 		observation: environment.Observation{
 			Allocation: environment.Allocation{WorkspaceID: "alice-work", MemberID: "alice", Key: "alice-key", Template: "v1"},
 			Binding:    binding, Volume: "original", MountedVolume: "original", DSHReady: true,
 		},
 	}}
+	service.TwoOperators = true
 	service.Retention = time.Hour
 	service.Timeouts, err = config.LoadTiming(func(key string) string {
 		if key == "BENTO_DESTRUCTION_CONFIRMATION_TTL" {
@@ -183,7 +184,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("POST", destroy, "alice", portal.URL, "destroy", destroyBody, 403)
 	send("POST", destroy, "operator", "https://foreign.example", "destroy", destroyBody, 403)
 	send("POST", destroy, "operator", portal.URL, "", destroyBody, 400)
-	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409) // still writable
+	send("POST", destroy, "reviewer", portal.URL, "destroy", destroyBody, 409) // still writable
 
 	exitLocation, _ := send("POST", "/api/v1/ops/members/alice/exit", "operator", portal.URL, "exit", reason, 202)
 	if err := service.advanceClose(t.Context(), stopFunc(func(_ context.Context, target environment.StopTarget) (environment.StopState, error) {
@@ -201,7 +202,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
 
 	send("POST", strings.Replace(destroy, "alice-work", "bob-work", 1), "operator", portal.URL, "destroy", destroyBody, 409)
 	exec("UPDATE workspace_destruction_confirmation SET expires_at = now() - interval '1 second' WHERE confirmation_id = $1", confirmation.ID)
-	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409)
+	send("POST", destroy, "reviewer", portal.URL, "destroy", destroyBody, 409)
 	_, renewed := send("POST", confirmations, "operator", portal.URL, "", input, 201)
 	var active destructionConfirmation
 	if err := json.Unmarshal([]byte(renewed), &active); err != nil || active.ID == "" {
@@ -212,6 +213,14 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409)
 	exec("UPDATE default_workspace SET version = 'version' WHERE workspace_id = 'alice-work'")
 
+	// A valid confirmation and released volume are insufficient for self-approval.
+	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409)
+	_, second := send("POST", confirmations, "reviewer", portal.URL, "", input, 201)
+	var reviewed destructionConfirmation
+	if err := json.Unmarshal([]byte(second), &reviewed); err != nil || reviewed.ID == "" {
+		t.Fatal("second operator confirmation missing")
+	}
+	destroyBody = strings.Replace(destroyBody, active.ID, reviewed.ID, 1)
 	operationLocation, accepted := send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 202)
 	var operation destructionResult
 	if err := json.Unmarshal([]byte(accepted), &operation); err != nil ||
@@ -230,7 +239,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	if !strings.Contains(locked, `"workspaceState":"destruction_locked"`) || strings.Contains(locked, "retrievalChannel") {
 		t.Fatalf("locked workspace still advertises retrieval: %s", locked)
 	}
-	exec("UPDATE workspace_destruction_confirmation SET expires_at = now() - interval '1 second' WHERE confirmation_id = $1", active.ID)
+	exec("UPDATE workspace_destruction_confirmation SET expires_at = now() - interval '1 second' WHERE confirmation_id = $1", reviewed.ID)
 	if loc, replay := send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 202); loc != operationLocation || replay != accepted {
 		t.Fatalf("retry changed the accepted operation: %s %s", loc, replay)
 	}
@@ -238,7 +247,7 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("POST", destroy, "operator", portal.URL, "destroy", strings.Replace(destroyBody, "old", "other", 1), 409)
 	if err := db.QueryRow(`SELECT count(*) = 1 AND bool_and(d.confirmation_id = $1
  AND d.actor_id = 'operator' AND w.volume = 'original' AND w.version = 'version')
- FROM workspace_destruction_operation d JOIN default_workspace w USING (workspace_id)`, active.ID).
+ FROM workspace_destruction_operation d JOIN default_workspace w USING (workspace_id)`, reviewed.ID).
 		Scan(&persisted); err != nil || !persisted {
 		t.Fatalf("unexpected persisted operation or binding: %v (%v)", persisted, err)
 	}

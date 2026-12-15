@@ -77,6 +77,9 @@ func (s Service) confirmDestruction(ctx context.Context, actor auth.Session, wor
 		return result, err
 	}
 
+	if s.TwoOperators && actor.MemberID == input.MemberID {
+		return result, auth.ErrRoleForbidden
+	}
 	var binding record
 	err = tx.QueryRowContext(ctx, `SELECT w.allocation_key, w.template, w.instance, w.version, w.volume, w.binding_mismatch_at
  FROM workspace_destruction_request r JOIN default_workspace w USING (workspace_id)

@@ -53,6 +53,19 @@ func TestLoadConfig(t *testing.T) {
 			}
 		})
 	}
+	env["BENTO_DESTRUCTION_TWO_OPERATORS"] = "true"
+	if _, err := loadConfig(getenv); err == nil {
+		t.Fatal("two operators without destruction configuration")
+	}
+	env["BENTO_DESTRUCTION_EVIDENCE_NAMESPACE"] = "evidence"
+	env["BENTO_DESTRUCTION_KUBECONFIG"] = "/test/deleter"
+	env["BENTO_DESTRUCTION_KUBE_CONTEXT"] = "sandbox"
+	if dual, err := loadConfig(getenv); err != nil || dual.Destruction == nil || !dual.Destruction.TwoOperators {
+		t.Fatalf("two operators: %v", err)
+	}
+	for _, name := range []string{"BENTO_DESTRUCTION_TWO_OPERATORS", "BENTO_DESTRUCTION_EVIDENCE_NAMESPACE", "BENTO_DESTRUCTION_KUBECONFIG", "BENTO_DESTRUCTION_KUBE_CONTEXT"} {
+		delete(env, name)
+	}
 	env["BENTO_MEMBER_CONNECTION_LIMIT"] = "3"
 	env["BENTO_OPERATOR_MEMBER_IDS"] = "a"
 	env["BENTO_WORKSPACE_RETENTION"] = "45s"
