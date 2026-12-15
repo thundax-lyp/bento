@@ -28,7 +28,7 @@ function request(name, body = bytes, digest) {
         endpoint + "?" + query,
         {
             method: "POST",
-            headers: { "Content-Type": "application/pdf" },
+            headers: { "Content-Type": "application/pdf", "Content-Length": String(Buffer.byteLength(body)) },
             body,
         },
     );
@@ -538,3 +538,26 @@ for (const action of ["rename", "delete"]) {
         assert.equal(current.sha256, sha256(next));
     });
 }
+
+test("clean EOF without a matching length or digest cannot publish a prefix", async (t) => {
+    const root = await workspace(t);
+    const upload = uploadTo(root);
+    const prefix = bytes.subarray(0, 7);
+    assert.equal((await upload(request("old.pdf"))).status, 201);
+    for (const name of ["old.pdf", "retry.pdf"]) {
+        for (const length of [null, String(bytes.length), "7x", "7, 7"]) {
+            const partial = request(name, prefix);
+            if (length === null) partial.headers.delete("Content-Length");
+            else partial.headers.set("Content-Length", length);
+            const response = await upload(partial);
+            assert.equal(response.status, 400);
+            assert.equal((await response.json()).code, "incomplete_upload");
+        }
+    }
+    assert.deepEqual(await readdir(root), ["old.pdf"]);
+    assert.deepEqual(await readFile(join(root, "old.pdf")), bytes);
+    const complete = request("retry.pdf", bytes, sha256(bytes));
+    complete.headers.delete("Content-Length");
+    assert.equal((await upload(complete)).status, 201);
+    assert.deepEqual(await readFile(join(root, "retry.pdf")), bytes);
+});

@@ -273,6 +273,10 @@ export function uploadTo(root) {
                     });
                 chunks.push(chunk);
             }
+            // A proxy can turn a cancelled stream into a clean EOF without aborting this request.
+            const length = request.headers.get("Content-Length");
+            if (length === null ? !digest : !/^\d+$/.test(length) || Number(length) !== size)
+                return reply(400, { code: "incomplete_upload", error: "上传内容不完整，请重试。" });
             const bytes = Buffer.concat(chunks, size);
             const checksum = sha256(bytes);
             if (digest && digest !== checksum)
