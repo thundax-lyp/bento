@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -33,6 +33,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     let clockReads = 0;
     let failAfterUnlink = false;
     let projection;
+    let destroyed = row.workspace_id;
     const postgres = (db, sql) => {
         if (sql.includes('INSERT INTO bento_recovery.retention_anchor')) {
             anchor = sql.match(/VALUES \('([^']+)', '([^']+)'\)/).slice(1);
@@ -44,7 +45,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
         } else if (sql.includes('jsonb_agg(workspace_id)')) {
             return '[]';
         } else if (sql.includes('SELECT jsonb_build_object')) {
-            return JSON.stringify({ operation: { workspace_id: row.workspace_id } });
+            return JSON.stringify({ operation: { workspace_id: destroyed } });
         } else if (sql.includes('clock_timestamp')) {
             if (failAfterUnlink && ++clockReads === 2) throw new Error('database disconnected after unlink');
             return now;
@@ -78,6 +79,19 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
         });
         return join(directory, handle + '.tar');
     };
+    const retry = join(root, 'expired');
+    await assert.rejects(media.capture(retry, 1, () => {
+        writeFileSync(join(retry, 'platform.dump'), 'partial', { mode: 0o600 });
+        throw new Error('interrupted dump');
+    }, handle), /interrupted dump/);
+    const recovered = await media.recoverStanding(root);
+    assert.equal(Object.hasOwn(recovered.versions, 'expired'), false);
+    const partial = readdirSync(join(evidence, 'worker-c-retention')).find(name => name.startsWith('partial-' + handle));
+    assert.equal(readFileSync(join(evidence, 'worker-c-retention', partial, 'platform.dump'), 'utf8'), 'partial');
+    assert.deepEqual(recovered.interrupted[handle], [partial]);
+    destroyed = handle;
+    await assert.rejects(media.reconcile(root, 'operation'), /Interrupted Workspace archive/);
+    destroyed = row.workspace_id;
     const expired = await capture('expired', 1);
     const retained = await capture('retained', 60);
     const expiredDirectory = join(root, 'expired');

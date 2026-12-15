@@ -84,13 +84,13 @@ async function capture(row, seconds) {
         writeSigned(join(directory, 'manifest.json'), {
             worker, schema: 'public', authority: authority(), start, database: await hashFile(dump), archives: [archive],
         });
-    });
+    }, row.workspace_id);
     console.log('captured', row.workspace_id, row.close_id, seconds);
 }
 
 async function tick(seconds) {
     assert(Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 30 * 86400);
-    const state = readSigned(join(evidence, 'worker-c-retention', 'inventory.json'));
+    const state = await media.recoverStanding(root);
     const due = rows(`SELECT jsonb_build_object('id',d.operation_id,'workspace',d.workspace_id)
         FROM workspace_destruction_operation d LEFT JOIN workspace_destruction_backup b USING(operation_id)
         WHERE d.online_deleted_at IS NOT NULL AND b.disposed_at IS NULL
@@ -108,7 +108,13 @@ async function tick(seconds) {
         if (!state.prior.includes(item.workspace)) await attempt(item.id, () => media.reconcile(root, item.id));
     }
     for (const row of rows(eligible)) {
-        if (!state.prior.includes(row.workspace_id) && !Object.hasOwn(state.versions, row.close_id)) {
+        if (!state.prior.includes(row.workspace_id) && !state.versions[row.close_id]?.digest) {
+            // Bound disk usage after repeated partial writes. Never silently purge quarantine.
+            if (state.interrupted?.[row.workspace_id]?.length >= 2) {
+                console.error('Repeated interrupted captures require media reconciliation', row.workspace_id);
+                process.exitCode = 1;
+                continue;
+            }
             await attempt(row.workspace_id, () => capture(row, seconds));
         }
     }

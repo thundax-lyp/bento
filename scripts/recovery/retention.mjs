@@ -167,7 +167,43 @@ export function retentionMedia({
     function interruptedCaptures(state) {
         return state.mount ? join(state.mount.mount, '.bento-interrupted-' + state.id) : control;
     }
-    async function capture(directory, seconds, backup) {
+    // Standing, single-volume captures register the owner before writing any bytes.
+    // Quarantine an interrupted attempt even if its source has since been destroyed.
+    async function recoverStanding(root) {
+        return exclusive(async () => {
+            const state = catalog(true);
+            assert(!state.mount && state.root === root, 'Wrong standing medium');
+            for (const [name, entry] of Object.entries(state.versions)) {
+                if (entry.digest) continue;
+                const directory = join(root, name);
+                versionName(state, directory);
+                verifyDirectory(state, name);
+                const owner = entry.owner;
+                assert(/^[a-f0-9-]{36}$/.test(owner), 'Unknown interrupted capture owner');
+                const prefix = 'partial-' + owner + '-' + name + '-';
+                if (exists(directory)) {
+                    folder(directory);
+                    if (readdirSync(directory).length) {
+                        renameSync(directory, join(control, prefix + randomUUID()));
+                        flush(control);
+                    } else {
+                        rmdirSync(directory);
+                    }
+                    flush(root);
+                }
+                const partial = readdirSync(control).filter(file => file.startsWith(prefix));
+                if (partial.length) {
+                    state.interrupted ??= {};
+                    state.interrupted[owner] = [...new Set([...(state.interrupted[owner] ?? []), ...partial])];
+                }
+                delete state.versions[name];
+                advanceCatalog(state);
+                console.warn('Recovered interrupted capture', name);
+            }
+            return state;
+        });
+    }
+    async function capture(directory, seconds, backup, owner) {
         await exclusive(async () => {
             const duration = Number(seconds);
             assert(Number.isSafeInteger(duration) && duration > 0 && (mount || duration <= 30 * 86400) &&
@@ -188,7 +224,7 @@ export function retentionMedia({
                 flush(state.root);
             }
             if (!registered) {
-                Object.defineProperty(state.versions, name, { value: {}, writable: true, enumerable: true });
+                Object.defineProperty(state.versions, name, { value: owner === undefined ? {} : { owner }, writable: true, enumerable: true });
                 advanceCatalog(state);
             }
             mkdirSync(directory, { mode: 0o700 });
@@ -297,6 +333,11 @@ export function retentionMedia({
             }
             const records = destruction(db, operation);
             const workspace = records.operation.workspace_id;
+            if (!state.mount) {
+                assert(!state.interrupted?.[workspace]?.length &&
+                    !readdirSync(control).some(name => name.startsWith('partial-' + workspace + '-')),
+                    'Interrupted Workspace archive requires media reconciliation');
+            }
             assert(!state.prior.includes(workspace), 'Workspace predates the controlled inventory');
             const target = [];
             for (const name of Object.keys(state.versions)) {
@@ -365,5 +406,5 @@ export function retentionMedia({
         renameSync(movedPath, donePath);
         flush(control);
     }
-    return { checkEnrollment, init, capture, sourceAnchor, sealPath, verifyRestore, reconcile };
+    return { checkEnrollment, init, capture, recoverStanding, sourceAnchor, sealPath, verifyRestore, reconcile };
 }
