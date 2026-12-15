@@ -35,8 +35,7 @@ func testKubernetesConfig(k environment.Kubernetes) config.Kubernetes {
 		Kubeconfig: k.Kubeconfig, Context: k.Context, Namespace: k.Namespace,
 		Template: k.Template, Image: k.Image, RuntimeClass: k.RuntimeClass,
 		StorageClass: k.StorageClass, Capacity: k.Capacity, AppDomain: k.AppDomain,
-		AccessMode: k.AccessMode, Port: k.Port, PDFMaxBytes: k.PDFMaxBytes,
-		PDFWorkspaceQuotaBytes: k.PDFWorkspaceQuotaBytes,
+		AccessMode: k.AccessMode, Port: k.Port,
 	}
 }
 
