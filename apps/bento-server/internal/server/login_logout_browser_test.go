@@ -32,7 +32,7 @@ const loginFixtureMember = "login-browser-member"
 
 type loginBrowserProvider struct {
 	isolationProvider
-	target, launchToken, allocationURL string
+	target, launchToken, allocationURL, appDomain string
 }
 
 func (p *loginBrowserProvider) Ensure(ctx context.Context, allocation environment.Allocation) error {
@@ -76,6 +76,9 @@ func (p *loginBrowserProvider) Inspect(ctx context.Context, allocation environme
 	}
 	observation, err := p.isolationProvider.Inspect(ctx, allocation)
 	observation.Target = p.target
+	if p.appDomain != "" {
+		observation.AppURL = "https://" + allocation.WorkspaceID + "." + p.appDomain
+	}
 	observation.LaunchToken = p.launchToken
 	return observation, err
 }
@@ -201,7 +204,7 @@ func roundRobinReplicas(replicas [2]http.Handler) http.Handler {
 // The settings travel on stdin so no DSN is written to the test log or command arguments.
 type loginReplicaConfig struct {
 	DSN, Origin, Issuer, Target, LaunchToken string
-	AllocationURL, Replica                   string
+	AllocationURL, Replica, AppDomain        string
 }
 
 func startLoginReplica(t *testing.T, ctx context.Context, cfg loginReplicaConfig) http.Handler {
@@ -266,16 +269,19 @@ func TestPortalLoginReplicaProcess(t *testing.T) {
 	}
 	defer db.Close()
 	host, _ := strings.CutPrefix(settings.Origin, "https://")
+	if settings.AppDomain == "" {
+		settings.AppDomain = "env.test"
+	}
 	cfg := config.Config{
 		Origin: settings.Origin, PortalHost: host, Issuer: settings.Issuer, ClientID: "bento", ClientSecret: "test",
 		Members:   map[auth.Identity]string{{Issuer: settings.Issuer, Subject: "admitted"}: loginFixtureMember},
-		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: "env.test"},
+		Retention: time.Hour, Kubernetes: config.Kubernetes{AppDomain: settings.AppDomain},
 	}
 	if settings.AllocationURL != "" {
 		cfg.Members[auth.Identity{Issuer: settings.Issuer, Subject: "waiting"}] = failoverWaitingMember
 	}
 	spaces := &workspace.Service{DB: db, Provider: &loginBrowserProvider{
-		target: settings.Target, launchToken: settings.LaunchToken, allocationURL: settings.AllocationURL,
+		target: settings.Target, appDomain: settings.AppDomain, launchToken: settings.LaunchToken, allocationURL: settings.AllocationURL,
 	}, Template: "test"}
 	handler, err := serverHandler(t.Context(), cfg, spaces)
 	if err != nil {

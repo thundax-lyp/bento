@@ -1,8 +1,12 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -55,7 +59,22 @@ func TestReadyWorkspaceNativeDSHBrowser(t *testing.T) {
 		serveNativeDSHModel(w)
 	}))
 	defer model.Close()
-	target, token := startNativeDSH(t, ctx, image, model.URL)
+	portal := httptest.NewUnstartedServer(nil)
+	defer portal.Close()
+	_, port, _ := strings.Cut(portal.Listener.Addr().String(), ":")
+	domain := "native.localhost:" + port
+	host := nativeDSHWorkspace + "." + domain
+	volumeID, err := exec.CommandContext(ctx, "docker", "volume", "create").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	volume := strings.TrimSpace(string(volumeID))
+	t.Cleanup(func() {
+		if err := exec.Command("docker", "volume", "rm", volume).Run(); err != nil {
+			t.Error(err)
+		}
+	})
+	target, token, container := startNativeDSH(t, ctx, image, model.URL, host, volume)
 
 	type requestEvidence struct {
 		host, path, upgrade string
@@ -63,6 +82,49 @@ func TestReadyWorkspaceNativeDSHBrowser(t *testing.T) {
 	var mu sync.Mutex
 	var requests []requestEvidence
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	// Chromium may discard the background upload response before Playwright can
+	// read it. Inspect the real receipt in the fixture and forward it unchanged.
+	type uploadResult struct {
+		OK    bool
+		Value struct {
+			ReceiptID string
+			File      struct {
+				Name, AttachmentID string
+				Bytes              int
+			}
+		}
+	}
+	receipts := make(map[string]uploadResult)
+	proxy.ModifyResponse = func(res *http.Response) error {
+		if res.Request.URL.Path != "/api/session/uploadFileBinary" {
+			return nil
+		}
+		defer res.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		if err != nil {
+			return err
+		}
+		res.Body = io.NopCloser(bytes.NewReader(raw))
+		if res.Header.Get("Content-Encoding") == "gzip" {
+			reader, err := gzip.NewReader(bytes.NewReader(raw))
+			if err != nil {
+				return err
+			}
+			defer reader.Close()
+			raw, err = io.ReadAll(io.LimitReader(reader, 1<<20))
+			if err != nil {
+				return err
+			}
+		}
+		var result uploadResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return err
+		}
+		mu.Lock()
+		receipts[res.Request.URL.Query().Get("name")] = result
+		mu.Unlock()
+		return nil
+	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		requests = append(requests, requestEvidence{r.Host, r.URL.Path, r.Header.Get("Upgrade")})
@@ -73,15 +135,13 @@ func TestReadyWorkspaceNativeDSHBrowser(t *testing.T) {
 
 	issuer := admissionIssuer(t)
 	defer issuer.Close()
-	portal := httptest.NewUnstartedServer(nil)
-	defer portal.Close()
-	const origin = "https://portal.env.test"
-	cfg := loginReplicaConfig{DSN: dsn, Origin: origin, Issuer: issuer.URL, Target: upstream.URL, LaunchToken: token}
+	origin := "https://portal." + domain
+	cfg := loginReplicaConfig{AppDomain: domain, DSN: dsn, Origin: origin, Issuer: issuer.URL, Target: upstream.URL, LaunchToken: token}
 	replicas := [2]http.Handler{startLoginReplica(t, ctx, cfg), startLoginReplica(t, ctx, cfg)}
 	balanced := roundRobinReplicas(replicas)
 	portal.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Force the normal native navigation and upgrade through distinct replicas.
-		if r.Host == nativeDSHWorkspace+".env.test" {
+		if r.Host == host {
 			index := 0
 			if r.URL.Path == "/_bento/entry" || strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 				index = 1
@@ -109,7 +169,7 @@ func TestReadyWorkspaceNativeDSHBrowser(t *testing.T) {
 	portal.StartTLS()
 
 	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-03-01-native-dsh.mjs",
-		module, origin, portal.Listener.Addr().String(), issuer.URL, nativeDSHPrompt, nativeDSHReply)
+		module, origin, issuer.URL, nativeDSHPrompt, nativeDSHReply)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
@@ -124,11 +184,48 @@ func TestReadyWorkspaceNativeDSHBrowser(t *testing.T) {
 	if err != nil || count != 1 {
 		t.Fatal("expected one Workspace after the conversation")
 	}
-	host := nativeDSHWorkspace + ".env.test"
+
+	if err := exec.CommandContext(ctx, "docker", "stop", container).Run(); err != nil {
+		t.Fatal(err)
+	}
+	// Read the same volume from a new container, without starting a second writer.
+	hashes, err := exec.CommandContext(ctx, "docker", "run", "--rm", "--pull=never", "--network=none", "-v", volume+":/workspace:ro", "--entrypoint", "sh", image, "-ec",
+		"cd /workspace && test ! -e large.bin && sha256sum .dsh/attachments/v1/files/*/*/* report.pdf notes.txt data.bin README").Output()
+	if err != nil {
+		t.Fatal("remount Workspace:", err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
+	stored := string(hashes)
+	for name, body := range map[string][]byte{
+		"report.pdf": []byte("%PDF-1.4\n%%EOF\n"),
+		"notes.txt":  []byte("Bento 原生附件\n"),
+		"data.bin":   {0, 255, 16, 127},
+		"README":     []byte("extensionless"),
+		"large.bin":  make([]byte, (32<<20)+1),
+	} {
+		hash := fmt.Sprintf("%x", sha256.Sum256(body))
+		path := fmt.Sprintf(".dsh/attachments/v1/files/%s/%s/%s", hash[:2], hash, name)
+		if !strings.Contains(stored, hash+"  "+path+"\n") {
+			t.Errorf("missing or damaged attachment for %s", name)
+		}
+		if name != "large.bin" {
+			original := sha256.Sum256([]byte("native-download:" + name))
+			if !strings.Contains(stored, fmt.Sprintf("%x  %s\n", original, name)) {
+				t.Errorf("original file changed for %s", name)
+			}
+		}
+		result := receipts[name]
+		file := result.Value.File
+		if !result.OK || result.Value.ReceiptID == "" || file.Name != name || file.Bytes != len(body) || file.AttachmentID != "sha256:"+hash {
+			t.Errorf("missing or incorrect native receipt for %s", name)
+		}
+	}
 	var documents, upgrades int
 	for _, r := range requests {
+		if strings.HasPrefix(r.path, "/api/bento/workspace-pdf") {
+			t.Fatal("obsolete extension request")
+		}
 		if r.host != host {
 			t.Fatal("DSH request did not reach the bound host")
 		}
@@ -145,17 +242,24 @@ func TestReadyWorkspaceNativeDSHBrowser(t *testing.T) {
 	t.Log("One ready Workspace and one native DSH backend served HTTP and WebSocket")
 }
 
-func startNativeDSH(t *testing.T, ctx context.Context, image, modelURL string) (*url.URL, string) {
+func startNativeDSH(t *testing.T, ctx context.Context, image, modelURL, host, volume string) (*url.URL, string, string) {
 	t.Helper()
 	model := strings.Replace(modelURL, "127.0.0.1", "host.docker.internal", 1)
 	output, err := exec.CommandContext(ctx, "docker", "run", "--detach", "--pull=never",
-		"-p", "127.0.0.1::8765",
+		"-p", "127.0.0.1::8765", "-v", volume+":/workspace",
 		"-e", "DSH_HOME=/workspace/.dsh",
-		"-e", "BENTO_DSH_PORT=8765", "-e", "BENTO_DSH_AUTHORITY="+nativeDSHWorkspace+".env.test",
+		"-e", "BENTO_DSH_PORT=8765", "-e", "BENTO_DSH_AUTHORITY="+host,
 		"-e", "DEEPSEEK_API_KEY=fixture", "-e", "BENTO_TEST_MODEL_URL="+model,
 		"--entrypoint", "sh", image, "-c", `set -eu
 export BENTO_DSH_HOST="$(hostname -i)"
 mkdir -p "$DSH_HOME/profiles/web"
+# Independent download fixtures. Session attachments are not Workspace saves.
+test ! -e /opt/bento/node_modules/bento-workspace-pdf
+truncate -s 33554432 /workspace/boundary.bin
+truncate -s 33554433 /workspace/over.bin
+for file in report.pdf notes.txt data.bin README; do
+    printf 'native-download:%s' "$file" > "/workspace/$file"
+done
 printf '%s\n' "- id: llm-deepseek" "  config:" "    baseURL: $BENTO_TEST_MODEL_URL" > "$DSH_HOME/profiles/web/cordis.patch.yml"
 exec node /opt/bento/start.mjs`).Output()
 	if err != nil {
@@ -178,7 +282,7 @@ exec node /opt/bento/start.mjs`).Output()
 	for {
 		token, err := exec.CommandContext(readyCtx, "docker", "exec", id, "cat", "/run/bento/launch-token").Output()
 		if err == nil && len(token) > 0 {
-			return &url.URL{Scheme: "http", Host: strings.TrimSpace(string(port))}, strings.TrimSpace(string(token))
+			return &url.URL{Scheme: "http", Host: strings.TrimSpace(string(port))}, strings.TrimSpace(string(token)), id
 		}
 		select {
 		case <-ticker.C:
