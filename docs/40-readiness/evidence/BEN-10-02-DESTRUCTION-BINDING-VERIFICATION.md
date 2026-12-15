@@ -1,5 +1,22 @@
 # BEN-10-02 销毁授权与原卷绑定联验
 
+## 2026-12-15 主干复核
+
+**BEN-10-02 仍受阻。** A03 的普通成员拒绝沿用下文核准 MVP 的历史结论。最新主干通过数据库和回执回归，尚未在同一核准环境完成本轮功能复验与生产 P03 联验。
+
+**版本与环境。** B 线从干净的 `a48daf1717a7a95f24fb0846bbb4b1a8323ec0fb` 使用 Go 1.25.3 构建。执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -trimpath -o "$OUT/bento-server" .`，产物 SHA-256 为 `cc94ec5c431ff477aada4674a591cac8d7ccb3d0f557b1885c255b6c0a96f416`。本次未将产物部署到常驻栈。数据库回归使用独占 PostgreSQL 17.12，镜像 ID 为 `sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9`。
+
+**运行版本核对。** [双运营账号联验](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#2026-12-15-b-线双运营账号与异机副本)的两个服务副本均为 Ready。Kubernetes imageID 为 `sha256:e3e1fb0d928f76837a7c28f60ba77c0dc22fddd2956fc0c0cff0a43aced99662`，两个进程的 SHA-256 均为 `cc6d1fd91c031a91182bca5a47117907d46eb9768a0eabc95dff08695118144a`。历史构建带有 `vcs.modified=true`，无法仅凭标签认定与本轮产物一致。保留常驻卷与配置。
+
+**复跑与结果。** 将 `BENTO_WORKSPACE_TEST_DATABASE_URL` 指向独占空测试库，运行以下命令。两组共六项顶层测试通过，无跳过。在同一基线上修改 [HTTP 测试](../../../apps/bento-server/internal/workspace/destruction_request_test.go)，绑定变化时由另一运营账号执行，核对返回 409 且销毁操作数为零，排除确认人自行执行造成的同码拒绝。该测试使用预置身份和绑定，覆盖双运营角色、确认失效、绑定版本变化与操作状态。其余测试核对关停、迟到绑定、重开和回执归属。测试结束后移除临时数据库容器及内存数据。
+
+```sh
+go -C apps/bento-server test ./internal/workspace -run '^Test(DestructionRequestHTTP|AdvanceCloseUsesOriginalBinding|ReopenReservesAndPublishesOriginalVolume|ExitReconcilesLateInitialBindingBeforeStop)$' -count=1 -v
+go -C apps/bento-server test ./internal/workspace ./internal/environment -run '^Test(DestructionReceiptUsesOriginalTargetAndWindow|HostPathReceiptRequiresActualReclamationAndCurrentOperation)$' -count=1 -v
+```
+
+**业务证据缺口。** 历史 B 线 `kubernetes-https-verified.log`（SHA-256 `dbb14c1805a79f2bbaa6c6bba26601e9e09e0136b4d66dd4510aff06cfa868ca`）记录受理前与固定目标后两段通过。该轮采用测试 OIDC。双运营联验使用单人操作的两个账号，仅能说明账号分离。按 [P07](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p07-撤权退出取回与销毁) 核实不同人员处置，并记录组织身份、入口与 CSI 等效依据后，使用独占卷复跑下文业务场景。将申请、确认、操作、原卷及同名新卷标识与删除审计关联，逐份比对原卷、新卷和对照文件摘要。重新确认仍须核对实际绑定。未取得本轮联合证据前，不将不同版本结果拼作正式通过。
+
 ## 隔离复跑
 
 1. 使用本轮专用 Docker K3s 节点，容器名、主机名和 Kubernetes 节点名均为 `bento-l3-ben1002`。安装 Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1，配置匹配的 attacher 与 provisioner RBAC。按 [容器化 K3s 的 CSI 挂载](BEN-A03-EXIT-VERIFICATION.md#容器化-k3s-的-csi-挂载) 建立共享挂载。CSI Pod 在 `default` 命名空间，用 `hostpath` 容器提供实际存储。创建 `bento-l3-ben1002` StorageClass，使用 `hostpath.csi.k8s.io`、`Immediate` 与 `Delete`。确认 CSINode 已登记驱动。隔离运行保留 hostpath、node-driver-registrar、attacher 和 provisioner。裁掉 liveness sidecar 时同步移除依赖它的 hostpath 探针。
