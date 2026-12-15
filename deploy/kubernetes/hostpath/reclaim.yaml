@@ -1,0 +1,37 @@
+# Dedicated Linux fuse2fs nodes only. Mount the image before labeling the node.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: hostpath-reclaim
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: hostpath-reclaim
+  template:
+    metadata:
+      labels:
+        app: hostpath-reclaim
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+        kubernetes.io/os: linux
+        bento.local/hostpath-reclaim: fuse2fs
+      containers:
+        - name: reclaim
+          image: bento-hostpath-reclaim:1
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/csi-hostpath-data
+      volumes:
+        - name: data
+          hostPath:
+            path: /var/lib/csi-hostpath-data
+            type: Directory

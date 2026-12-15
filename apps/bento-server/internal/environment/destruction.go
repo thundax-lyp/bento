@@ -73,6 +73,7 @@ func (r CSIReclamationReceipt) confirms(request DestructionObservation, observed
 type CapacityRecoveryReceipt struct {
 	Basis, CSIEventID string
 	ObservedAt        time.Time
+	PhysicalBytes     int64 `json:",omitempty"`
 	LogicalBytes      int64 `json:",omitempty"`
 }
 
@@ -84,8 +85,8 @@ func (r CapacityRecoveryReceipt) confirms(csi CSIReclamationReceipt, observedAt 
 		r.ObservedAt.Before(csi.CompletedAt) || r.ObservedAt.After(observedAt) {
 		return false
 	}
-	return r.Basis == HostPathAllocationReleased && csi.Driver == "hostpath.csi.k8s.io" && r.LogicalBytes == 0 ||
-		r.Basis == RBDAllocationReleased && isRBDDriver(csi.Driver) && r.LogicalBytes > 0
+	return r.Basis == HostPathAllocationReleased && csi.Driver == "hostpath.csi.k8s.io" && r.LogicalBytes == 0 && r.PhysicalBytes >= 0 ||
+		r.Basis == RBDAllocationReleased && isRBDDriver(csi.Driver) && r.LogicalBytes > 0 && r.PhysicalBytes == 0
 }
 
 type DestructionEvidence struct {
@@ -102,8 +103,9 @@ type DestructionEvidence struct {
 type DestructionProbe func(context.Context, DestructionObservation) (DestructionEvidence, error)
 
 type KubernetesDestroyer struct {
-	Provider, Deleter Kubernetes
-	Probe             DestructionProbe
+	HostPathMeterNamespace string
+	Provider, Deleter      Kubernetes
+	Probe                  DestructionProbe
 }
 
 func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarget) (DestructionResult, error) {
@@ -151,6 +153,10 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 		return result, errors.New("original Sandbox is pinned to a different destruction target")
 	}
 
+	metered := target.Driver == "hostpath.csi.k8s.io" && d.HostPathMeterNamespace != ""
+	if _, pinned := sandbox.Metadata.Annotations[meterAnnotation]; pinned && !metered {
+		return result, errors.New("physical metering required by existing destruction checkpoint")
+	}
 	var startedAt time.Time
 	if raw := sandbox.Metadata.Annotations[destructionStartedAnnotation]; raw != "" {
 		startedAt, err = time.Parse(time.RFC3339Nano, raw)
@@ -218,7 +224,7 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 			if err != nil {
 				return result, err
 			}
-			if target.RBD.valid() {
+			if metered || target.RBD.valid() {
 				return result, nil
 			}
 		}
@@ -230,6 +236,18 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 			}
 			if pv.Spec.PersistentVolumeReclaimPolicy == "Retain" {
 				err := d.authorizeRBDReclamation(ctx, *pv)
+				return result, err
+			}
+		}
+		if metered {
+			job := meterJob(DestructionObservation{Target: target, StartedAt: startedAt})
+			encoded, _ := json.Marshal(job)
+			if old := sandbox.Metadata.Annotations[meterAnnotation]; old == "" {
+				return result, k.patchSandbox(ctx, name, sandbox, object{"op": "add", "path": "/metadata/annotations/bento.so~1hostpath-meter", "value": string(encoded)})
+			} else if old != string(encoded) {
+				return result, errors.New("hostpath meter binding changed")
+			}
+			if _, err := k.meterBaseline(ctx, d.HostPathMeterNamespace, job); err != nil {
 				return result, err
 			}
 		}
@@ -247,7 +265,11 @@ func (d KubernetesDestroyer) Destroy(ctx context.Context, target DestructionTarg
 	}
 	observingSince := time.Now()
 	request := DestructionObservation{Target: target, StartedAt: startedAt}
-	evidence, err := d.Probe(ctx, request)
+	probe := d.Probe
+	if metered {
+		probe = k.physicalHostPathProbe(d.HostPathMeterNamespace)
+	}
+	evidence, err := probe(ctx, request)
 	if err != nil {
 		return result, err
 	}

@@ -27,6 +27,7 @@ const dshWorkspaceHome = "/workspace/.dsh"
 // The image entrypoint must serve DSH on Port, include sh and awk, and
 // publish the current native token only to /run/bento/launch-token.
 type Kubernetes struct {
+	WatchHostPathFence                  bool
 	Timeouts                            config.Timing
 	Kubeconfig, Context, Namespace      string
 	Template, Image, RuntimeClass       string

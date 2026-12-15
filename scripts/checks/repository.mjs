@@ -27,6 +27,7 @@ if (!process.argv.includes("--go-only")) {
     run(process.execPath, [
         "--test",
         "scripts/recovery/retention.test.mjs",
+        "scripts/acceptance/ben-10-01-b-capacity.test.mjs",
         "scripts/acceptance/gateway-audit.test.mjs",
     ]);
     const npm = process.env.npm_execpath;

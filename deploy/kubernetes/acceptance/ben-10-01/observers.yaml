@@ -1,0 +1,132 @@
+# Dedicated single-node B sandbox only. Preload the observer image before applying.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hostpath-client
+  namespace: bento-fence
+data:
+  crictl.yaml: "{}"
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: local
+        cluster:
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          server: https://127.0.0.1:6443
+    users:
+      - name: observer
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+      - name: local
+        context:
+          cluster: local
+          user: observer
+    current-context: local
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: hostpath-fence
+  namespace: bento-fence
+spec:
+  selector:
+    matchLabels: {app: hostpath-fence}
+  template:
+    metadata:
+      labels: {app: hostpath-fence}
+    spec:
+      nodeSelector: {bento.local/hostpath-reclaim: fuse2fs}
+      hostNetwork: true
+      serviceAccountName: bento-fence-observer
+      automountServiceAccountToken: true
+      containers:
+        - name: observer
+          image: bento-hostpath-observer:1
+          imagePullPolicy: Never
+          command: [/bin/hostpath-fence, --watch]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: BENTO_KUBECONFIG, value: /cfg/kubeconfig}
+            - {name: BENTO_KUBE_CONTEXT, value: local}
+            - {name: BENTO_KUBE_NAMESPACE, value: bento-sandbox}
+            - {name: CRI_CONFIG_FILE, value: /cfg/crictl.yaml}
+            - {name: BENTO_FENCE_EVIDENCE_NAMESPACE, value: bento-fence}
+          volumeMounts:
+            - {name: cfg, mountPath: /cfg, readOnly: true}
+            - {name: runtime, mountPath: /run/k3s/containerd/containerd.sock, readOnly: true}
+      volumes:
+        - name: cfg
+          configMap: {name: hostpath-client}
+        - name: runtime
+          hostPath: {path: /run/k3s/containerd/containerd.sock, type: Socket}
+---
+# Dedicated single-node B sandbox only. Preload the observer image before applying.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hostpath-client
+  namespace: bento-destruction-evidence
+data:
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: local
+        cluster:
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          server: https://127.0.0.1:6443
+    users:
+      - name: observer
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+      - name: local
+        context:
+          cluster: local
+          user: observer
+    current-context: local
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: hostpath-meter
+  namespace: bento-destruction-evidence
+spec:
+  selector:
+    matchLabels: {app: hostpath-meter}
+  template:
+    metadata:
+      labels: {app: hostpath-meter}
+    spec:
+      nodeSelector: {bento.local/hostpath-reclaim: fuse2fs}
+      hostNetwork: true
+      serviceAccountName: bento-hostpath-meter
+      automountServiceAccountToken: true
+      containers:
+        - name: observer
+          image: bento-hostpath-observer:1
+          imagePullPolicy: Never
+          command: [/bin/hostpath-destruction]
+          securityContext:
+            runAsUser: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: BENTO_KUBECONFIG, value: /cfg/kubeconfig}
+            - {name: BENTO_KUBE_CONTEXT, value: local}
+            - {name: BENTO_KUBE_NAMESPACE, value: bento-sandbox}
+            - {name: BENTO_DESTRUCTION_EVIDENCE_NAMESPACE, value: bento-destruction-evidence}
+            - {name: BENTO_HOSTPATH_IMAGE, value: /storage.ext4}
+          volumeMounts:
+            - {name: cfg, mountPath: /cfg, readOnly: true}
+            - {name: image, mountPath: /storage.ext4, readOnly: true}
+      volumes:
+        - name: cfg
+          configMap: {name: hostpath-client}
+        - name: image
+          hostPath: {path: /tmp/test.ext4, type: File}
