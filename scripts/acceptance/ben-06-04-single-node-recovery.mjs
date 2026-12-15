@@ -14,13 +14,6 @@ const storage = 'ben0604-storage';
 const failedNode = fault === 'sandbox' ? writer : storage;
 const workspacePath = '/api/v1/workspaces/default';
 const marker = 'ben0604-' + randomUUID();
-const payload = Buffer.from('%PDF-1.4\n% ' + marker + '\n%%EOF\n');
-const source = {
-    name: marker + '.pdf',
-    path: '/workspace/' + marker + '.pdf',
-    bytes: payload.length,
-    sha256: createHash('sha256').update(payload).digest('hex'),
-};
 const run = (file, ...args) => execFileSync(file, args, { encoding: 'utf8', timeout: 30_000 }).trim();
 const kube = (...args) => run('kubectl', '--kubeconfig', kubeconfig, '--context', 'default', '-n', namespace, ...args);
 const get = (...args) => JSON.parse(kube('get', ...args, '-o', 'json'));
@@ -116,7 +109,7 @@ try {
     let origin = await enter(page);
     const workspaceId = (await summary()).workspaceId;
 
-    async function readFile(deadline = Date.now() + 30_000) {
+    async function readFile(deadline = Date.now() + 30_000, file = source) {
         let lastFailure;
         const remaining = deadline - Date.now();
         try {
@@ -124,7 +117,7 @@ try {
                 const connect = page.getByRole('button', { name: 'Continue', exact: true });
                 if (await connect.isVisible()) await connect.click();
                 try {
-                    return await readPdf(page, origin, source, Math.min(15_000, deadline - Date.now()), check);
+                    return await readPdf(page, origin, file, Math.min(15_000, deadline - Date.now()), check);
                 } catch (error) {
                     lastFailure = error.message.match(/DSH RPC returned HTTP \d+|Invalid DSH RPC response|Invalid PDF binary attachment|Unexpected DSH origin|DSH session read back different PDF bytes/)?.[0];
                     return false;
@@ -159,18 +152,42 @@ try {
     };
 
     stage = 'save file in DSH';
-    const receipt = await page.evaluate(async ({ source, bytes }) => {
-        const query = new URLSearchParams({ name: source.name, sha256: source.sha256 });
-        const response = await fetch('/api/bento/workspace-pdf?' + query, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/pdf' },
-            body: new Uint8Array(bytes),
-            signal: AbortSignal.timeout(15_000),
-        });
-        return { status: response.status, body: await response.json() };
-    }, { source, bytes: [...payload] });
-    assert.equal(receipt.status, 201);
-    assert.deepEqual(receipt.body, { path: source.path, bytes: source.bytes, sha256: source.sha256 });
+    async function writeSample(sequence, oldContainer) {
+        const name = marker + '-' + sequence;
+        const payload = Buffer.from('%PDF-1.4\n% ' + name + '\n%%EOF\n');
+        const source = {
+            name: name + '.pdf', path: '/workspace/' + name + '.pdf', bytes: payload.length,
+            sha256: createHash('sha256').update(payload).digest('hex'),
+        };
+        if (oldContainer) {
+            // Use the guest runtime independently of the unavailable node agent and gateway.
+            const digest = run('limactl', 'shell', writer, '--', 'sudo', 'k3s', 'crictl', 'exec',
+                oldContainer, 'node', '-e', `
+                    const fs = require('node:fs');
+                    const [path, data] = process.argv.slice(1);
+                    fs.writeFileSync(path, Buffer.from(data, 'base64'), { flag: 'wx', flush: true });
+                    console.log(require('node:crypto').createHash('sha256').update(fs.readFileSync(path)).digest('hex'));
+                `, source.path, payload.toString('base64'));
+            assert.equal(digest, source.sha256);
+            console.log(JSON.stringify({ stage: 'old runtime write', sequence, at: Date.now(), ...source }));
+            return source;
+        }
+        const receipt = await page.evaluate(async ({ source, bytes }) => {
+            const query = new URLSearchParams({ name: source.name, sha256: source.sha256 });
+            const response = await fetch('/api/bento/workspace-pdf?' + query, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/pdf' },
+                body: new Uint8Array(bytes),
+                signal: AbortSignal.timeout(15_000),
+            });
+            return { status: response.status, body: await response.json() };
+        }, { source, bytes: [...payload] });
+        assert.equal(receipt.status, 201);
+        assert.deepEqual(receipt.body, { path: source.path, bytes: source.bytes, sha256: source.sha256 });
+        console.log(JSON.stringify({ stage: 'confirmed write', sequence, at: Date.now(), ...source }));
+        return source;
+    }
+    const source = await writeSample(1);
     assert.equal((await readFile()).sha256, source.sha256);
 
     stage = 'verify initial volume placement';
@@ -185,8 +202,25 @@ try {
     stage = 'isolate ' + fault + ' node';
     assert.equal(get('ns', 'kube-system').metadata.uid, cluster);
     assert.equal(vmStatus(failedNode), 'Running');
+    const pause = fault === 'sandbox' && process.env.BENTO_BEN0604_PAUSE_AGENT === '1';
+    const containers = pause ? JSON.parse(run('limactl', 'shell', writer, '--', 'sudo', 'k3s', 'crictl',
+        'ps', '--name', 'dsh', '-o', 'json')).containers.filter(c =>
+        c.labels['io.kubernetes.pod.uid'] === initial.podUid && c.metadata.name === 'dsh') : [];
+    if (pause) assert.equal(containers.length, 1);
     const faultAt = Date.now();
-    run('limactl', 'stop', '--force', failedNode);
+    let oldWrite;
+    if (pause) {
+        // The dedicated guest keeps its existing containers while the node agent cannot reconcile.
+        run('limactl', 'shell', writer, '--', 'sudo', 'systemctl', 'kill', '--kill-whom=main',
+            '--signal=STOP', 'k3s-agent.service');
+        try {
+            oldWrite = await writeSample(2, containers[0].id);
+        } finally {
+            run('limactl', 'stop', '--force', failedNode);
+        }
+    } else {
+        run('limactl', 'stop', '--force', failedNode);
+    }
     assert.equal(vmStatus(failedNode), 'Stopped');
     const entryAt = Date.now();
     const observer = await openPortal();
@@ -207,6 +241,7 @@ try {
             'Longhorn did not confirm loss of a replica', Math.max(1000, 60_000 - (Date.now() - faultAt)));
         assert.equal((await readFile()).sha256, source.sha256);
         assert.equal(binding(writer).podUid, initial.podUid);
+        oldWrite = await writeSample(2);
         console.log(JSON.stringify({ stage, at: Date.now(), sha256: source.sha256 }));
     }
 
@@ -305,6 +340,9 @@ try {
     assert.equal(recovered.handle, initial.handle);
     assert.notEqual(recovered.podUid, initial.podUid);
     assert.equal((await readFile(faultAt + 600_000)).sha256, source.sha256);
+    if (oldWrite) assert.equal((await readFile(faultAt + 600_000, oldWrite)).sha256, oldWrite.sha256);
+    const newWrite = await writeSample(3);
+    assert.equal((await readFile(faultAt + 600_000, newWrite)).sha256, newWrite.sha256);
     const recoveredAt = Date.now();
     assert.ok(recoveredAt - faultAt <= 600_000, 'Workspace exceeded 10 minutes');
     assert.equal(get('ns', 'kube-system').metadata.uid, cluster);
