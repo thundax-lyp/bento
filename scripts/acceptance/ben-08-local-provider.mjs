@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { readPdf } from "./ben-a02-lifecycle.mjs";
+import { readWorkspaceFile, uploadWorkspaceAttachment } from "./native-workspace-files.mjs";
 
 const [module, portal, listener, issuer] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(module).href);
@@ -170,15 +170,6 @@ try {
     await openWorkspace();
     const before = await summary();
     const origin = before.appUrl;
-    async function verifyPdfLimits() {
-        const response = await get(alice, origin + "/api/bento/workspace-pdf/limits");
-        assert.equal(response.status, 200);
-        const limits = JSON.parse(response.body);
-        assert.equal(limits.maxBytes, Number(process.env.BENTO_PDF_MAX_BYTES || 262144));
-        assert.equal(limits.workspaceQuotaBytes, Number(process.env.BENTO_PDF_WORKSPACE_QUOTA_BYTES || 1048576));
-    }
-    await verifyPdfLimits();
-
     stage = "DSH data and Workspace file";
     const sessionId = "session-" + randomUUID();
     const session = await rpc("session/create", {
@@ -190,33 +181,8 @@ try {
         (await rpc("session/rename", { request: { sessionId, title } })).title,
         title,
     );
-    const file = Buffer.from("%PDF-1.4\n% Bento local acceptance\n%%EOF\n");
-    const name = "ben08-" + randomUUID() + ".pdf";
-    const source = {
-        name,
-        path: "/workspace/" + name,
-        bytes: file.length,
-        sha256: createHash("sha256").update(file).digest("hex"),
-    };
-    const saved = await alice.evaluate(
-        async ({ source, bytes }) => {
-            const query = new URLSearchParams({
-                name: source.name,
-                sha256: source.sha256,
-            });
-            const response = await fetch("/api/bento/workspace-pdf?" + query, {
-                method: "POST",
-                headers: { "Content-Type": "application/pdf" },
-                body: new Uint8Array(bytes),
-            });
-            return { status: response.status, body: await response.json() };
-        },
-        { source, bytes: [...file] },
-    );
-    assert.equal(saved.status, 201);
-    assert.equal(saved.body.path, source.path);
-    assert.equal(saved.body.sha256, source.sha256);
-    await readPdf(alice, origin, source, 15_000, assert.ok);
+    const source = await uploadWorkspaceAttachment(alice, origin, sessionId);
+    await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
 
     stage = "reject unsupported stop";
     await alice.goto(portal + "/");
@@ -316,7 +282,6 @@ try {
     const after = await summary();
     assert.equal(after.workspaceId, before.workspaceId);
     assert.equal(after.appUrl, origin);
-    await verifyPdfLimits();
     const sessions = await rpc("session/list", { _request: {} });
     assert.ok(
         sessions.items.some((item) => item.sessionId === sessionId),
@@ -326,7 +291,7 @@ try {
         request: { sessionId },
     });
     assert.equal(original.values.title, title);
-    await readPdf(alice, origin, source, 15_000, assert.ok);
+    await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
     let connectionFaultVerified = false;
     if (faultURL) {
         const evidence = await (await fault("evidence")).json();

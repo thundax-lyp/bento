@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -75,4 +75,77 @@ export async function verifyNativeFiles(page, origin) {
         .waitFor();
     assert.equal(unexpected, false);
     console.log(JSON.stringify({ downloadRejected: 'over.bin', bytes: 33554433, rpcStatus: read.status() }));
+
+    // Exercise the same upload and fresh-session read used by both BEN-08 Providers.
+    const original = Buffer.from('native-download:notes.txt');
+    const { sessionId } = await readWorkspaceFile(page, origin, {
+        path: '/workspace/notes.txt', bytes: original.length, sha256: digest(original),
+    }, 15000, assert.ok);
+    const attachment = await uploadWorkspaceAttachment(page, origin, sessionId);
+    await readWorkspaceFile(page, origin, attachment, 15000, assert.ok);
+    console.log(JSON.stringify({ attachmentReadback: attachment.sha256 }));
+}
+
+export async function readWorkspaceFile(page, origin, source, timeout, check) {
+    const sessionId = 'session-' + randomUUID();
+    const response = await page.evaluate(async ({ origin, path, sessionId, timeout }) => {
+        if (location.origin !== origin) throw new Error('Unexpected DSH origin');
+        const signal = AbortSignal.timeout(timeout);
+        async function rpc(method, args) {
+            const rpcId = crypto.randomUUID();
+            const response = await fetch('/api/' + method, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal,
+                body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
+            });
+            if (!response.ok) throw new Error('DSH RPC returned HTTP ' + response.status);
+            const parts = response.headers.get('content-type')?.startsWith('multipart/form-data')
+                ? await response.formData() : null;
+            const envelope = parts ? JSON.parse(parts.get('metadata')) : await response.json();
+            if (envelope.rpcId !== rpcId || !envelope.result?.ok) throw new Error('Invalid DSH RPC response');
+            return { envelope, value: envelope.result.value, parts };
+        }
+        const created = await rpc('session/create', { request: { cwd: '/workspace', sessionId } });
+        if (created.value.sessionId !== sessionId) throw new Error('DSH did not create the requested session');
+        const { envelope, value, parts } = await rpc('workspaceFiles/readBytes', {
+            workspaceFileScopeId: sessionId, path, options: {},
+        });
+        const attachment = envelope.attachments?.find(item =>
+            item.codec === 'bytes' && item.path?.length === 1 && item.path[0] === 'data');
+        const blob = attachment && parts?.get(attachment.part);
+        if (!(blob instanceof Blob) || blob.size > 64 * 1024) throw new Error('Invalid DSH binary attachment');
+        return { path: value.absolutePath, offset: value.offset, eof: value.eof, bytes: [...new Uint8Array(await blob.arrayBuffer())] };
+    }, { origin, path: source.path, sessionId, timeout });
+    check(response.path === source.path && response.offset === 0 && response.eof === true &&
+        response.bytes.length === source.bytes && digest(Buffer.from(response.bytes)) === source.sha256,
+        'DSH session read back different file bytes');
+    return { sessionId, path: source.path, bytes: source.bytes, sha256: source.sha256 };
+}
+
+// Both local Providers mount DSH_HOME under /workspace. Check the actual
+// attachment file independently of the volatile session upload receipt.
+export async function uploadWorkspaceAttachment(page, origin, sessionId) {
+    const name = 'ben08-' + randomUUID() + '.txt';
+    const bytes = Buffer.from('Bento persistence ' + randomUUID());
+    const sha256 = digest(bytes);
+    const receipt = await page.evaluate(async ({ origin, sessionId, name, bytes }) => {
+        if (location.origin !== origin) throw new Error('Unexpected DSH origin');
+        const query = new URLSearchParams({ sessionId, name });
+        const response = await fetch('/api/session/uploadFileBinary?' + query, {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(15000),
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: new Uint8Array(bytes),
+        });
+        if (!response.ok) throw new Error('DSH upload HTTP ' + response.status);
+        return response.json();
+    }, { origin, sessionId, name, bytes: [...bytes] });
+    assert.equal(receipt.ok, true);
+    assert.ok(receipt.value.receiptId);
+    const file = receipt.value.file;
+    assert.equal(file.attachmentId, 'sha256:' + sha256);
+    assert.equal(file.name, name);
+    assert.equal(file.bytes, bytes.length);
+    const path = '/workspace/.dsh/attachments/v1/files/' + sha256.slice(0, 2) + '/' + sha256 + '/' + name;
+    return { path, bytes: bytes.length, sha256 };
 }
