@@ -58,7 +58,7 @@
 
 主表按 BEN-01 至 BEN-13 组织，每个子场景对应 [整体需求](../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)中的同一编号。下方按批次查看 MVP、Kubernetes 生产执行用例及其他后端准入；这些视图与主表关联，不累加计数。
 
-当前 **33/58 个子场景通过，6/13 个一级需求通过**。子场景只有在该行所有适用范围通过后才计入完成。BEN-01 的四项子场景均已在各自核准范围通过。BEN-05 的 9/9 项均通过。BEN-06 已通过 3/6，其余三项受阻，一级需求未通过。BEN-09 已通过 3/6，其余三项受阻。BEN-08 仍须按 E2B 与 OpenShell 分开记录结论。
+当前 **34/58 个子场景通过，6/13 个一级需求通过**。子场景只有在该行所有适用范围通过后才计入完成。BEN-01 的四项子场景均已在各自核准范围通过。BEN-05 的 9/9 项均通过。BEN-06 已通过 3/6，其余三项受阻，一级需求未通过。BEN-09 已通过 4/6，BEN-09-04 和 BEN-09-05 仍受阻。BEN-08 仍须按 E2B 与 OpenShell 分开记录结论。
 
 每个子场景保留一行，更新时覆盖当前结论和待验缺口。版本、环境、断言、执行结果与复跑入口写入对应 evidence。没有实测记录时链接到验收入口。
 
@@ -147,7 +147,7 @@
 | BEN-09-03  | 正常退出                   | A03（正常退出） / P03（全量）           | 已实现   | 通过     | 退出撤权、断连、原卷 30 天期限及单文件审计取回通过     | 真实交接未确认，生产策略与备份另验         | [证据](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)       |
 | BEN-09-04  | 退出期间仍有活动或后端失联 | P03                                     | 已实现   | 受阻     | 隔离双集群已验证活动断连、迟到绑定、销毁等待和回执恢复 | 未挂载关停的可信释放、生产后端与多副本     | [证据](evidence/BEN-09-04-EXIT-VERIFICATION.md)                 |
 | BEN-09-05  | 重投与重新加入             | P03                                     | 已实现   | 受阻     | 核准 MVP 四项通过，修复销毁后首次打开                  | 生产组织 OIDC、部署和运营恢复策略          | [证据](evidence/BEN-09-05-REJOIN-VERIFICATION.md)               |
-| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 已实现   | 受阻     | 隔离原卷取回与领取通过，另验合成交接与拒绝             | 核准组织渠道、真实外部回执和目标环境       | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
+| BEN-09-06  | 人工取回与拒绝             | A03（正常取回与超期拒绝） / P03（全量） | 已实现   | 通过     | A03、P03 正常交付、三类拒绝及审计均通过                | 本行核准范围内无剩余断言                   | [证据](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md) |
 
 ### BEN-10 Workspace 销毁
 
@@ -193,7 +193,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 | ------- | -------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BEN-A01 | 已实现／通过   | 核准双 K3s、Keycloak、CSI 与原生 DSH 路径八项通过（流式模型夹具）                                                           | 真实模型和生产 OIDC、入口、私网权限、CSI 均需要单独复验 | [证据](evidence/BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)                                                                                                                         |
 | BEN-A02 | 已实现／通过   | 核准双集群验证 PDF 定位、原卷重开、写入权回收和限额保护                                                                     | 生产入口、CSI、跨节点恢复、生产配额和覆盖及中断复验     | [PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)、[BEN-05-05](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)、[BEN-05-06](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) |
-| BEN-A03 | 已实现／受阻   | [正常退出](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)按 30 天策略通过。超期拒绝、销毁锁定和容量单次入账仅隔离预执行 | 到期与销毁目标核准、真实运营交接、接收回执及备份待补    | [B 线正常取回](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)、[C 线短保留](evidence/BEN-A03-EXIT-VERIFICATION.md)、[A 线销毁](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)             |
+| BEN-A03 | 已实现／受阻   | [正常退出](evidence/BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)按 30 天策略通过。取回与超期拒绝均通过，销毁锁和容量仅隔离验证 | 销毁目标核准及备份状态待补                              | [C 线取回与拒绝](evidence/BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)、[C 线短保留](evidence/BEN-A03-EXIT-VERIFICATION.md)、[A 线销毁](evidence/BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)           |
 
 汇总按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)的 3 个验收组统计，当前 **2/3 通过**。
 
