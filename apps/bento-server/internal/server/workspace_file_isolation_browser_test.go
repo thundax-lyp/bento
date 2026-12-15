@@ -1,5 +1,8 @@
 package server
 
+// Historical PDF extension fixture. Use the pre-migration image and matching
+// harness for replay. Native file coverage lives in native_dsh_browser_test.go.
+
 import (
 	"context"
 	"fmt"
