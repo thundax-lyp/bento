@@ -64,23 +64,13 @@ Server 在标准错误输出 JSON 行，以 `request_id` 关联以下事件。�
 
 ## DSH Web 导入边界
 
-文件通过受授权的环境域名发往沙盒内 DSH Web。导入成功返回已保存路径，拒绝结果区分文件超限、Workspace 导入配额不足、已有在途导入和路径重名。限制在导入前可见，Gateway 保护环境归属，导入组件负责文件和配额语义。沙盒扩展使用 `GET /api/bento/workspace-pdf/limits` 返回限制和在途状态，`POST /api/bento/workspace-pdf?name=…` 接受 PDF 原始字节。上传须提供与正文一致的 `Content-Length` 或完整文件的 `sha256` 查询参数。两者同时提供时均须匹配。缺少两者或完整性比对失败时，扩展返回 400 `incomplete_upload`，不发布文件。新建或确认覆盖返回 201，带摘要重试已保存的同名同内容文件返回 200。两种响应均包含保存路径、字节数和 SHA-256。413 表示单文件超限，507 区分配额不足或存储不足，409 区分已有在途或重名。
+Bento 校验会话与环境归属，通过环境域名代理原生 DSH Web 请求。默认不筛选文件类型，不按大小切换协议，不提供 S3 API。以下为 DSH 0.2.2-rc.5 的实测行为。
 
-在 DSH Web 的 Workspace 编辑区可以按文件名或完整保存路径查找 PDF。`GET /api/bento/workspace-pdf/file?path=…` 通过当前环境会话查询同一挂载卷根目录，返回规范的 `path` 和 `bytes`。400 表示路径格式超出查找范围，404 表示没有可定位的常规文件，503 表示 Workspace 不可用。查找只返回元数据，文件正文由当前 DSH 会话从返回路径读取。
+- 会话附件使用 `POST /api/session/uploadFileBinary`。核对会话、文件名、响应成功标志、回执 ID、字节数和附件内容摘要。附件存入 DSH 数据目录，回执不含用户指定的 Workspace 保存承诺。
+- 下载已有文件使用文件树右键菜单的 `/api/workspaceFiles/readBytes`。32 MiB 整读成功，多 1 字节时即使 HTTP 为 200，界面仍提示失败且没有下载文件。须核对业务结果与浏览器保存的字节。
+- 保存为 Workspace 文件需独立确认目标路径及写入结果。只收到附件时不得推断同名文件已被创建或覆盖。
 
-要下载已保存的 PDF，通过 DSH 的「添加工作区」选择 `/workspace`，在该工作区的会话中打开右侧「工作区文件」，并在对应文件的右键菜单选择「下载」。原生 DSH 使用当前会话的文件读取权限读取原始字节，并以原文件名发起浏览器下载。
-
-原生 DSH Web 导入时同时发送原始 PDF 的 `sha256` 查询参数。沙盒在暂存前比对收到的完整内容，校验不符返回 400。之前已保存同名且内容相同的版本时，重试返回 200 和同一个路径、大小及 SHA-256。同名而内容不同，首次返回 409 `file_exists`，保留原文件。回执未知时，重新进入 DSH Web 并通过「核对 PDF 版本」重新选择原始 PDF。文件查找接口带 `sha256` 时，仅在名字或路径与内容校验值均匹配时返回 200 和版本元数据，内容不同返回 409 `version_mismatch`。核对结果描述查找时卷上存在的文件版本。
-
-已有可核对版本的 PDF 且本次上传提供了摘要时，重名响应附带 `confirmation`，绑定文件名、原文件版本与新内容摘要。界面显示文件名并询问是否覆盖。取消后可改名重试。仅在明确确认后，界面在原请求上增加 `confirm` 参数并重传原始字节。目标已变更或消失时返回 409 `version_mismatch`，目标已是新内容时按同版本重试处理。覆盖按替换后的逻辑用量检查额度，在同卷暂存并同步完整文件，复核目标版本后以重命名发布，成功返回 201。
-
-Workspace 文件系统空间耗尽时导入返回 507 `workspace_storage_full`，只读时返回 503 `workspace_read_only`，其他保存异常返回 503 `workspace_save_failed`。界面展示失败原因。写入者中断且界面未收到导入回执时，通过版本核对确认内容是否已发布，再决定是否重试。
-
-BEN-12-02 首期的竞争范围是同一 Workspace 中由 PDF 扩展受理的导入、改名和删除。三者共享沙盒内互斥门禁。DSH 及其他进程直接写卷属于另一个写入范围。文件操作沿用环境会话授权，仅针对卷根目录、符合现有文件名和大小限制的常规 PDF。改名保留原字节，目标已有目录项时返回冲突。改名不改变逻辑用量，删除后下次导入按真实常规文件重新计量。
-
-`GET /api/bento/workspace-pdf/mutation?path=…` 回读源文件，可用 `to` 同时回读目标。结果中的 `source` 和 `destination` 使用 `null` 表示路径空缺，`kind: other` 表示路径上已有其他条目。可操作的 PDF 带 `path`、`bytes`、`sha256`、文件身份 `identity` 和版本 `version`。同一路径 POST 提交源路径和所观察的 `version`，改名须带 `to`，删除省略 `to`。200 确认完成，409 区分在途、版本变化和重名。错误代码 `mutation_failed` 表示明确失败，`mutation_unconfirmed` 和无明确回执进入待确认。浏览器随即保留目标信息供显式回读，不自动重投。回读结论限定于查询时的卷状态。
-
-PDF 扩展的单文件上限与 Workspace 导入配额由 `BENTO_PDF_MAX_BYTES`、`BENTO_PDF_WORKSPACE_QUOTA_BYTES` 指定，单位为字节，默认 `262144`、`1048576`。Bento 向新建或按生命周期重建的 Kubernetes 沙盒传入这两个值，既有 Pod 沿用启动参数。本地 E2B Embed 与 OpenShell 从各自的桥接进程环境取得这两个值。面向浏览器的限制以 `GET /api/bento/workspace-pdf/limits` 返回值为准，导入保持一次在途。 [本地 Provider 配置](../../deploy/local-providers/RUNBOOK.md#配置-bento)
+新镜像不注册旧版 `/api/bento/workspace-pdf` 及子路径，不修改原生整读上限。旧版专用的配额、覆盖确认和改删回执不能作为原生接口保证。迁移见[本地 Provider 操作说明](../../deploy/local-providers/RUNBOOK.md)。
 
 ## 运营操作
 
