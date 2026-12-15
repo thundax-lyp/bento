@@ -80,6 +80,7 @@ var yamlConfigFields = map[string]map[string]string{
 	},
 	"exit": {
 		"retention":               "BENTO_WORKSPACE_RETENTION",
+		"mount_wait":              "BENTO_WORKSPACE_EXIT_MOUNT_WAIT",
 		"exit_disconnect_timeout": "BENTO_WORKSPACE_EXIT_DISCONNECT_TIMEOUT",
 	},
 	"retrieval": {

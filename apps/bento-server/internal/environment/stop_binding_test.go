@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestKubernetesInspectStopBindingWithoutDSHReadiness(t *testing.T) {
@@ -91,6 +92,18 @@ exec cat "$(dirname "$0")/$2-$3.json"
 			}
 			if observation.Confirms(a) || observation.Target != "" || observation.LaunchToken != "" {
 				t.Fatalf("stop inspection published app access: %+v", observation)
+			}
+			target := StopTarget{Allocation: a, OperationID: "exit-close", Instance: observation.Instance,
+				BindingVersion: observation.Version, Volume: observation.Volume}
+			// No node fixture or patch support: waiting must yield without suspending.
+			ctx := WithExitMountDeadline(context.Background(), time.Now().Add(time.Minute))
+			if state, err := k.Stop(ctx, target); err != nil || state != StopPending {
+				t.Fatalf("late Pod should wait without publishing a checkpoint: %v %v", state, err)
+			}
+			wrong := target
+			wrong.Instance = "replacement"
+			if state, err := k.Stop(ctx, wrong); err == nil || state != StopPending {
+				t.Fatalf("wait hid a changed writer: %v %v", state, err)
 			}
 			if pending, err := k.Inspect(context.Background(), a); err == nil ||
 				!pending.ConfirmsWriteBinding(a) || pending.Confirms(a) {

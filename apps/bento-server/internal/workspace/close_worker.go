@@ -48,28 +48,30 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 	defer tx.Rollback()
 
 	var target environment.StopTarget
-	var bound, unboundExit bool
-	var mismatchAt *time.Time
+	var bound, unbound, noRoute bool
+	var mismatchAt, exitAt *time.Time
 	err = tx.QueryRowContext(ctx, `SELECT o.operation_id, o.workspace_id,
  COALESCE(o.member_id, ''), COALESCE(o.allocation_key, ''), COALESCE(o.template, ''),
  COALESCE(o.instance, ''), COALESCE(o.binding_version, ''), COALESCE(o.volume, ''),
  COALESCE((w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
  = (o.member_id, o.allocation_key, o.template, o.instance, o.binding_version, o.volume), false),
- (w.instance IS NULL AND o.instance IS NULL AND EXISTS (SELECT 1 FROM workspace_member_exit e
- WHERE e.close_operation_id = o.operation_id AND e.workspace_id = w.workspace_id)), w.binding_mismatch_at
+ (w.instance IS NULL AND o.instance IS NULL), w.binding_mismatch_at,
+ (SELECT min(e.effective_at) FROM workspace_member_exit e
+  WHERE e.close_operation_id = o.operation_id AND e.workspace_id = w.workspace_id),
+ COALESCE(w.target, '') = ''
  FROM workspace_close_operation o JOIN default_workspace w USING (workspace_id)
  WHERE o.status IN ('accepted', 'pending_confirmation') AND o.next_attempt_at <= now()
    AND w.closing AND NOT w.released
  ORDER BY o.next_attempt_at, o.operation_id LIMIT 1 FOR NO KEY UPDATE OF o SKIP LOCKED`).
 		Scan(&target.OperationID, &target.WorkspaceID, &target.MemberID, &target.Key, &target.Template,
-			&target.Instance, &target.BindingVersion, &target.Volume, &bound, &unboundExit, &mismatchAt)
+			&target.Instance, &target.BindingVersion, &target.Volume, &bound, &unbound, &mismatchAt, &exitAt, &noRoute)
 	if missing(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if unboundExit {
+	if unbound && exitAt != nil {
 		probe, cancel := context.WithTimeout(ctx, timeout/2)
 		observed, err := bindExitingAllocation(probe, tx, target, s.Provider)
 		cancel()
@@ -113,6 +115,11 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 			s.CloseWorkspace(target.WorkspaceID)
 		}
 		probe, cancel := context.WithTimeout(ctx, timeout)
+		// InspectStopBinding records a late writer without publishing a route.
+		// Reuse the durable exit time across retries and replica changes.
+		if exitAt != nil && noRoute {
+			probe = environment.WithExitMountDeadline(probe, exitAt.Add(s.Timeouts.Get(config.ExitMountWait)))
+		}
 		state, err := provider.Stop(probe, target)
 		confirmed := state == environment.StopReleased && err == nil && probe.Err() == nil
 		cancel()
