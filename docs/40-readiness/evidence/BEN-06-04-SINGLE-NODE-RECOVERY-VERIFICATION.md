@@ -167,3 +167,14 @@ BEN-06-04 保持已实现／受阻。BEN-A04 还涉及 BEN-06-03 和 BEN-06-06�
 A 线受控原件位于 `/tmp/bento-a-ben0604-1f13de7`。查阅 `scope.md`、`uids`、`backup.sha`、`backup.log`、`pre-sandbox.log`、`pre-storage-final.log`，按表中轮次前缀取 `.log`、`.timeline`、`.events`、`.csi`、`.receipt`、`.mount`。失败试跑见 `sandbox1.log` 和 `recovery1.sha`。恢复见 `writer-recovery.log`、`cleanup2.log`、`restore2.log`、`cleanup3.log`、`restore3.log`、`checked.log`、`final-health.log`。
 
 正式目标仍须核准平台等价性、物理故障域、复制存储策略、故障窗口与恢复责任、生产带外隔离及证据范围。暂停代理仅模拟节点管理失联，未实测物理网络分区。旧端停机后以运行时和卷隔离证明不可继续写入，未取得停机后的应用写请求回执。取回与销毁保护、错卷或缺卷、提前成功回执等扩展断言须另行联验。
+
+### 合入主干后的复验
+
+合入 `fc9cd25a9b48` 后，使用 `0b37d216705ac838ba1a4a41c25c21fb4611cecc` 重新构建 Handler 和观察器。工作区仅有未跟踪的客体磁盘及镜像备份，Go 构建信息记录 modified=true，观察器 SHA-256 为 `4d1f57969212e4c830babb0d361d012d4e63fd32caf0e8bce39f78dd206cb198`。同一集群从空沙盒命名空间和新 schema 按上述顺序重新执行，两轮均通过。每轮均核对三个序号的字节校验，恢复后已确认文件丢失 0/2。执行 `npm run check` 通过。
+
+| 原件前缀       | PVC UID（CSI handle 加前缀 pvc-）      | PV UID                                 | 入口     | Workspace |
+| -------------- | -------------------------------------- | -------------------------------------- | -------- | --------- |
+| merged-sandbox | `80f28f36-c1e5-4f77-a457-c1866c2d15e8` | `887050a4-8454-4757-8007-cc295a036b6c` | 5.846 秒 | 97.479 秒 |
+| merged-storage | `fb5d4f18-3270-44ec-b90e-bc66ec78260b` | `46073cf2-734f-4324-bc4a-3db1bea2f19c` | 0.557 秒 | 88.261 秒 |
+
+同一受控目录下按表中前缀查阅上述六类原件，以及 `.checked`、`.cleanup`、`.restore` 和 `.after`。两次均清理合成卷、回执并确认四节点、实例管理器和 Pod 恢复后结束。
