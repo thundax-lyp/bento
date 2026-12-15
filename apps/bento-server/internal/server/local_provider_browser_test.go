@@ -97,13 +97,15 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
 		t.Fatal("the test did not discard the initial release confirmation")
 	}
 	var preserved bool
+	var before, after, volume string
 	if err := db.QueryRowContext(ctx, `SELECT c.instance <> w.instance AND c.binding_version <> w.version
  AND c.volume = w.volume AND c.member_id = w.member_id AND c.allocation_key = w.allocation_key
  AND c.status = 'succeeded' AND r.status = 'succeeded' AND NOT w.released AND NOT w.closing
- AND (SELECT count(*) FROM workspace_close_operation WHERE workspace_id = w.workspace_id) = 1
+ AND (SELECT count(*) FROM workspace_close_operation WHERE workspace_id = w.workspace_id) = 1, c.instance, w.instance, w.volume
  FROM default_workspace w JOIN workspace_close_operation c USING (workspace_id)
  JOIN workspace_reopen_operation r ON r.close_operation_id = c.operation_id
- WHERE w.member_id = 'local-provider-alice'`).Scan(&preserved); err != nil || !preserved {
+ WHERE w.member_id = 'local-provider-alice'`).Scan(&preserved, &before, &after, &volume); err != nil || !preserved {
 		t.Fatalf("original binding and replacement instance were not confirmed: %v", err)
 	}
+	t.Logf("instance_before=%s instance_after=%s volume=%s", before, after, volume)
 }
