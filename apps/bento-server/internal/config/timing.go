@@ -35,6 +35,7 @@ const (
 	FenceAge
 	FenceObserver
 	ExitDisconnect
+	ExitMountWait
 	RetrievalRequest
 	RetrievalAudit
 	RetrievalInterval
@@ -80,6 +81,7 @@ var settings = [...]struct {
 	Reopen:                {"BENTO_WORKSPACE_REOPEN_TIMEOUT", 20 * time.Second},
 	FenceAge:              {"BENTO_FENCE_EVIDENCE_MAX_AGE", 30 * time.Second},
 	FenceObserver:         {"BENTO_FENCE_OBSERVER_TIMEOUT", 25 * time.Second},
+	ExitMountWait:         {"BENTO_WORKSPACE_EXIT_MOUNT_WAIT", 45 * time.Second},
 	ExitDisconnect:        {"BENTO_WORKSPACE_EXIT_DISCONNECT_TIMEOUT", 3 * time.Second},
 	RetrievalRequest:      {"BENTO_RETRIEVAL_REQUEST_TIMEOUT", 10 * time.Second},
 	RetrievalAudit:        {"BENTO_RETRIEVAL_AUDIT_TIMEOUT", 2 * time.Second},

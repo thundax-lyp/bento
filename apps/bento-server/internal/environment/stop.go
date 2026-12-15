@@ -166,6 +166,27 @@ func (f fields) suspended() bool {
 	return false
 }
 
+type exitMountDeadlineKey struct{}
+
+// WithExitMountDeadline bounds the wait for a late writer's startup probe.
+// The deadline is attempt metadata, never part of the persisted fence identity.
+func WithExitMountDeadline(ctx context.Context, until time.Time) context.Context {
+	return context.WithValue(ctx, exitMountDeadlineKey{}, until)
+}
+
+func (pod fields) waitForExitMount(ctx context.Context, now time.Time) bool {
+	until, _ := ctx.Value(exitMountDeadlineKey{}).(time.Time)
+	if !now.Before(until) {
+		return false
+	}
+	for _, c := range pod.Status.ContainerStatuses {
+		if c.Name == "dsh" && c.Started != nil && *c.Started {
+			return false
+		}
+	}
+	return true
+}
+
 func (k Kubernetes) suspend(ctx context.Context, target StopTarget, claim, name string, sandbox, pv fields) error {
 	pod, err := k.get(ctx, "pod", name)
 	if err != nil {
@@ -178,6 +199,11 @@ func (k Kubernetes) suspend(ctx context.Context, target StopTarget, claim, name 
 	if !owned || pod.Metadata.UID != target.Instance || pod.Metadata.DeletionTimestamp != nil ||
 		pod.Spec.NodeName == "" || !pod.mounted(claim, k.Image) {
 		return errors.New("live Pod does not match the original write binding")
+	}
+	// The startup probe checks /workspace. Yield to the worker instead of
+	// holding its transaction open. Only the subsequent fence can release.
+	if pod.waitForExitMount(ctx, time.Now()) {
+		return nil
 	}
 	node, err := k.get(ctx, "node", pod.Spec.NodeName)
 	if err != nil {
