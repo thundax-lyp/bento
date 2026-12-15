@@ -71,3 +71,19 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 ```
 
 故障注入只切断该次测试桥接进程的转发。运行器结束后核对并清理本次探测的计算资源，保留日志和归档证据。结果用于 BEN-08 开发验证，BEN-P04 的正式准入独立判定。
+
+### 专用 Embed 与撤权复验
+
+独立 VM 可把 API 和应用代理分别转发到本机回环的两个空闲端口。设置 `BENTO_LOCAL_EMBED_API_PORT`、`BENTO_LOCAL_EMBED_PROXY_PORT`，由测试环境私下注入 `BENTO_TEST_EMBED_KEY`，未注入时仍从 Lima 取开发凭据。可用 `BENTO_TEST_EMBED_TEMPLATE` 指定独立模板，默认 base。运行时包须匹配沙盒架构，生成完成并验证摘要后再运行。专用数据库、归档目录与浏览器配置同上。
+
+两端均可设置 `BENTO_TEST_PROVIDER_REVOKE=1`，在释放重开且读回原数据后，浏览器经两个独立 Bento Gateway handler 建立活动连接。运维成员调用退出接口，按回执生效时间核对两路断连不超过 30 秒、旧入口 401 和 WebSocket 重连失败。该轮会退出专用成员，只使用一次性测试库。
+
+### OpenShell 独立切换
+
+每轮新建空私有目录作为 `BENTO_TEST_PROVIDER_CUTOVERS`，设置 `BENTO_TEST_PROVIDER_CUTOVER` 为 gateway 或 database，分别运行。等待目录中出现同名的 `.ready` 文件，表示浏览器已确认 PDF 和会话。只在对应专用环境执行一次切换，核对实际接管者与旧端停止证据，完成后创建同名 `.done` 文件。测试在 120 秒内等待信号，再经门户重开入口，比对原绑定、标题和文件。保留独立的故障时间、接管状态和运行器输出，不能单凭信号计为切换成功。
+
+### 传输与解析器配置
+
+设置 `BENTO_TEST_TRANSFER=1` 后，单文件上限为 100 MiB，Workspace 导入限额为 200 MiB。浏览器依次生成 1、10、100 MiB 带 PDF 签名的随机字节，通过上传接口写入，再从 DSH 会话读取并比较 SHA-256。每档校验后按版本删除，另留原小文件验证持久化。这是单次功能测量，不包含 100 MiB 文件的归档恢复。未设置时沿用小文件开发限额。
+
+服务器独立 Embed 复验另设 `BENTO_TEST_EMBED_SHORT_DNS=1`，仅为测试沙盒中的 DSH 设置 `RES_OPTIONS="attempts:1 timeout:1"`。该配置降低解析重试预算，可能提前报告解析失败，未修改宿主机解析器。默认不启用。

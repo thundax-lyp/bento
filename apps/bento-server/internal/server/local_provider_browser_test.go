@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -66,7 +67,9 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
 		Timeouts: timing, GatewayTiming: config.GatewayTiming{ExchangeTimeout: 30 * time.Second},
 		Origin: "https://" + host, PortalHost: host, Issuer: issuer.URL,
 		ClientID: "bento", ClientSecret: "test",
+		Operators: map[string]bool{"local-provider-operator": true}, Retention: time.Hour,
 		Members: map[auth.Identity]string{
+			{Issuer: issuer.URL, Subject: "operator"}: "local-provider-operator",
 			{Issuer: issuer.URL, Subject: "admitted"}: "local-provider-alice",
 			{Issuer: issuer.URL, Subject: "neighbor"}: "local-provider-bob",
 		},
@@ -83,6 +86,39 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
 	}
 	go spaces.RunCloseOperations(ctx)
 	go spaces.RunReopenOperations(ctx)
+	revoke := os.Getenv("BENTO_TEST_PROVIDER_REVOKE") == "1"
+	var checked atomic.Bool
+	if revoke {
+		// The edge routes a second browser to a distinct proxy with its own
+		// connection registry. Only the first proxy receives the exit request.
+		primary := portal.Config.Handler
+		secondary, err := serverHandler(ctx, cfg, &workspace.Service{DB: db, Template: cfg.Kubernetes.Template, Provider: provider})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var upgraded atomic.Bool
+		portal.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.UserAgent() == "BentoAcceptanceSecondary" {
+				if r.URL.Path == "/api/remote.mux" && r.Header.Get("Upgrade") != "" {
+					upgraded.Store(true)
+				}
+				secondary.ServeHTTP(w, r)
+				return
+			}
+			// Member exit schedules its own close. Check the manual release
+			// and reopen while the workspace is still active.
+			if r.Method == "POST" && r.URL.Path == "/api/v1/ops/members/local-provider-alice/exit" {
+				checkLocalReopen(ctx, t, db)
+				checked.Store(true)
+			}
+			primary.ServeHTTP(w, r)
+		})
+		defer func() {
+			if !upgraded.Load() {
+				t.Error("missing secondary Gateway upgrade request")
+			}
+		}()
+	}
 	portal.StartTLS()
 
 	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-08-local-provider.mjs",
@@ -96,6 +132,15 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
 	if !provider.lost.Load() {
 		t.Fatal("the test did not discard the initial release confirmation")
 	}
+	if !revoke {
+		checkLocalReopen(ctx, t, db)
+	} else if !checked.Load() {
+		t.Error("missing pre-exit binding check")
+	}
+}
+
+func checkLocalReopen(ctx context.Context, t *testing.T, db *sql.DB) {
+	t.Helper()
 	var preserved bool
 	var before, after, volume string
 	if err := db.QueryRowContext(ctx, `SELECT c.instance <> w.instance AND c.binding_version <> w.version
@@ -105,7 +150,8 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
  FROM default_workspace w JOIN workspace_close_operation c USING (workspace_id)
  JOIN workspace_reopen_operation r ON r.close_operation_id = c.operation_id
  WHERE w.member_id = 'local-provider-alice'`).Scan(&preserved, &before, &after, &volume); err != nil || !preserved {
-		t.Fatalf("original binding and replacement instance were not confirmed: %v", err)
+		t.Errorf("original binding and replacement instance were not confirmed: %v", err)
+		return
 	}
 	t.Logf("instance_before=%s instance_after=%s volume=%s", before, after, volume)
 }
