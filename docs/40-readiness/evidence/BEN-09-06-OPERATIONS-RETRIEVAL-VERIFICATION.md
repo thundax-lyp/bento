@@ -1,5 +1,59 @@
 # BEN-09-06 运营授权取回与领取
 
+## 2026-12-15 正式验收结论
+
+**BEN-09-06 已实现，正式验收通过。** 用户于 2026-12-15 明确核准本轮隔离环境和组合证据作为 BEN-09-06 的正式验收依据。按[验收判定规则](../../00-governance/VERIFICATION-RULES.md#验收判定与证据沿用)，以下两轮均对应提交 `999ebadadba76a5d816179e4c1e984a46a79be6d`，合计覆盖[需求](../../10-requirements/BENTO-REQUIREMENTS.md)中本项的全部适用断言。
+
+- **A03 通过。** `ben-09-06-c-999ebad` 在独立双集群验证授权单文件取回、文件范围与内容、自然到期后拒绝取回及相应审计。
+- **P03 通过。** 同一双集群另验冒领和销毁受理后拒绝，三类拒绝均记录原因。`ben-09-06-p03-c-999ebad` 使用测试身份、模拟工单和 Provider 替身补验正常交付、附件内容、运营登记和审计追溯。
+
+核准仅适用于 BEN-09-06，不延伸至 A03、P03 整组或生产上线。两轮均使用合成数据，未连接生产工单系统。
+
+## 2026-12-15 P03 组织工单交付与运营登记
+
+组织工单发布附件后，授权运营核验发布结果并在原领取审计登记。申请人无需确认，事后读取仅用于验证文件可达。历史记录中的外部签收回执不再作为独立门槛。
+
+### 版本与复跑
+
+运行 `ben-09-06-p03-c-999ebad`。从 Bento 提交 `999ebadadba76a5d816179e4c1e984a46a79be6d` 导出源码，在独立副本运行 [TestWorkspaceExitBrowser](../../../apps/bento-server/internal/server/exit_browser_test.go)。Go 1.25.3、Node.js 22.23.2、Playwright 1.66.0、Chromium 160.0.8195.19、全新 PostgreSQL 17.12（UTC，仅私有 Unix socket）。Bento HTTPS 路由、浏览器下载、运营页面和数据库均实际运行。身份使用测试 OIDC，Provider 和取回执行器使用替身，保留期为一小时。工单服务仅监听本机回环，以测试身份区分申请人、运营和其他人，未连接外部系统。
+
+C 线受限归档按运行 ID 保存。安装对应工具及 Chromium 后，从仓库根目录执行 `bash "$ARCHIVE/replay.sh"`，其中 `ARCHIVE` 指向该归档。脚本在临时副本对[浏览器用例](../../../scripts/acceptance/operations-exit.mjs)应用 `browser.patch` 并加载 `ticket.mjs`，不改产品代码。以独占新库运行 `go -C apps/bento-server test ./internal/server -run '^TestWorkspaceExitBrowser$' -count=1 -v`，再以 `audit.sql` 只读关联取回、领取与交接三张表。
+
+### 操作与观测
+
+1. 合成退出成员通过模拟渠道申请单文件 `test.txt`，工单 `ORG-123` 绑定原 Workspace 和授权路径。附件发布前查询返回 404。运营通过门户领取，确认 `server_write_completed` 和 `unconfirmed`。其他身份发布返回 403，运营将实际下载的 27 字节文件发布到原工单，返回 201。证据引用由工单号、`/attachments/` 和附件 SHA-256 组成。
+2. 错工单登记返回 409，原交接仍未确认。运营在原领取页面填写工单及附件引用并选择已交付。登记返回 204，刷新回读 `delivered`。此时申请人尚未读取附件。原内容重投返回 204，记录人和时间不变。随后其他身份读取返回 403，申请人读取返回 200，内容逐字节匹配。
+3. 取回 `5def8986-5096-4217-86e6-408b4fff2c35`、领取 `6ef0e3dc-9042-4c7a-9a11-1729a7cfbd3d` 对应同一工单、核验引用、原路径及运营人员。暂存和工单附件 SHA-256 均为 `dfdd31cc9dbe47d5478c69445b7ff43b824b16a22b51cf994d40fc6750c58a7c`。交付登记时间为 `2026-12-15T03:06:47.181712Z`。同一取回下另一领取在测试退出记录的截止时间被调至过去后登记超期拒绝，回读 `rejected` 和 `retention_expired`，未覆盖原交付结果。
+4. 浏览器用例 23.37 秒通过。原件见 `browser1.log`、`audit.csv` 和 `versions.log`。数据库已停止并清理。归档 10 项校验通过，`SHA256SUMS` 的 SHA-256 为 `28c2039cd9f2d2034daf49b236fc3614c25d65c52d810fb7111f53bf0fbcbfea`。
+
+## 2026-12-15 C 线独立验证
+
+本轮覆盖 [MVP 验收](../../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)要求的正常取回和超期拒绝，并为 P03 提供三类拒绝及原因审计证据。工单交付见上节。
+
+### 版本与条件
+
+运行 `ben-09-06-c-999ebad`。从 Bento 干净提交 `999ebadadba76a5d816179e4c1e984a46a79be6d` 导出源码，归档 SHA-256 为 `a5815ad89c072119d3e034733be2d97fbc468a1db521bc6b93bd693e108f599d`。Go 1.25.3 以 linux/amd64、CGO 关闭构建 Server。常驻和独立部署各两个副本，Server 镜像 ID 为 `sha256:8df1fd69b293a0eb8f40013b1de2038feb8c1db3d45b543155ef88c0bf6075f7`，逐副本运行文件 SHA-256 为 `e2346a02213de9143407f349c930ce943127259c64be1d9c763b08e58ba62587`。常驻工作区未参与退出。
+
+独立双 K3s v1.34.1+k3s1，Keycloak 26.8.2、PostgreSQL 17.11、Agent Sandbox 1.0.10、HostPath CSI 1.17.1、Chromium 160.0.8195.19。独立环境从同一提交构建 DSH 0.2.2-rc.5，镜像 ID 为 `sha256:0e0a4ed8cb2ba22b44339c9182e88c282bfe73a0928a8026e1c54a6d172deb0c`。初始无 Workspace。使用合成成员、授权运营、工单及核验引用，真实 HTTPS、OIDC、DSH、受限取回 Job 和 1 GiB 的 Immediate、Retain、ReadWriteOncePod 卷。
+
+### 执行与复核
+
+1. 参考[双集群准备](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md#核准-mvp-环境的复跑入口)。本轮用 C 线历史浏览器脚本改编的 `node run.mjs`，复用[PDF 导入和读回](../../../scripts/acceptance/ben-a02-lifecycle.mjs)。首轮等待原生连接 150 秒超时。第二轮两个成员已读回文件，提交权限检查时请求上下文报错。均未提交退出。第三轮为浏览器和请求上下文显式配置相同代理及测试 CA，重新登录并上传不同的新 PDF。两条连接均为 101。
+2. 先验证普通成员提交取回授权返回 403。成员甲提交销毁申请后，运营从门户确认退出。以 `advance.sh` 核对原绑定，调用 `gate.sh` 观察写入权回收。保留期从退出生效起算 720h。运营按工单、核验引用和单个相对路径取回，核对浏览器文件名和内容。再以不匹配的领取人引用领取，随后受理销毁并重试领取和新授权。对照成员乙仍能读取原文件。
+3. 仅在独立部署设置 `BENTO_WORKSPACE_RETENTION=180s`，确认双副本生效。用 `node short.mjs` 在乙的独立 Workspace 上传新文件并重复退出、取回。到期前成功领取，按原退出记录等待自然到期，再用新键提交领取和授权。未修改数据库时钟或截止值。
+4. 对两轮分别执行 `node reasons.mjs browser.jsonl` 和 `node reasons.mjs short-browser.jsonl`，登记合成拒绝原因并从原领取审计回读。用 `check.sh` 只读查询数据库与集群。归档内执行 `shasum -a 256 -c SHA256SUMS` 和 `node audit.mjs normal short` 可复核结果。
+
+### 观测与结论
+
+- 甲取回 `7a958c91-fb48-49c0-8aeb-3a351d1efd03`，Job UID `48902fd4-51fb-4f19-8788-7c023f395287`。374 字节 PDF 的 SHA-256 为 `953a38ee94f6e759a39aa5220d6f4d46d397301cc9d533f02f71272d69c71116`。销毁操作 `e8335702-a76e-4807-ab43-4727bfe64951` 返回 202 和 `destruction_locked`，随后领取和新授权均为 409。未据此判定物理删除。
+- 乙取回 `45093ffa-bc0e-415a-b2bd-77be54fcfa10`，Job UID `0eaac3a7-cd04-4512-b338-b93ec61226ef`。374 字节 PDF 的 SHA-256 为 `33883c970ad86a5f14c269657afa082d0d8fa43ee562949560fd2406edfd7dfc`。北京时间 10:55:19.204608 退出生效，10:58:19.204608 到期。10:58:20.973 回读 `retention_expired`，取回渠道消失。新授权和领取均为 409，未新增取回。拒绝领取 `6961c22f-fa7a-48a9-9859-b0999fc39c41` 于 10:58:21.272270 完成。
+- 两轮原 PVC/PV 身份、退出与关闭记录、工单、核验引用、授权路径和操作者均可关联。上传、退出前 DSH 读回、暂存及下载摘要逐轮一致，未独立重挂原卷复读。每轮一条取回、一次成功领取及两次拒绝。Job 清理均为 `confirmed`，最终无取回 Job 或 Pod。冒领、销毁受理后和到期后领取均为 409、无附件，审计为 `eligibility_denied`、授权时间为空。拒绝登记返回 204，分别回读 `identity_mismatch`、`destruction_accepted`、`retention_expired`。
+- 成功领取为 `server_write_completed`，外部交接为 `unconfirmed`。本轮未覆盖运营登记交付，后续合成工单补验见上节。没有向外部发送文件。
+
+独立资源已清理。原件限 C 线授权人员按运行 ID 查阅。保留 `source.sha`、`build.log`、`rollout.log`、`ready.log`、`short-deploy.log`、两轮浏览器与拒绝记录、前两次失败记录、`normal.log`、`final.log`、`cleanup.log` 和实际脚本。43 项清单 `SHA256SUMS` 的 SHA-256 为 `5af2319edabdc18a7cb2837c6d92285a8acfc6816a18fc0b9ae21378dfa51aee`，复核全部通过。
+
+## 历史验证范围
+
 单文件取回预执行记录到 `server_write_completed`。仍缺真实运营交接确认，不能由 [BEN-09-03](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md) 的单项通过推定。相关 PR [#145](https://github.com/thundax-lyp/bento/pull/145)。
 
 HTTP、真实 PVC 取回和浏览器领取各有独立取证。各轮按照实际使用的 Provider、凭证与数据范围保留。记录尚未将每轮运行绑定至精确源码提交。
