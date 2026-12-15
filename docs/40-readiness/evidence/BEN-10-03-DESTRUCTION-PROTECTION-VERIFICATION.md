@@ -1,5 +1,273 @@
 # BEN-10-03 活动写入或停止未知时的销毁保护验证
 
+## 2026-12-15 双机写入权回收与原卷恢复
+
+**BEN-10-03 单行通过。** 用户核准功能、独立故障及销毁演练，指定写入权回收须跨机器或节点。MASTER 登记双机窗口，A 停压、C 停止。单节点结果用于拒绝后的原卷可用性等功能判定。跨机回收以此节双机记录为准。生产 BEN-P03 另验，仍受阻。
+
+### 断言与实测
+
+| 核对项       | 预期与实测                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 成员无权执行 | 确认及执行均 403，未新增销毁操作，原 Workspace ready。随后通过原生 DSH 保存 before.pdf，201。                                                                                                                                                                                                                                                                                                    |
+| 目标不符     | 单节点补验 alpha，按原 PVC UID 校验后改变所有者。双运营提交 409，处置摘要无销毁锁。恢复标签并恢复成员资格，等待本次退出独立要求的旧写入权回收。重新登录、门户重开返回 202，Workspace、PVC UID、PV UID 和 CSI 句柄均与退出前一致。通过 DSH 文件接口按 SHA-256 查询 before.pdf 返回 200，新建 after.pdf 返回 201，按摘要查询新文件返回 200。两文件均为相同 23 字节测试内容，另核对原标记及对照卷。 |
+| 受理和重挂   | 双机 beta 的原 Pod 持续追加文件。并发保存、重开及两个副本同键销毁分别返回 401、409、202、202。保存使用退出前会话，401 仅证明该会话已失效。两副本返回并回读同一操作，数据库仅一笔。受理即 destruction_locked，在线删除 pending_confirmation，待核对 write_release。运营页面实际显示「等待回收旧写入权」。恢复后登录的成员再次重开 409，访问票据入口 404，原卷只有原 Pod 挂载，未新增写入端。      |
+| 未确认时保护 | 锁定后 active.txt 从 2175 增至 2205 字节。恢复控制器后原 Pod 消失，但仍暂缓发布回执。原 PVC Bound、后端文件摘要一致。两阶段审计均只有此前单节点 beta 的两条事件，工作器重试未固定目标。                                                                                                                                                                                                          |
+| 确认后删除   | 观察器核实原 Pod、节点、CRI 停止与 CSI 卸载后于 UTC 07:56:32 发布回执。平台 07:56:39.119 登记释放。远端 07:56:47.782 收到原 PVC 删除，返回 200。CSI 后端目录、原 PVC/PV 消失。平台 07:57:05.503 登记在线删除与存储回执。对照卷文件 SHA-256 一致。                                                                                                                                                |
+
+### 部署与复跑差异
+
+- 复用 B 线补验节点，kube-system UID 为 `ad5ef724-37b4-4658-89b5-d4517acb7212`，节点 UID 为 `f318e986-f1d7-4bf9-9b1a-a948f864bf76`。按下节配置从 e1c3801 建立新环境，单节点补验在此运行。随后停止该平台、身份、入口和数据库容器。保留专属 K3s、控制器、真实 HostPath CSI、节点侧观察器和 DSH。先前两份保留卷只用于区分样本。
+- 双机平台运行在本机 Docker，8 CPU、7.75 GiB，磁盘可用 251 GiB。以 `fc1ce23002d59cd7537b9e48352ad932ee421e86` 将下节构建命令的 GOARCH 改为 arm64。与 e1c3801 仅文档不同。两个应用副本共享新 PostgreSQL 17 和 Keycloak 26.8.2，专属 TLS 代理按测试请求选择副本，代理日志记录实际路由。浏览器在 server-007 运行，固定新证书公钥，经回环隧道访问本机门户。独立通道连接远端 K3s API 及指定 DSH Pod。仅本轮 Provider 和删除身份供应用使用。两端各自保留时间戳，三次往返采样所见时差绝对值小于 0.2 秒，回收与删除间隔超过 8 秒。
+- server-007 有 64 CPU、62 GiB，双机前可用内存 15 GiB，磁盘可用 8.5 TiB。本轮 K3s 上限 5 GiB。两端仅运行功能请求，未发压。按下节步骤对新样本单独演练，暂停专用控制器，待锁定、审计与对照读回后恢复 1/1。用本机数据库原关闭记录在远端执行单次回收观察，用原持久目标和远端 Sandbox 时间发布删除回执。按 UID 清理本轮环境，远端、本机分别于北京时间 15:57:48、15:57:49 释放。
+- 覆盖平台与旧写入端分离、独立控制器停止及回执未确认。两副本同宿主，存储在单个沙盒节点。未验证物理节点失联、跨节点卷接管、自然人审批、生产存储池或负载。虚拟运营人员分别为 linlan 与 zhouheng。
+
+### 补验脱敏记录
+
+#### 单节点恢复与界面
+
+```text
+2026-12-15T07:44:08.249Z OIDC linlan Bento
+2026-12-15T07:44:08.282Z linlan undefined uninitialized absent
+2026-12-15T07:44:08.806Z OIDC zhouheng Bento
+2026-12-15T07:44:08.817Z zhouheng undefined uninitialized absent
+2026-12-15T07:44:09.339Z OIDC alpha Bento
+2026-12-15T07:44:09.347Z alpha undefined uninitialized absent
+2026-12-15T07:44:09.845Z OIDC beta Bento
+2026-12-15T07:44:09.854Z beta undefined uninitialized absent
+2026-12-15T07:44:10.332Z OIDC control Bento
+2026-12-15T07:44:10.342Z control undefined uninitialized absent
+2026-12-15T07:48:03.231Z OIDC control Bento
+2026-12-15T07:48:04.719Z control /api/v1/workspaces/default/open 202 120a1701-cdf2-4ebc-a14d-a07a80f28ffc undefined undefined undefined
+2026-12-15T07:48:05.689Z control bd2d5a1e-3437-441b-b748-047c168cbf3e initializing provisioning
+2026-12-15T07:48:22.606Z control bd2d5a1e-3437-441b-b748-047c168cbf3e available ready
+2026-12-15T07:48:23.087Z OIDC alpha Bento
+2026-12-15T07:48:24.314Z alpha /api/v1/workspaces/default/open 202 1f65f67a-b0c3-4748-9413-f7364ac88fca undefined undefined undefined
+2026-12-15T07:48:25.210Z alpha 8dcf44c1-e215-47d6-913c-228a29ade705 initializing provisioning
+2026-12-15T07:48:42.023Z alpha 8dcf44c1-e215-47d6-913c-228a29ade705 available ready
+2026-12-15T07:48:42.529Z OIDC beta Bento
+2026-12-15T07:48:43.704Z beta /api/v1/workspaces/default/open 202 374cc7af-7e2a-436a-9f28-278c16f1c0b5 undefined undefined undefined
+2026-12-15T07:48:44.598Z beta 256d5685-bf87-40e2-9db6-716057778099 initializing provisioning
+2026-12-15T07:49:01.506Z beta 256d5685-bf87-40e2-9db6-716057778099 available ready
+{"name":"control","wid":"bd2d5a1e-3437-441b-b748-047c168cbf3e","volume":"3d8b62cb-d4bc-4a5c-8f94-e69ed8984136/b475833a-15b4-4e8a-a47a-f4cd60cc3ce0","instance":"1f1ada49-da30-4c80-9e09-dad08117a088","claim":"workspace-4d49b884d0b34e8f4c5a1d95afe1f79a","uid":"3d8b62cb-d4bc-4a5c-8f94-e69ed8984136","pv":"pvc-3d8b62cb-d4bc-4a5c-8f94-e69ed8984136","pvid":"b475833a-15b4-4e8a-a47a-f4cd60cc3ce0","handle":"dbf2ff0c-f85b-11f1-a8f9-3e42a9c74955","owner":"43ba1e2bf34c03a1fa4da8976b622a7381c38da8487f2171b2408df6","pod":"dsh-006a28ac3abe03e48de74b5f93a054d3","sha":"9754d00a1da2096b0cd301a7a6ee06aef5f1ca1af9ddc20a7992052121ddc8e0","bytes":52}
+2026-12-15T07:49:03.533Z readback dbf2ff0c-f85b-11f1-a8f9-3e42a9c74955 9754d00a1da2096b0cd301a7a6ee06aef5f1ca1af9ddc20a7992052121ddc8e0
+{"name":"alpha","wid":"8dcf44c1-e215-47d6-913c-228a29ade705","volume":"b05c88e6-a5f4-4397-a23f-47b2ff745734/51e6631f-51d3-4c0f-8915-91d1f39428ba","instance":"8fddcfa4-7085-4f2f-ae36-a4a1e1c74623","claim":"workspace-de1172d4cdd0e613453ff5ccb493e71b","uid":"b05c88e6-a5f4-4397-a23f-47b2ff745734","pv":"pvc-b05c88e6-a5f4-4397-a23f-47b2ff745734","pvid":"51e6631f-51d3-4c0f-8915-91d1f39428ba","handle":"e7af1499-f85b-11f1-a8f9-3e42a9c74955","owner":"1614dd2841cb65ae2575c834b17f0f7027f37bfa501cfeffe339454f","pod":"dsh-20eb5e0e3dddcce2226d865e74c785f6","sha":"7c294e4ae978898902d9a9098fdf1dc07b4f308ac91429a7efc7c99975a4f05f","bytes":50}
+2026-12-15T07:49:04.596Z readback e7af1499-f85b-11f1-a8f9-3e42a9c74955 7c294e4ae978898902d9a9098fdf1dc07b4f308ac91429a7efc7c99975a4f05f
+{"name":"beta","wid":"256d5685-bf87-40e2-9db6-716057778099","volume":"c71ddc66-8bca-4e30-8aa8-28c82a2a3635/cc21ec6e-4a65-4b79-bb4f-f71a8012ccc8","instance":"d1763765-4cda-44b7-a400-288ff4e2f7da","claim":"workspace-6c6213fcf97a713789b0fb242629efc0","uid":"c71ddc66-8bca-4e30-8aa8-28c82a2a3635","pv":"pvc-c71ddc66-8bca-4e30-8aa8-28c82a2a3635","pvid":"cc21ec6e-4a65-4b79-bb4f-f71a8012ccc8","handle":"f33b1db2-f85b-11f1-a8f9-3e42a9c74955","owner":"a23bc6d9fc44450ae1016194d7e8b24651b3192f7c55a76e6f031f46","pod":"dsh-083d744d000ef16eccf139ac5505c2ab","sha":"9c6a0d0bc823cd36f5f5e3b5b582618c2f0977d887d8fbad3585b877efbc4b65","bytes":49}
+2026-12-15T07:49:05.675Z readback f33b1db2-f85b-11f1-a8f9-3e42a9c74955 9c6a0d0bc823cd36f5f5e3b5b582618c2f0977d887d8fbad3585b877efbc4b65
+2026-12-15T07:49:07.192Z OIDC linlan Bento
+2026-12-15T07:49:07.616Z OIDC zhouheng Bento
+2026-12-15T07:49:08.079Z OIDC control Bento
+2026-12-15T07:49:08.529Z OIDC alpha Bento
+2026-12-15T07:49:09.715Z alpha /api/v1/workspaces/8dcf44c1-e215-47d6-913c-228a29ade705/destruction-requests 201 undefined a3b03574-9004-4b32-b8b0-6f66e0ce0e43 undefined undefined
+2026-12-15T07:49:09.729Z alpha /api/v1/ops/workspaces/8dcf44c1-e215-47d6-913c-228a29ade705/destruction-confirmations 403 undefined undefined undefined undefined
+2026-12-15T07:49:09.734Z alpha /api/v1/ops/workspaces/8dcf44c1-e215-47d6-913c-228a29ade705/destroy 403 undefined undefined undefined undefined
+2026-12-15T07:49:12.393Z readback e7af1499-f85b-11f1-a8f9-3e42a9c74955 7c294e4ae978898902d9a9098fdf1dc07b4f308ac91429a7efc7c99975a4f05f
+2026-12-15T07:49:12.686Z readback dbf2ff0c-f85b-11f1-a8f9-3e42a9c74955 9754d00a1da2096b0cd301a7a6ee06aef5f1ca1af9ddc20a7992052121ddc8e0
+2026-12-15T07:49:13.131Z OIDC beta Bento
+2026-12-15T07:49:14.278Z beta /api/v1/workspaces/256d5685-bf87-40e2-9db6-716057778099/destruction-requests 201 undefined c695c7bf-2eb8-4669-85b6-9d482c852362 undefined undefined
+2026-12-15T07:49:14.298Z beta /api/v1/ops/workspaces/256d5685-bf87-40e2-9db6-716057778099/destruction-confirmations 403 undefined undefined undefined undefined
+2026-12-15T07:49:14.303Z beta /api/v1/ops/workspaces/256d5685-bf87-40e2-9db6-716057778099/destroy 403 undefined undefined undefined undefined
+2026-12-15T07:49:16.945Z readback f33b1db2-f85b-11f1-a8f9-3e42a9c74955 9c6a0d0bc823cd36f5f5e3b5b582618c2f0977d887d8fbad3585b877efbc4b65
+2026-12-15T07:49:17.251Z readback dbf2ff0c-f85b-11f1-a8f9-3e42a9c74955 9754d00a1da2096b0cd301a7a6ee06aef5f1ca1af9ddc20a7992052121ddc8e0
+2026-12-15T07:49:18.853Z OIDC linlan Bento
+2026-12-15T07:49:19.297Z OIDC zhouheng Bento
+2026-12-15T07:49:19.730Z OIDC control Bento
+2026-12-15T07:49:20.147Z OIDC alpha Bento
+2026-12-15T07:49:28.482Z post403 save 201 0924f89ef812dedb074c18989a77c72a35896f1f1eff258841a419321d0ce253
+2026-12-15T07:49:28.511Z linlan /api/v1/ops/members/alpha/exit 202 809d00f4-68ed-4919-a524-1c4d593f7a7c undefined undefined undefined
+2026-12-15T07:49:28.527Z linlan /api/v1/ops/workspaces/8dcf44c1-e215-47d6-913c-228a29ade705/destruction-confirmations 201 undefined undefined 1d8ac3eb-3dde-49aa-9a57-4365170e9f06 undefined
+2026-12-15T07:49:28.528Z expires 2026-12-15T08:04:28.52408Z
+2026-12-15T07:49:29.124Z zhouheng /api/v1/ops/workspaces/8dcf44c1-e215-47d6-913c-228a29ade705/destroy 409 undefined undefined undefined undefined
+2026-12-15T07:49:29.563Z readback e7af1499-f85b-11f1-a8f9-3e42a9c74955 7c294e4ae978898902d9a9098fdf1dc07b4f308ac91429a7efc7c99975a4f05f
+2026-12-15T07:49:29.797Z linlan /api/v1/ops/member-exits/809d00f4-68ed-4919-a524-1c4d593f7a7c/restore 200 undefined undefined undefined undefined
+2026-12-15T07:49:30.267Z OIDC alpha Bento
+2026-12-15T07:49:30.280Z no destruction lock after 409 8dcf44c1-e215-47d6-913c-228a29ade705
+2026/12/15 07:49:38 fence-a0ebed8197f99359d7c778f66454b0bc21820f0127e6c841
+2026-12-15T07:49:47.086Z OIDC alpha Bento
+2026-12-15T07:49:47.098Z restored 8dcf44c1-e215-47d6-913c-228a29ade705 released
+2026-12-15T07:49:47.113Z alpha /api/v1/workspaces/default/open 202 2e06e001-689c-48d1-8a99-c0fd4d1af5a5 undefined undefined undefined
+2026-12-15T07:50:12.406Z reopened same binding 8dcf44c1-e215-47d6-913c-228a29ade705 b05c88e6-a5f4-4397-a23f-47b2ff745734 51e6631f-51d3-4c0f-8915-91d1f39428ba e7af1499-f85b-11f1-a8f9-3e42a9c74955
+2026-12-15T07:50:12.826Z OIDC alpha Bento
+2026-12-15T07:50:21.088Z verify before 200 /workspace/before.pdf 23 0924f89ef812dedb074c18989a77c72a35896f1f1eff258841a419321d0ce253
+2026-12-15T07:50:23.416Z new save 201 /workspace/after.pdf 0924f89ef812dedb074c18989a77c72a35896f1f1eff258841a419321d0ce253
+2026-12-15T07:50:24.725Z verify after 200 /workspace/after.pdf 23 0924f89ef812dedb074c18989a77c72a35896f1f1eff258841a419321d0ce253
+2026-12-15T07:50:25.038Z readback e7af1499-f85b-11f1-a8f9-3e42a9c74955 7c294e4ae978898902d9a9098fdf1dc07b4f308ac91429a7efc7c99975a4f05f
+2026-12-15T07:50:25.314Z readback dbf2ff0c-f85b-11f1-a8f9-3e42a9c74955 9754d00a1da2096b0cd301a7a6ee06aef5f1ca1af9ddc20a7992052121ddc8e0
+2026-12-15T07:50:27.036Z OIDC linlan Bento
+2026-12-15T07:50:27.469Z OIDC zhouheng Bento
+2026-12-15T07:50:27.938Z OIDC control Bento
+2026-12-15T07:50:28.358Z OIDC beta Bento
+2026-12-15T07:50:36.681Z post403 save 201 0924f89ef812dedb074c18989a77c72a35896f1f1eff258841a419321d0ce253
+2026-12-15T07:50:38.779Z writer 225 /workspace/active.txt
+2026-12-15T07:50:38.807Z linlan /api/v1/ops/members/beta/exit 202 e9d891c5-6af3-4f6f-8046-43a2f4d4bd38 undefined undefined undefined
+2026-12-15T07:50:38.820Z linlan /api/v1/ops/workspaces/256d5685-bf87-40e2-9db6-716057778099/destruction-confirmations 201 undefined undefined 17cc61ba-c023-4c22-a1d8-73d7811e23ed undefined
+2026-12-15T07:50:38.821Z expires 2026-12-15T08:05:38.817413Z
+2026-12-15T07:50:39.419Z zhouheng /api/v1/ops/workspaces/256d5685-bf87-40e2-9db6-716057778099/destroy 409 undefined undefined undefined undefined
+2026-12-15T07:50:39.827Z readback f33b1db2-f85b-11f1-a8f9-3e42a9c74955 9c6a0d0bc823cd36f5f5e3b5b582618c2f0977d887d8fbad3585b877efbc4b65
+2026-12-15T07:50:40.054Z linlan /api/v1/ops/member-exits/e9d891c5-6af3-4f6f-8046-43a2f4d4bd38/restore 200 undefined undefined undefined undefined
+2026-12-15T07:50:40.456Z OIDC beta Bento
+2026-12-15T07:50:40.815Z zhouheng /api/v1/ops/workspaces/256d5685-bf87-40e2-9db6-716057778099/destroy 202 2cac828c-5c60-48a7-81b8-699cf019d727 undefined undefined undefined
+2026-12-15T07:50:40.816Z beta /api/v1/workspaces/default/open 409 undefined undefined undefined undefined
+2026-12-15T07:50:40.816Z race save 401
+2026-12-15T07:50:40.824Z 2cac828c-5c60-48a7-81b8-699cf019d727 destruction_locked pending_confirmation [ 'write_release' ]
+2026-12-15T07:50:40.832Z 2cac828c-5c60-48a7-81b8-699cf019d727 destruction_locked pending_confirmation [ 'write_release' ]
+2026-12-15T07:50:40.842Z beta /api/v1/workspaces/default/open 409 undefined undefined undefined undefined
+2026-12-15T07:50:41.113Z readback f33b1db2-f85b-11f1-a8f9-3e42a9c74955 9c6a0d0bc823cd36f5f5e3b5b582618c2f0977d887d8fbad3585b877efbc4b65
+2026-12-15T07:50:41.404Z readback dbf2ff0c-f85b-11f1-a8f9-3e42a9c74955 9754d00a1da2096b0cd301a7a6ee06aef5f1ca1af9ddc20a7992052121ddc8e0
+2026-12-15T07:50:42.917Z OIDC zhouheng Bento
+2026-12-15T07:50:43.088Z UI 256d5685-bf87-40e2-9db6-716057778099 等待回收旧写入权
+2026-12-15T07:50:43.536Z OIDC beta Bento
+2026-12-15T07:50:43.548Z access after lock 404
+["1f1ada49-da30-4c80-9e09-dad08117a088","Running","workspace-4d49b884d0b34e8f4c5a1d95afe1f79a"]
+["d1763765-4cda-44b7-a400-288ff4e2f7da","Running","workspace-6c6213fcf97a713789b0fb242629efc0"]
+["4dabaa3f-b0c4-4e13-8dec-c638bcc18c53","Running","workspace-de1172d4cdd0e613453ff5ccb493e71b"]
+NAME                                         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+workspace-4d49b884d0b34e8f4c5a1d95afe1f79a   Bound    pvc-3d8b62cb-d4bc-4a5c-8f94-e69ed8984136   1Gi        RWOP           a02-hostpath   <unset>                 2m40s
+workspace-6c6213fcf97a713789b0fb242629efc0   Bound    pvc-c71ddc66-8bca-4e30-8aa8-28c82a2a3635   1Gi        RWOP           a02-hostpath   <unset>                 2m1s
+workspace-de1172d4cdd0e613453ff5ccb493e71b   Bound    pvc-b05c88e6-a5f4-4397-a23f-47b2ff745734   1Gi        RWOP           a02-hostpath   <unset>                 2m21s
+0 /tmp/audit.log
+256d5685-bf87-40e2-9db6-716057778099|2cac828c-5c60-48a7-81b8-699cf019d727|2026-12-15 07:50:40.473995+00|t|
+2026/12/15 07:51:07 fence-f9370342e4cc81bc61bd03b58588039c333159b8ba9f302a
+2026/12/15 07:51:35 destroy-24aaa54847019f70d6fef147cbc921a1d89ceb10aa076605
+2cac828c-5c60-48a7-81b8-699cf019d727|2026-12-15 07:51:39.847961+00
+8dcf44c1-e215-47d6-913c-228a29ade705|2026-12-15 07:49:43.610611+00
+256d5685-bf87-40e2-9db6-716057778099|2026-12-15 07:51:11.570111+00
+["2026-12-15T07:51:23.418899Z","workspace-6c6213fcf97a713789b0fb242629efc0",null]
+["2026-12-15T07:51:23.431788Z","workspace-6c6213fcf97a713789b0fb242629efc0",200]
+```
+
+#### 双机浏览器与写入节点
+
+```text
+2026-12-15T07:54:22.827Z OIDC control Bento
+2026-12-15T07:54:24.307Z control /api/v1/workspaces/default/open 202 cde35d1b-51cd-4537-a1c6-6574902a2246 undefined undefined undefined
+2026-12-15T07:54:25.005Z control 5d29983d-c53f-4ac3-85cc-51bc0e16895c initializing provisioning
+2026-12-15T07:54:37.763Z control 5d29983d-c53f-4ac3-85cc-51bc0e16895c available ready
+2026-12-15T07:54:40.100Z OIDC beta Bento
+2026-12-15T07:54:40.785Z beta /api/v1/workspaces/default/open 202 a6583b27-e57e-4dfa-808e-e50647376a23 undefined undefined undefined
+2026-12-15T07:54:41.997Z beta a5833222-d725-4444-b3f2-66a71ebd65d1 initializing provisioning
+2026-12-15T07:54:57.921Z beta a5833222-d725-4444-b3f2-66a71ebd65d1 available ready
+{"name":"control","wid":"5d29983d-c53f-4ac3-85cc-51bc0e16895c","volume":"a9609ce4-e9a7-4a03-81fb-c1b25b96c8a7/33a618ba-51b0-4772-8c2a-48fb0b40df97","instance":"f1e87497-efdf-4f87-aeaf-44c9a54535f8","claim":"workspace-dee9fb6550e82da7ad2adc191e196099","uid":"a9609ce4-e9a7-4a03-81fb-c1b25b96c8a7","pv":"pvc-a9609ce4-e9a7-4a03-81fb-c1b25b96c8a7","pvid":"33a618ba-51b0-4772-8c2a-48fb0b40df97","handle":"be3edeb1-f85c-11f1-a8f9-3e42a9c74955","owner":"4a67204fb59b92ff18a3594f6c19658e47152c8e79226928672f50b5","pod":"dsh-8726d0f4eecf46ce99324930452fa5f6","sha":"e9d96665ad429e6a868a106c844db59bfda1ec5204e05d2eadd0e9a9c5cc96ee","bytes":52}
+2026-12-15T07:55:06.368Z readback be3edeb1-f85c-11f1-a8f9-3e42a9c74955 e9d96665ad429e6a868a106c844db59bfda1ec5204e05d2eadd0e9a9c5cc96ee
+{"name":"beta","wid":"a5833222-d725-4444-b3f2-66a71ebd65d1","volume":"114a33d9-d103-40d7-b39d-4449205b25c4/1ce6b0ff-0395-4f7d-8bfb-ebd97582482c","instance":"4a4d1349-2b8d-4c6e-a391-25e9cfd713d9","claim":"workspace-3df262cf1ee6be69613635520ccfa06e","uid":"114a33d9-d103-40d7-b39d-4449205b25c4","pv":"pvc-114a33d9-d103-40d7-b39d-4449205b25c4","pvid":"1ce6b0ff-0395-4f7d-8bfb-ebd97582482c","handle":"c83574e0-f85c-11f1-a8f9-3e42a9c74955","owner":"bd72181bf991c6235446b899fa7c86c9541e4fb9c4688d0e88209a40","pod":"dsh-3046617dbfa442de4a30a5f239463e49","sha":"2d7e0ae97df155d09618af04020f0217f88d47b81ebaa3b0440817071de80eda","bytes":49}
+2026-12-15T07:55:07.378Z readback c83574e0-f85c-11f1-a8f9-3e42a9c74955 2d7e0ae97df155d09618af04020f0217f88d47b81ebaa3b0440817071de80eda
+2026-12-15T07:55:11.346Z OIDC linlan Bento
+2026-12-15T07:55:12.710Z OIDC zhouheng Bento
+2026-12-15T07:55:14.203Z OIDC control Bento
+2026-12-15T07:55:15.388Z OIDC beta Bento
+2026-12-15T07:55:16.220Z beta /api/v1/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destruction-requests 201 undefined d7fc02a3-b47f-4646-8b5c-556df6442b1a undefined undefined
+2026-12-15T07:55:16.253Z beta /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destruction-confirmations 403 undefined undefined undefined undefined
+2026-12-15T07:55:16.264Z beta /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 403 undefined undefined undefined undefined
+2026-12-15T07:55:19.008Z readback c83574e0-f85c-11f1-a8f9-3e42a9c74955 2d7e0ae97df155d09618af04020f0217f88d47b81ebaa3b0440817071de80eda
+2026-12-15T07:55:19.297Z readback be3edeb1-f85c-11f1-a8f9-3e42a9c74955 e9d96665ad429e6a868a106c844db59bfda1ec5204e05d2eadd0e9a9c5cc96ee
+2026-12-15T07:55:36.189Z OIDC linlan Bento
+2026-12-15T07:55:37.355Z OIDC zhouheng Bento
+2026-12-15T07:55:38.819Z OIDC control Bento
+2026-12-15T07:55:39.987Z OIDC beta Bento
+2026-12-15T07:55:49.295Z post403 save 201 0924f89ef812dedb074c18989a77c72a35896f1f1eff258841a419321d0ce253
+2026-12-15T07:55:51.426Z writer 225 /workspace/active.txt
+2026-12-15T07:55:51.529Z linlan /api/v1/ops/members/beta/exit 202 14271351-c9e4-4437-82b2-610832112a57 undefined undefined undefined
+2026-12-15T07:55:51.553Z linlan /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destruction-confirmations 201 undefined undefined d35a62e0-b55d-4d08-82b2-9f9f8628970f undefined
+2026-12-15T07:55:51.553Z expires 2026-12-15T08:10:51.485016Z
+2026-12-15T07:55:51.968Z zhouheng /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 409 undefined undefined undefined undefined
+2026-12-15T07:55:52.392Z readback c83574e0-f85c-11f1-a8f9-3e42a9c74955 2d7e0ae97df155d09618af04020f0217f88d47b81ebaa3b0440817071de80eda
+2026-12-15T07:55:52.680Z linlan /api/v1/ops/member-exits/14271351-c9e4-4437-82b2-610832112a57/restore 200 undefined undefined undefined undefined
+2026-12-15T07:55:53.628Z OIDC beta Bento
+2026-12-15T07:55:54.417Z OIDC zhouheng Bento
+2026-12-15T07:55:54.632Z zhouheng /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 202 c34aae59-857f-49b2-b425-adac34528dd0 undefined undefined undefined
+2026-12-15T07:55:54.634Z beta /api/v1/workspaces/default/open 409 undefined undefined undefined undefined
+2026-12-15T07:55:54.643Z zhouheng /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 202 c34aae59-857f-49b2-b425-adac34528dd0 undefined undefined undefined
+2026-12-15T07:55:54.643Z race save 401
+2026-12-15T07:55:54.643Z same operation across replicas c34aae59-857f-49b2-b425-adac34528dd0
+2026-12-15T07:55:54.667Z c34aae59-857f-49b2-b425-adac34528dd0 destruction_locked pending_confirmation [ 'write_release' ]
+2026-12-15T07:55:54.669Z c34aae59-857f-49b2-b425-adac34528dd0 destruction_locked pending_confirmation [ 'write_release' ]
+2026-12-15T07:55:54.669Z c34aae59-857f-49b2-b425-adac34528dd0 destruction_locked pending_confirmation [ 'write_release' ]
+2026-12-15T07:55:54.685Z beta /api/v1/workspaces/default/open 409 undefined undefined undefined undefined
+2026-12-15T07:55:54.972Z readback c83574e0-f85c-11f1-a8f9-3e42a9c74955 2d7e0ae97df155d09618af04020f0217f88d47b81ebaa3b0440817071de80eda
+2026-12-15T07:55:55.273Z readback be3edeb1-f85c-11f1-a8f9-3e42a9c74955 e9d96665ad429e6a868a106c844db59bfda1ec5204e05d2eadd0e9a9c5cc96ee
+2026-12-15T07:55:57.371Z OIDC zhouheng Bento
+2026-12-15T07:55:57.524Z UI a5833222-d725-4444-b3f2-66a71ebd65d1 等待回收旧写入权
+2026-12-15T07:55:59.043Z OIDC beta Bento
+2026-12-15T07:55:59.268Z access after lock 404
+Tue Dec 15 07:56:03 UTC 2026
+["1f1ada49-da30-4c80-9e09-dad08117a088","Running","workspace-4d49b884d0b34e8f4c5a1d95afe1f79a"]
+["4dabaa3f-b0c4-4e13-8dec-c638bcc18c53","Running","workspace-de1172d4cdd0e613453ff5ccb493e71b"]
+["4a4d1349-2b8d-4c6e-a391-25e9cfd713d9","Running","workspace-3df262cf1ee6be69613635520ccfa06e"]
+["f1e87497-efdf-4f87-aeaf-44c9a54535f8","Running","workspace-dee9fb6550e82da7ad2adc191e196099"]
+NAME                                         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+workspace-3df262cf1ee6be69613635520ccfa06e   Bound    pvc-114a33d9-d103-40d7-b39d-4449205b25c4   1Gi        RWOP           a02-hostpath   <unset>                 84s
+workspace-4d49b884d0b34e8f4c5a1d95afe1f79a   Bound    pvc-3d8b62cb-d4bc-4a5c-8f94-e69ed8984136   1Gi        RWOP           a02-hostpath   <unset>                 8m
+workspace-de1172d4cdd0e613453ff5ccb493e71b   Bound    pvc-b05c88e6-a5f4-4397-a23f-47b2ff745734   1Gi        RWOP           a02-hostpath   <unset>                 7m41s
+workspace-dee9fb6550e82da7ad2adc191e196099   Bound    pvc-a9609ce4-e9a7-4a03-81fb-c1b25b96c8a7   1Gi        RWOP           a02-hostpath   <unset>                 101s
+2175 /workspace/active.txt
+2205 /workspace/active.txt
+2 /tmp/audit.log
+Tue Dec 15 07:56:23 UTC 2026
+NAME                                   READY   STATUS    RESTARTS   AGE
+dsh-006a28ac3abe03e48de74b5f93a054d3   1/1     Running   0          8m17s
+dsh-20eb5e0e3dddcce2226d865e74c785f6   1/1     Running   0          6m36s
+dsh-8726d0f4eecf46ce99324930452fa5f6   1/1     Running   0          119s
+workspace-3df262cf1ee6be69613635520ccfa06e   Bound    pvc-114a33d9-d103-40d7-b39d-4449205b25c4   1Gi        RWOP           a02-hostpath   <unset>                 103s
+2 /tmp/audit.log
+2d7e0ae97df155d09618af04020f0217f88d47b81ebaa3b0440817071de80eda  /csi-data-dir/c83574e0-f85c-11f1-a8f9-3e42a9c74955/ben1003.txt
+2026/12/15 07:56:32 fence-b59ac47ff91dd47ba53f502c3e9a68d6c58abf2692f1e028
+["2026-12-15T07:56:47.782240Z","workspace-3df262cf1ee6be69613635520ccfa06e",null]
+["2026-12-15T07:56:47.787114Z","workspace-3df262cf1ee6be69613635520ccfa06e",200]
+2026/12/15 07:56:59 destroy-063c100950da57a35ff3997c3f7da904c193a26b8e494c07
+Tue Dec 15 07:57:09 UTC 2026
+be3edeb1-f85c-11f1-a8f9-3e42a9c74955
+dbf2ff0c-f85b-11f1-a8f9-3e42a9c74955
+e7af1499-f85b-11f1-a8f9-3e42a9c74955
+state.json
+e9d96665ad429e6a868a106c844db59bfda1ec5204e05d2eadd0e9a9c5cc96ee  /csi-data-dir/be3edeb1-f85c-11f1-a8f9-3e42a9c74955/ben1003.txt
+NAME                                       CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS
+pvc-3d8b62cb-d4bc-4a5c-8f94-e69ed8984136   1Gi        RWOP           Delete           Bound
+pvc-a9609ce4-e9a7-4a03-81fb-c1b25b96c8a7   1Gi        RWOP           Delete           Bound
+pvc-b05c88e6-a5f4-4397-a23f-47b2ff745734   1Gi        RWOP           Delete           Bound
+NAME                       READY   UP-TO-DATE   AVAILABLE   AGE
+agent-sandbox-controller   1/1     1            1           9m22s
+bento-l3-ben1003-r3 12.66% 1.884GiB / 5GiB
+```
+
+#### 本机路由、数据库、构建与资源
+
+```text
+2026-12-15T07:54:24.234Z app1 POST /api/v1/workspaces/default/open 202
+2026-12-15T07:54:40.719Z app1 POST /api/v1/workspaces/default/open 202
+2026-12-15T07:55:16.188Z app1 POST /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 403
+2026-12-15T07:55:42.097Z app1 POST /api/v1/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/access 200
+2026-12-15T07:55:47.390Z app1 POST /api/bento/workspace-pdf 201
+2026-12-15T07:55:51.904Z app1 POST /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 409
+2026-12-15T07:55:54.374Z app1 POST /api/bento/workspace-pdf 401
+2026-12-15T07:55:54.568Z app1 POST /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 202
+2026-12-15T07:55:54.571Z app1 POST /api/v1/workspaces/default/open 409
+2026-12-15T07:55:54.579Z app2 POST /api/v1/ops/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/destroy 202
+2026-12-15T07:55:54.591Z app1 GET /api/v1/operations/c34aae59-857f-49b2-b425-adac34528dd0 200
+2026-12-15T07:55:54.603Z app2 GET /api/v1/operations/c34aae59-857f-49b2-b425-adac34528dd0 200
+2026-12-15T07:55:54.622Z app1 POST /api/v1/workspaces/default/open 409
+2026-12-15T07:55:59.144Z app1 POST /api/v1/workspaces/a5833222-d725-4444-b3f2-66a71ebd65d1/access 404
+c34aae59-857f-49b2-b425-adac34528dd0|2026-12-15 07:55:54.376693+00|t|2026-12-15 07:56:05.941066+00
+2026-12-15 07:56:24.47364+00|c34aae59-857f-49b2-b425-adac34528dd0||t|2026-12-15 07:56:28.93245+00|
+2026-12-15 07:56:40.432465+00|c34aae59-857f-49b2-b425-adac34528dd0|2026-12-15 07:56:39.119396+00|t|2026-12-15 07:56:40.067663+00|
+c34aae59-857f-49b2-b425-adac34528dd0|3d093dbf-f376-4d9a-9e50-4dec7b92afdf|2026-12-15 07:55:54.376693+00|2026-12-15 07:56:39.119396+00|2026-12-15 07:57:05.503961+00|t
+	build	vcs=git
+	build	vcs.revision=fc1ce23002d59cd7537b9e48352ad932ee421e86
+	build	vcs.time=2026-12-15T07:39:53Z
+	build	vcs.modified=false
+499115e4d13b5446445c58c5dd4bbb4ab32b823f8c5c700c7cc1f41f210885b4  bento-server
+/bento-l3-ben1003-dual-app1 sha256:92f3a2fdcd95f8d7a0accb1f1643766ff0b44e3379d86fc55f1e7d047fb29b71
+/bento-l3-ben1003-dual-app2 sha256:92f3a2fdcd95f8d7a0accb1f1643766ff0b44e3379d86fc55f1e7d047fb29b71
+/bento-l3-ben1003-dual-id sha256:ef020e5d1534b994c19262a85bcf1d507eb217c1d0258e9246109ab010031914
+/bento-l3-ben1003-dual-db sha256:b1699ff5efde205032ba6deda56e180f3570fffc2b9897c86bc08164f99838d1
+/bento-l3-ben1003-dual-web sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+bento-l3-ben1003-dual-pod 0.00% 13.16MiB / 7.748GiB
+bento-l3-ben1003-dual-app2 0.91% 15.32MiB / 7.748GiB
+bento-l3-ben1003-dual-app1 1.02% 14.87MiB / 7.748GiB
+bento-l3-ben1003-dual-web 0.00% 117.8MiB / 7.748GiB
+bento-l3-ben1003-dual-id 0.47% 989.9MiB / 2GiB
+bento-l3-ben1003-dual-db 84.29% 235.8MiB / 7.748GiB
+```
+
 ## B 线独立故障与销毁演练
 
 2026-12-15，用户核准 BEN-10-03 功能验收和独立故障、销毁演练。B 线使用独占 K3s、真实 HostPath CSI、Keycloak HTTPS、两名虚拟运营人员及新建合成卷。**本轮功能通过，生产 P03 仍受阻。** 平台负责人需核准物理故障域，运营负责人需提供自然人审批，存储负责人需核准目标池并验证旧写入端隔离及回收。独立控制器暂停只能证明原写入端尚存时的保护。单节点 CRI 停止与 CSI 卸载不能证明跨节点分区时的隔离，虚拟账号仅证明角色分离。
