@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile B acceptance backups after write release
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

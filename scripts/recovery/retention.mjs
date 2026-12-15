@@ -284,6 +284,10 @@ export function retentionMedia({
             const state = catalog();
             assert(state.root === root, 'Wrong retention medium');
             verifyDirectory(state);
+            if (!state.mount) {
+                assert(!readdirSync(control).some(name => name.startsWith('interrupted-')),
+                    'Interrupted backup data awaits media reconciliation');
+            }
             if (state.mount) {
                 const quarantine = interruptedCaptures(state);
                 if (exists(quarantine)) {
