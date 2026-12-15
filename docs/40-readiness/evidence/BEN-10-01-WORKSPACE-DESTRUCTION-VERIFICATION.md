@@ -4,6 +4,33 @@
 
 记录申请、运营确认、锁定及原卷删除分阶段验证。分阶段证据按各自环境和输入保留，实际运行源码 SHA 在现存记录中未逐轮核实。
 
+## 2026-12-15 B 线双运营账号与异机副本
+
+**范围。** 用户指定 B 线服务器 Docker 与本机 Docker 联验。基线 `ae6d68e` 加本分支变更，recycle83 两个服务副本启用 `BENTO_DESTRUCTION_TWO_OPERATORS=true`，镜像 `sha256:e3e1fb0d928f76837a7c28f60ba77c0dc22fddd2956fc0c0cff0a43aced99662`，进程文件 SHA-256 `cc6d1fd91c031a91182bca5a47117907d46eb9768a0eabc95dff08695118144a`。源端工作器 SHA-256 `808ad64df4de97a9e63b557807374c2a6bbc210b56dac20fca8d6830b98a18f6`。本机 PostgreSQL 17.12 arm64、Node 24.19，容器网络 none。两侧独立清册与密钥。仅 B 线合成身份和 180 秒到期策略。
+
+**复跑。** 使用新合成成员和空卷，按下节准备源端定时器。禁网容器的 /dual 放置 recovery 模块、空 bento 业务库结构及准入配置。首次以 postgres 和 `BENTO_BACKUP_REPLICA=true` 执行 `node standing-backup.mjs init`。只将 public.pem 的文本和合成成员 ID 以 publicKey、member 两字段写入源端 authority/replica.json。运行[同步服务](../../../scripts/recovery/standing-relay.mjs)，指定 BENTO_BACKUP_SSH_HOST、BENTO_BACKUP_SOURCE_DIR、BENTO_BACKUP_CONTAINER 和独立 BENTO_BACKUP_SSH_CONFIG。仅中断该 SSH 配置，保留业务入口。第一次中断覆盖退出，重连核对归档摘要，第二次从 sealed 持续到到期后。两端分别运行 `node standing-backup.mjs drill <关闭操作 ID>`，本机保持副本环境变量。复跑须换新身份、关闭操作和归档，不能重置已有清册。
+
+**实测摘录（UTC）。** 工作区 `13f0711b-33b4-4794-b541-675915fd7645`，关闭操作 `bde5accf-4c81-42bc-9160-1bbbb57a5c5f`，销毁操作 `c975ec82-3ce1-4525-b5f4-733d7ed430d0`。
+
+- 浏览器经 OIDC 登录，目标和对照 DSH 均为 101。目标 PDF 10,674 字节，历史、附件和配置均命中本轮标记摘要前缀 `8d860cee2e13`。成员直接销毁 403。05:34:41 退出结果 retained、writeReleased=true。链路恢复后 05:34:57 copied，两侧 tar SHA-256 `22a5a8b51d42733dfe741bea3994a393a0a8352fd0a7688a4de112a2d0e04587`、平台备份 `0658e125606520a9d4c469b274ba8fb35e8fd80152abe7641f03f90129b610b5` 一致。
+- operator 确认后自行执行返回 409，仍为 retained。member7 执行成功。05:35:03 锁定，重开 401。05:35:25 自动回收 163,840 字节，在线删除、存储回收及容量均 confirmed，重放返回原操作。旧入口与重开均为 401。对照在线读回和独立 tar 解包的 SHA-256 均为 `70ae2620e8b87c38584188d7e884d9507e671df07e6f316b27a9e1a1d0d20ab2`。
+- 05:35:29 sealed，断开同步。到期前本机实际恢复一条绑定，重放销毁记录后 loginBlocked=true、eligibleVolumes=0、disposed=false。对照文件单独解包，仅验证读回能力。
+
+- 05:37:45.499 到期。05:37:47 业务返回 pending_confirmation。本机 05:37:49 disposed。源端 05:37:51、05:37:59、05:38:06 均报 Backup pending ENOENT。05:38:00 两端仅余 manifest.json 和 platform.dump，目标 tar 均已删除。恢复链路后 05:38:13 acknowledged，05:38:21 定时器记录 disposedArchives=1，05:38:22 业务返回 expired_disposed，backupDisposedAt=05:37:51.421Z。两端到期后独立演练均返回以下结果。临时执行账号已降回普通成员。
+
+```json
+{
+    "operation": "c975ec82-3ce1-4525-b5f4-733d7ed430d0",
+    "disposed": true,
+    "loginBlocked": true,
+    "restoredBindings": 1,
+    "eligibleVolumes": 0,
+    "archive": "e8a20bad-f848-11f1-afde-5691e3330502"
+}
+```
+
+**边界。** B 线实测通过。断开的是备份链路，源端业务继续运行。同步服务限定小型合成归档（tar ≤ 16 MiB）。同一验收人员操作两个独立账号。P03 仍需生产存储池计量、组织内两位授权人员及真实保留周期和灾备环境的恢复证据。
+
 ## 2026-12-15 B 线常驻备份到期与恢复隔离
 
 **原因。** 原常驻数据库的 workspace_destruction_backup 为零行。销毁工作器只确认在线删除和容量，常驻环境没有运行受控备份登记与处置对账，业务查询因缺少介质证据保持 pending_confirmation。原有两次操作对应的 Workspace 早于本轮清册登记，均不补录、不推定已处置。

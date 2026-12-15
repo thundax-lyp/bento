@@ -179,6 +179,7 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
  WHERE w.workspace_id = $1 AND d.confirmation_id = $2 AND d.expires_at > clock_timestamp()
  AND r.workspace_id = w.workspace_id AND r.applicant_id = w.member_id
  AND d.scope = $6 AND d.backup_policy = $7
+ AND (NOT $8::boolean OR (d.actor_id <> $3 AND d.actor_id <> w.member_id AND $3 <> w.member_id))
  AND w.binding_mismatch_at IS NULL
  AND (w.member_id, w.allocation_key, w.template, w.instance, w.version, w.volume)
    = (d.member_id, d.allocation_key, d.template, d.instance, d.binding_version, d.volume)
@@ -192,7 +193,7 @@ func (s Service) acceptDestruction(ctx context.Context, actor auth.Session, work
  )
  SELECT accepted.operation_id, eligible.operation_id, workspace_id, member_id, allocation_key,
  template, instance, version, volume FROM accepted CROSS JOIN eligible`, lockedID, input.ConfirmationID,
-		actor.MemberID, key, input.Reason, destructionOnlineScope, destructionBackupPolicy).
+		actor.MemberID, key, input.Reason, destructionOnlineScope, destructionBackupPolicy, s.TwoOperators).
 		Scan(&result.ID, &stopped.OperationID, &stopped.WorkspaceID, &stopped.MemberID, &stopped.Key,
 			&stopped.Template, &stopped.Instance, &stopped.BindingVersion, &stopped.Volume)
 	if missing(err) {

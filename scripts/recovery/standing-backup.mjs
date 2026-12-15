@@ -1,4 +1,7 @@
 // Dedicated B acceptance storage only. Never publish a restored database or mount an archived volume.
+import { generateKeyPairSync, sign as signReceipt } from 'node:crypto';
+import { existsSync, renameSync } from 'node:fs';
+import { receiptBody, verifyReceipt } from './replica-receipt.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -8,13 +11,14 @@ import { retentionMedia } from './retention.mjs';
 import { replayStanding, replayRecord } from './destruction-replay.mjs';
 
 process.umask(0o077);
-const worker = 'bento-l3-standing-1001';
+const local = process.env.BENTO_BACKUP_REPLICA === 'true';
+const worker = local ? 'bento-b-offline-replica' : 'bento-l3-standing-1001';
 const root = join(process.cwd(), 'archives');
 const evidence = join(process.cwd(), 'authority');
 const keyPath = join(evidence, 'key');
 const [action, argument] = process.argv.slice(2);
-const run = (args, options = {}) => execFileSync('docker', args, { encoding: 'utf8', ...options })?.trim();
-const db = (...args) => ['exec', '-i', worker + '-db', ...args];
+const run = (args, options = {}) => execFileSync(local ? args[0] : 'docker', local ? args.slice(1) : args, { encoding: 'utf8', ...options })?.trim();
+const db = (...args) => local ? args : ['exec', '-i', worker + '-db', ...args];
 const postgres = (database, input) => run(db('psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', database), { input });
 const query = sql => postgres('bento', sql);
 const literal = value => "'" + String(value).replaceAll("'", "''") + "'";
@@ -25,6 +29,11 @@ if (action === 'init') {
     mkdirSync(evidence);
     writeFileSync(keyPath, randomBytes(32), { flag: 'wx' });
     query('CREATE SCHEMA IF NOT EXISTS bento_recovery');
+    if (local) {
+        const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+        writeFileSync(join(evidence, 'private.pem'), privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx' });
+        writeFileSync(join(evidence, 'public.pem'), publicKey.export({ type: 'spki', format: 'pem' }), { flag: 'wx' });
+    }
 }
 const key = readFileSync(keyPath);
 assert.equal(key.length, 32);
@@ -41,7 +50,10 @@ async function hashFile(path) {
     return hash.digest('hex');
 }
 const replayDestruction = (row, records) => replayStanding(row, records, rows);
+const peerPath = name => join(evidence, 'receipt-' + name + '.json');
 const media = retentionMedia({
+    replicaDisposal: (peer, binding, operation, now) =>
+        verifyReceipt(peer, binding, operation, readSigned(peerPath(binding.version)), now),
     worker, evidence, key, sign, readSigned, writeSigned, hashFile, assert, literal, postgres,
     sourceDb: 'bento', hasDatabase: () => false, authority, replayDestruction,
     verifyAuthority: manifest => assert.equal(manifest.authority, authority()),
@@ -82,7 +94,10 @@ async function capture(row, seconds) {
         assert.deepEqual(rows(eligible + ' AND c.operation_id=' + literal(row.close_id)), [row]);
         assert.equal(handleFor(row), handle);
         const archive = { row, identity: { handle }, bytes: statSync(path).size, sha256: await hashFile(path) };
-        writeSigned(join(directory, 'manifest.json'), {
+        const peerFile = join(evidence, 'replica.json');
+        const config = existsSync(peerFile) ? JSON.parse(readFileSync(peerFile)) : undefined;
+        const peer = config?.member === row.member_id ? { source: authority(), publicKey: config.publicKey } : undefined;
+        writeSigned(join(directory, 'manifest.json'), { peer,
             worker, schema: 'public', authority: authority(), start, database: await hashFile(dump), archives: [archive],
         });
     }, row.workspace_id);
@@ -174,6 +189,131 @@ async function drill(name) {
 }
 
 if (action === 'init') media.init(root);
-else if (action === 'tick') await tick(Number(argument));
+else if (action === 'tick' && !local) await tick(Number(argument));
+else if (action === 'replica' && local) await replica(argument);
+else if (action === 'exchange' && !local) await exchange(argument);
 else if (action === 'drill') await drill(argument);
 else throw new Error('Expected init, tick <seconds> or drill <version>');
+
+// Only the authenticated B host link exchanges scoped synthetic archives. No database keys leave either machine.
+async function exchange(name) {
+    const state = await media.recoverStanding(root);
+    if (name === 'list') {
+        console.log(JSON.stringify(Object.keys(state.versions).filter(v => {
+            const manifest = readSigned(join(root, v, 'manifest.json'));
+            return manifest.peer && !existsSync(peerPath(v));
+        })));
+        return;
+    }
+    assert.match(name, /^[a-f0-9-]{36}$/);
+    const dir = join(root, name);
+    const m = readSigned(join(dir, 'manifest.json'));
+    assert(m.peer && m.peer.source === authority());
+    const missing = await media.verifyRestore(dir, m);
+    const [{ row, identity, sha256 }] = m.archives;
+    const until = state.versions[name].retainUntil;
+    const records = rows(`SELECT jsonb_build_object('operation',d,'confirmation',c,'request',r)
+        FROM workspace_destruction_operation d JOIN workspace_destruction_confirmation c USING(confirmation_id)
+        JOIN workspace_destruction_request r USING(request_id)
+        WHERE d.workspace_id=${literal(row.workspace_id)} AND d.online_deleted_at IS NOT NULL`)[0];
+    const request = JSON.parse(readFileSync(0, 'utf8'));
+    if (request.receipt) {
+        assert.equal(missing.get(identity.handle)?.operation, records?.operation.operation_id);
+        const binding = missing.get(identity.handle).binding;
+        verifyReceipt(m.peer, binding, records.operation.operation_id, request.receipt,
+            new Date(query('SELECT clock_timestamp()')).toISOString());
+        const path = peerPath(name);
+        if (!existsSync(path)) {
+            const tmp = path + '.' + randomUUID();
+            writeSigned(tmp, request.receipt);
+            renameSync(tmp, path);
+        }
+        console.log(JSON.stringify({ acknowledged: name }));
+        return;
+    }
+    if (records) replayDestruction(row, records);
+    const packet = { m, until, records };
+    if (!request.present && missing.size === 0) {
+        const tar = join(dir, identity.handle + '.tar');
+        assert(statSync(tar).size <= 16 * 1024 ** 2, 'Dedicated B replica supports small archives only');
+        assert.equal(await hashFile(tar), sha256);
+        packet.tar = readFileSync(tar).toString('base64');
+        packet.dump = readFileSync(join(dir, 'platform.dump')).toString('base64');
+    }
+    console.log(JSON.stringify(packet));
+}
+
+async function replica(name) {
+    if (name === 'list') {
+        const state = await media.recoverStanding(root);
+        console.log(JSON.stringify(Object.keys(state.versions)));
+        return;
+    }
+    assert.match(name, /^[a-f0-9-]{36}$/);
+    const packet = JSON.parse(readFileSync(0, 'utf8'));
+    const directory = join(root, name);
+    const state = await media.recoverStanding(root);
+    if (!packet.m && !state.versions[name]) {
+        console.log(JSON.stringify({ present: false }));
+        return;
+    }
+    if (packet.m) {
+        const { m, until, tar, dump } = packet;
+        assert.equal(m.peer.publicKey, readFileSync(join(evidence, 'public.pem'), 'utf8'));
+        assert.equal(m.peer.source, m.authority);
+        assert.equal(m.archives.length, 1);
+        const [{ row, identity, sha256, bytes }] = m.archives;
+        assert.equal(row.close_id, name);
+        assert.match(identity.handle, /^[a-f0-9-]{36}$/);
+        const duration = (Date.parse(until) - Date.parse(m.start.time)) / 1000;
+        assert.equal(duration, 180);
+        const { peer, ...manifest } = m;
+        const scoped = { ...manifest, worker, authority: authority(), origin: peer.source };
+        if (!state.versions[name]) {
+            const blob = Buffer.from(tar, 'base64');
+            const schema = Buffer.from(dump, 'base64');
+            assert.equal(blob.length, bytes);
+            assert.equal(createHash('sha256').update(blob).digest('hex'), sha256);
+            assert.equal(createHash('sha256').update(schema).digest('hex'), m.database);
+            assert(Date.now() < Date.parse(until), 'Do not import an expired copy');
+            await media.capture(directory, duration, async () => {
+                writeFileSync(join(directory, 'platform.dump'), schema, { flag: 'wx' });
+                writeFileSync(join(directory, identity.handle + '.tar'), blob, { flag: 'wx' });
+                writeSigned(join(directory, 'manifest.json'), scoped);
+            }, row.workspace_id);
+        }
+        assert.equal(sign(readSigned(join(directory, 'manifest.json'))), sign(scoped));
+        if (packet.records) {
+            const r = packet.records;
+            assert.equal(r.confirmation.confirmation_id, r.operation.confirmation_id);
+            assert.notEqual(r.confirmation.actor_id, r.operation.actor_id);
+            const existing = query('SELECT operation_id FROM workspace_destruction_operation WHERE workspace_id=' + literal(row.workspace_id));
+            if (existing) assert.equal(existing, r.operation.operation_id);
+            else {
+                const { close_id, ...binding } = row;
+                query('BEGIN;\n' + replayRecord('default_workspace', binding) + '\n' +
+                    replayDestruction(row, r).join('\n') + '\nCOMMIT;');
+            }
+        }
+    }
+    const manifest = readSigned(join(directory, 'manifest.json'));
+    const [{ row, identity }] = manifest.archives;
+    const operation = query('SELECT operation_id FROM workspace_destruction_operation WHERE workspace_id=' + literal(row.workspace_id));
+    if (operation && query(`SELECT NOT EXISTS(SELECT FROM workspace_destruction_backup WHERE operation_id=${literal(operation)}
+        AND (disposed_at IS NOT NULL OR next_due>clock_timestamp()))`) === 't') {
+        const print = console.log;
+        try {
+            console.log = console.error;
+            await media.reconcile(root, operation);
+        } finally { console.log = print; }
+    }
+    const disposed = (await media.verifyRestore(directory, manifest)).get(identity.handle);
+    const result = { present: true, operation };
+    if (disposed) {
+        assert.equal(disposed.operation, operation);
+        const body = receiptBody(manifest.origin, disposed.binding, operation, disposed.disposedAt);
+        result.receipt = { disposedAt: disposed.disposedAt, signature: signReceipt(null, Buffer.from(body),
+            readFileSync(join(evidence, 'private.pem'))).toString('base64') };
+    }
+    console.log(JSON.stringify(result));
+}

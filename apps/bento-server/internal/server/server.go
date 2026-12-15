@@ -66,6 +66,7 @@ func Run() error {
 			}
 		}
 		if cfg.Destruction != nil {
+			spaces.TwoOperators = cfg.Destruction.TwoOperators
 			deleter := provider
 			deleter.Kubeconfig, deleter.Context = cfg.Destruction.Kubeconfig, cfg.Destruction.Context
 			spaces.Destroyer = environment.KubernetesDestroyer{

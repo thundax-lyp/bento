@@ -100,6 +100,7 @@ var yamlConfigFields = map[string]map[string]string{
 	},
 	"destruction": {
 		"evidence_namespace": "BENTO_DESTRUCTION_EVIDENCE_NAMESPACE",
+		"two_operators":      "BENTO_DESTRUCTION_TWO_OPERATORS",
 		"kubeconfig":         "BENTO_DESTRUCTION_KUBECONFIG",
 		"kube_context":       "BENTO_DESTRUCTION_KUBE_CONTEXT",
 		"confirmation_ttl":   "BENTO_DESTRUCTION_CONFIRMATION_TTL",
