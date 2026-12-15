@@ -208,15 +208,20 @@ async function rejectNeighbor(alice, bob, bobRead) {
         ["/api/" + readMethod, read],
         [uploadPath("neighbor-upload.pdf"), pdfPost(pdfFixture("neighbor"))],
     ];
+    const requestIds = new Set();
     for (const [path, options] of requests) {
         for (const credential of [undefined, cookies]) {
             const denied = await rawHTTPS(bob.origin, path, { ...options, cookies: credential });
             assert.equal(denied.status, 401);
             assert.equal(denied.body.length, 0, "Gateway denial disclosed a response body");
-            // Gateway emits only standard HTTP framing headers for this denial.
+            // The Gateway contract requires a fresh audit ID even on rejected requests.
+            const id = denied.headers["x-bento-request-id"];
+            assert.match(id, /^[A-Z2-7]{26}$/);
+            assert.ok(!requestIds.has(id), "Gateway reused an audit ID");
+            requestIds.add(id);
             assert.ok(Object.keys(denied.headers).every(name =>
-                ["date", "content-length", "connection", "keep-alive"].includes(name)),
-            "Gateway denial exposed a non-framing response header");
+                ["date", "content-length", "connection", "keep-alive", "x-bento-request-id"].includes(name)),
+            "Gateway denial exposed an unexpected response header");
         }
     }
     const local = await rawHTTPS(alice.origin, lookup(bob.source.name), { cookies });
