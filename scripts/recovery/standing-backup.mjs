@@ -321,7 +321,8 @@ async function replica(name) {
     const manifest = readSigned(join(directory, 'manifest.json'));
     const [{ row, identity }] = manifest.archives;
     const operation = query('SELECT operation_id FROM workspace_destruction_operation WHERE workspace_id=' + literal(row.workspace_id));
-    if (operation && query(`SELECT NOT EXISTS(SELECT FROM workspace_destruction_backup WHERE operation_id=${literal(operation)}
+    // A sibling archive may still need its reopen proof. Never block the next exchange on it.
+    if (!packet.probe && operation && query(`SELECT NOT EXISTS(SELECT FROM workspace_destruction_backup WHERE operation_id=${literal(operation)}
         AND (disposed_at IS NOT NULL OR next_due>clock_timestamp()))`) === 't') {
         const print = console.log;
         try {

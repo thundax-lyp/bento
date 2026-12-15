@@ -39,9 +39,16 @@ async function cycle() {
     let ok = reachable;
     for (const name of versions) {
         try {
-            let state = local(name, {});
+            let state = local(name, { probe: reachable });
             if (reachable) {
-                const packet = exchange(name, state);
+                let packet;
+                try {
+                    packet = exchange(name, state);
+                } catch (error) {
+                    // The source may disappear after listing. Continue independent local expiry.
+                    local(name, {});
+                    throw error;
+                }
                 if (packet.acknowledged) {
                     assert.equal(packet.acknowledged, name);
                     console.log(now(), name, 'acknowledged');
