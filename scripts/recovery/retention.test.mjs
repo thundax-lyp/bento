@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -33,6 +33,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     let clockReads = 0;
     let failAfterUnlink = false;
     let projection;
+    let destroyed = row.workspace_id;
     const postgres = (db, sql) => {
         if (sql.includes('INSERT INTO bento_recovery.retention_anchor')) {
             anchor = sql.match(/VALUES \('([^']+)', '([^']+)'\)/).slice(1);
@@ -44,7 +45,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
         } else if (sql.includes('jsonb_agg(workspace_id)')) {
             return '[]';
         } else if (sql.includes('SELECT jsonb_build_object')) {
-            return JSON.stringify({ operation: { workspace_id: row.workspace_id } });
+            return JSON.stringify({ operation: { workspace_id: destroyed } });
         } else if (sql.includes('clock_timestamp')) {
             if (failAfterUnlink && ++clockReads === 2) throw new Error('database disconnected after unlink');
             return now;
@@ -78,6 +79,19 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
         });
         return join(directory, handle + '.tar');
     };
+    const retry = join(root, 'expired');
+    await assert.rejects(media.capture(retry, 1, () => {
+        writeFileSync(join(retry, 'platform.dump'), 'partial', { mode: 0o600 });
+        throw new Error('interrupted dump');
+    }, handle), /interrupted dump/);
+    const recovered = await media.recoverStanding(root);
+    assert.equal(Object.hasOwn(recovered.versions, 'expired'), false);
+    const partial = readdirSync(join(evidence, 'worker-c-retention')).find(name => name.startsWith('partial-' + handle));
+    assert.equal(readFileSync(join(evidence, 'worker-c-retention', partial, 'platform.dump'), 'utf8'), 'partial');
+    assert.deepEqual(recovered.interrupted[handle], [partial]);
+    destroyed = handle;
+    await assert.rejects(media.reconcile(root, 'operation'), /Interrupted Workspace archive/);
+    destroyed = row.workspace_id;
     const expired = await capture('expired', 1);
     const retained = await capture('retained', 60);
     const expiredDirectory = join(root, 'expired');
@@ -115,4 +129,23 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     unlinkSync(retained);
     await assert.rejects(media.reconcile(root, 'operation'), /Archive is missing/);
     assert.equal(projection, undefined);
+});
+
+test('historical backup requires a successful reopen of the same binding and original volume', async () => {
+    const { replayStanding } = await import('./destruction-replay.mjs');
+    const row = { workspace_id: 'w', member_id: 'm', instance: 'old', version: 'v1', volume: 'pv',
+        allocation_key: 'key', template: 'dsh', close_id: 'aabbccdd-aaaa-bbbb-cccc-001122334455' };
+    const records = {
+        operation: { workspace_id: 'w', online_deleted_at: '2026-12-15', operation_id: 'op' },
+        confirmation: { ...row, instance: 'new', binding_version: 'v2', request_id: 'req' },
+        request: { workspace_id: 'w', request_id: 'req' },
+    };
+    const final = { instance: 'new', version: 'v2' };
+    assert.throws(() => replayStanding(row, records, () => []), /Missing trusted reopen/);
+    assert.throws(() => replayStanding(row, records, () => [final, final]), /Missing trusted reopen/);
+    assert.throws(() => replayStanding(row, records, () => [row]), /original binding/);
+    for (const field of ['workspace_id', 'member_id', 'volume', 'template', 'allocation_key']) {
+        assert.throws(() => replayStanding({ ...row, [field]: 'other' }, records, () => [final]), /original binding/);
+    }
+    assert.equal(replayStanding(row, records, () => [final]).length, 3);
 });
