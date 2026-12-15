@@ -8,7 +8,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, statSync, createReadStream, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { retentionMedia } from './retention.mjs';
-import { replayStanding, replayRecord } from './destruction-replay.mjs';
+import { replayStanding, replayRecord, replayReplica } from './destruction-replay.mjs';
 
 process.umask(0o077);
 const local = process.env.BENTO_BACKUP_REPLICA === 'true';
@@ -49,7 +49,15 @@ async function hashFile(path) {
     for await (const chunk of createReadStream(path)) hash.update(chunk);
     return hash.digest('hex');
 }
-const replayDestruction = (row, records) => replayStanding(row, records, rows);
+function proofPath(row) {
+    assert.match(row.close_id, /^[a-f0-9-]{36}$/);
+    return join(evidence, 'reopen-' + row.close_id + '.json');
+}
+function replayDestruction(row, records) {
+    if (!local) return replayStanding(row, records, rows);
+    const path = proofPath(row);
+    return replayReplica(row, records, existsSync(path) ? readSigned(path) : undefined);
+}
 const peerPath = name => join(evidence, 'receipt-' + name + '.json');
 const media = retentionMedia({
     replicaDisposal: (peer, binding, operation, now) =>
@@ -231,8 +239,12 @@ async function exchange(name) {
         console.log(JSON.stringify({ acknowledged: name }));
         return;
     }
-    if (records) replayDestruction(row, records);
     const packet = { m, until, records };
+    if (records) replayStanding(row, records, sql => {
+        const selected = rows(sql);
+        packet.reopen = selected[0];
+        return selected;
+    });
     if (!request.present && missing.size === 0) {
         const tar = join(dir, identity.handle + '.tar');
         assert(statSync(tar).size <= 16 * 1024 ** 2, 'Dedicated B replica supports small archives only');
@@ -287,12 +299,22 @@ async function replica(name) {
             const r = packet.records;
             assert.equal(r.confirmation.confirmation_id, r.operation.confirmation_id);
             assert.notEqual(r.confirmation.actor_id, r.operation.actor_id);
+            const replay = replayReplica(row, r, packet.reopen);
+            if (packet.reopen) {
+                const path = proofPath(row);
+                if (!existsSync(path)) {
+                    const tmp = path + '.' + randomUUID();
+                    writeSigned(tmp, packet.reopen);
+                    renameSync(tmp, path);
+                }
+                assert.deepEqual(readSigned(path), packet.reopen);
+            }
             const existing = query('SELECT operation_id FROM workspace_destruction_operation WHERE workspace_id=' + literal(row.workspace_id));
             if (existing) assert.equal(existing, r.operation.operation_id);
             else {
                 const { close_id, ...binding } = row;
                 query('BEGIN;\n' + replayRecord('default_workspace', binding) + '\n' +
-                    replayDestruction(row, r).join('\n') + '\nCOMMIT;');
+                    replay.join('\n') + '\nCOMMIT;');
             }
         }
     }

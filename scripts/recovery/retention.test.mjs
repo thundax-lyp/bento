@@ -133,7 +133,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
 });
 
 test('historical backup requires a successful reopen of the same binding and original volume', async () => {
-    const { replayStanding } = await import('./destruction-replay.mjs');
+    const { replayStanding, replayReplica } = await import('./destruction-replay.mjs');
     const row = { workspace_id: 'w', member_id: 'm', instance: 'old', version: 'v1', volume: 'pv',
         allocation_key: 'key', template: 'dsh', close_id: 'aabbccdd-aaaa-bbbb-cccc-001122334455' };
     const records = {
@@ -149,6 +149,15 @@ test('historical backup requires a successful reopen of the same binding and ori
         assert.throws(() => replayStanding({ ...row, [field]: 'other' }, records, () => [final]), /original binding/);
     }
     assert.equal(replayStanding(row, records, () => [final]).length, 3);
+    records.operation.accepted_at = '2026-12-14';
+    const proof = { ...final, status: 'succeeded', close: row.close_id, previousInstance: 'old',
+        previousVersion: 'v1', workspace: 'w', member: 'm', volume: 'pv', operation: 'op',
+        released: '2026-12-11', reopened: '2026-12-12', resumed: '2026-12-13' };
+    assert.equal(replayReplica(row, records, proof).length, 3);
+    assert.throws(() => replayReplica(row, records));
+    for (const key of Object.keys(proof)) {
+        assert.throws(() => replayReplica(row, records, { ...proof, [key]: 'other' }));
+    }
 });
 
 test('replica disposal requires a timely signature for the exact source, operation and archive', () => {
