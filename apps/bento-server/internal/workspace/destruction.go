@@ -89,7 +89,7 @@ func readDestruction(ctx context.Context, db operationReader, id string) (destru
 	var capacityBytes sql.NullInt64
 	var capacityObservedAt, backupRetainUntil, backupDisposedAt sql.NullTime
 	err := db.QueryRowContext(ctx, `SELECT o.operation_id, o.online_deleted_at IS NOT NULL, o.storage_receipt IS NOT NULL,
- o.capacity_receipt->>'Basis', (o.capacity_receipt->>'LogicalBytes')::bigint,
+ o.capacity_receipt->>'Basis', COALESCE(o.capacity_receipt->>'PhysicalBytes',o.capacity_receipt->>'LogicalBytes')::bigint,
  (o.capacity_receipt->>'ObservedAt')::timestamptz,
  COALESCE(`+destructionWriteReleased+`, false),
  CASE WHEN b.next_due > statement_timestamp() THEN b.retain_until END, b.disposed_at

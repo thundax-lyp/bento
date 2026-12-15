@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
@@ -23,6 +24,20 @@ func main() {
 	namespace := os.Getenv("BENTO_DESTRUCTION_EVIDENCE_NAMESPACE")
 	if namespace == "" {
 		log.Fatal("BENTO_DESTRUCTION_EVIDENCE_NAMESPACE is required")
+	}
+	if image := os.Getenv("BENTO_HOSTPATH_IMAGE"); image != "" {
+		if namespace == observer.Namespace || observer.Namespace == "" {
+			log.Fatal("separate evidence namespace required")
+		}
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), timeouts.Get(config.DestructionExecute))
+			err := observer.ObserveHostPathMeters(ctx, namespace, image)
+			cancel()
+			if err != nil {
+				log.Print(err)
+			}
+			time.Sleep(time.Second)
+		}
 	}
 	var request environment.DestructionObservation
 	input := json.NewDecoder(io.LimitReader(os.Stdin, 16<<10))

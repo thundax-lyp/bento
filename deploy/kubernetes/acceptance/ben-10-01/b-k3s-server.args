@@ -1,0 +1,4 @@
+server
+--disable=traefik,servicelb,metrics-server,local-storage,coredns
+--disable-network-policy
+--snapshotter=overlayfs
