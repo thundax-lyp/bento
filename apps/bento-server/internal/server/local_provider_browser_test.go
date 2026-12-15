@@ -78,6 +78,13 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
 			Template: os.Getenv("BENTO_SANDBOX_TEMPLATE"), AppDomain: "env.test", Port: 3000,
 		},
 	}
+	quota := os.Getenv("BENTO_TEST_PROVIDER_QUOTA") == "1"
+	if quota {
+		if os.Getenv("BENTO_TEST_PROVIDER_REVOKE") != "1" {
+			t.Fatal("quota test needs both Gateway handlers")
+		}
+		cfg.ConnectionLimit = 6
+	}
 	provider := &localProviderWithLostRelease{LocalBridge: environment.NewLocalBridge(socket)}
 	spaces := &workspace.Service{DB: db, Template: cfg.Kubernetes.Template, Provider: provider}
 	portal.Config.Handler, err = serverHandler(ctx, cfg, spaces)
@@ -109,6 +116,15 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
 			// and reopen while the workspace is still active.
 			if r.Method == "POST" && r.URL.Path == "/api/v1/ops/members/local-provider-alice/exit" {
 				checkLocalReopen(ctx, t, db)
+				if quota {
+					var n, owners int
+					err := db.QueryRowContext(ctx, "SELECT count(*), count(DISTINCT owner_id) FROM gateway_connection_slot WHERE member_id = 'local-provider-alice'").Scan(&n, &owners)
+					if err != nil || n != 6 || owners != 2 {
+						t.Errorf("connection slots=%d gateway owners=%d err=%v", n, owners, err)
+					} else {
+						t.Logf("connection slots=%d gateway owners=%d", n, owners)
+					}
+				}
 				checked.Store(true)
 			}
 			primary.ServeHTTP(w, r)

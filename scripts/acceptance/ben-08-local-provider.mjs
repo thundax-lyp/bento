@@ -575,6 +575,40 @@ try {
                 ),
             ),
         );
+        if (process.env.BENTO_TEST_PROVIDER_QUOTA === "1") {
+            stage = "member connection quota";
+            const rejection = await alice.evaluate(async () => {
+                window.extraConnections = [];
+                for (let i = 0; i < 7; i++) {
+                    const result = await new Promise((resolve) => {
+                        const ws = new WebSocket(
+                            "wss://" + location.host + "/api/remote.mux",
+                        );
+                        ws.onopen = () => {
+                            window.extraConnections.push(ws);
+                            resolve("open");
+                        };
+                        ws.onerror = () => resolve("denied");
+                        setTimeout(() => resolve("timeout"), 10000);
+                    });
+                    if (result === "timeout") throw new Error("quota timeout");
+                    if (result === "denied") break;
+                }
+                const response = await fetch("/", {
+                    headers: { Accept: "text/event-stream" },
+                    signal: AbortSignal.timeout(10000),
+                });
+                return {
+                    status: response.status,
+                    code: (await response.json()).error,
+                };
+            });
+            assert.deepEqual(rejection, {
+                status: 429,
+                code: "member_connection_limit",
+            });
+            console.log(JSON.stringify(rejection));
+        }
         stage = "operator exit";
         const receipt = await operator.evaluate(async () => {
             const response = await fetch(

@@ -87,3 +87,5 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 设置 `BENTO_TEST_TRANSFER=1` 后，单文件上限为 100 MiB，Workspace 导入限额为 200 MiB。浏览器依次生成 1、10、100 MiB 带 PDF 签名的随机字节，通过上传接口写入，再从 DSH 会话读取并比较 SHA-256。每档校验后按版本删除，另留原小文件验证持久化。这是单次功能测量，不包含 100 MiB 文件的归档恢复。未设置时沿用小文件开发限额。
 
 服务器独立 Embed 复验另设 `BENTO_TEST_EMBED_SHORT_DNS=1`，仅为测试沙盒中的 DSH 设置 `RES_OPTIONS="attempts:1 timeout:1"`。该配置降低解析重试预算，可能提前报告解析失败，未修改宿主机解析器。默认不启用。
+
+连接限额专项同时设置 `BENTO_TEST_PROVIDER_REVOKE=1` 和 `BENTO_TEST_PROVIDER_QUOTA=1`。同一成员分别登录两个代理，在原生连接基础上继续建立 WebSocket 直到受限，使用声明事件流的请求核对 429 与 `member_connection_limit`。退出前核对数据库中该成员有 6 个名额且属于两个代理，再验证两条活动连接断开与拒绝重连。该专项目标不包含 20 个并发环境的吞吐。
