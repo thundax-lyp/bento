@@ -1,0 +1,19 @@
+[Unit]
+Description=Bento HostPath physical allocation observer
+After=network-online.target
+
+[Service]
+User=bento-hostpath-meter
+EnvironmentFile=/etc/bento/hostpath-meter.env
+ExecStart=/usr/local/bin/hostpath-destruction
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+UMask=0077
+CacheDirectory=bento-hostpath-meter
+Environment=HOME=/var/cache/bento-hostpath-meter
+
+[Install]
+WantedBy=multi-user.target

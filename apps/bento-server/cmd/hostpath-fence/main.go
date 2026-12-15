@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
@@ -23,6 +24,20 @@ func main() {
 	namespace := os.Getenv("BENTO_FENCE_EVIDENCE_NAMESPACE")
 	if namespace == "" {
 		log.Fatal("BENTO_FENCE_EVIDENCE_NAMESPACE is required")
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--watch" {
+		if namespace == observer.Namespace || observer.Namespace == "" {
+			log.Fatal("separate evidence namespace required")
+		}
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), timeouts.Get(config.FenceObserver))
+			err := observer.ObserveHostPathStops(ctx, namespace)
+			cancel()
+			if err != nil {
+				log.Print(err)
+			}
+			time.Sleep(time.Second)
+		}
 	}
 	var stopped environment.StopTarget
 	input := json.NewDecoder(io.LimitReader(os.Stdin, 16<<10))

@@ -54,6 +54,7 @@ type FenceProbe func(context.Context, FenceTarget) (FenceEvidence, error)
 type stopCheckpoint struct {
 	Operation, Instance, Node, NodeUID, Driver, VolumeHandle string
 	RequestedAt                                              time.Time
+	HostPathTarget                                           *StopTarget `json:",omitempty"`
 	LonghornTarget                                           *StopTarget `json:",omitempty"`
 }
 
@@ -97,6 +98,7 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 		return StopPending, err
 	}
 	if checkpoint.Operation != target.OperationID || checkpoint.Instance != target.Instance ||
+		(checkpoint.HostPathTarget != nil && *checkpoint.HostPathTarget != target) ||
 		(checkpoint.LonghornTarget != nil && *checkpoint.LonghornTarget != target) ||
 		checkpoint.Driver != pv.Spec.CSI.Driver || checkpoint.VolumeHandle != pv.Spec.CSI.VolumeHandle ||
 		checkpoint.Node == "" || checkpoint.NodeUID == "" || checkpoint.RequestedAt.IsZero() {
@@ -215,6 +217,9 @@ func (k Kubernetes) suspend(ctx context.Context, target StopTarget, claim, name 
 	checkpointState := stopCheckpoint{
 		Operation: target.OperationID, Instance: target.Instance, Node: pod.Spec.NodeName, NodeUID: node.Metadata.UID,
 		Driver: pv.Spec.CSI.Driver, VolumeHandle: pv.Spec.CSI.VolumeHandle, RequestedAt: time.Now().UTC(),
+	}
+	if k.WatchHostPathFence && checkpointState.Driver == hostPathDriver {
+		checkpointState.HostPathTarget = &target
 	}
 	if checkpointState.Driver == longhornDriver {
 		checkpointState.LonghornTarget = &target

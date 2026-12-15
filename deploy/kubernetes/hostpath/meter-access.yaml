@@ -1,0 +1,102 @@
+# Apply after destruction/access.yaml on an isolated HostPath cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bento-hostpath-meter
+  namespace: bento-destruction-evidence
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bento-hostpath-meter
+  namespace: bento-destruction-evidence
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bento-hostpath-meter
+  namespace: bento-destruction-evidence
+subjects:
+  - kind: ServiceAccount
+    name: bento-hostpath-meter
+    namespace: bento-destruction-evidence
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bento-hostpath-meter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bento-hostpath-meter
+  namespace: bento-sandbox
+rules:
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bento-hostpath-meter
+  namespace: bento-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: bento-hostpath-meter
+    namespace: bento-destruction-evidence
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bento-hostpath-meter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bento-hostpath-meter
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log]
+    resourceNames: [csi-hostpathplugin-0]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bento-hostpath-meter
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: bento-hostpath-meter
+    namespace: bento-destruction-evidence
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bento-hostpath-meter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bento-hostpath-meter
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bento-hostpath-meter
+subjects:
+  - kind: ServiceAccount
+    name: bento-hostpath-meter
+    namespace: bento-destruction-evidence
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bento-hostpath-meter

@@ -74,3 +74,66 @@ node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_BEN0905_BROWSER_CO
 ## 历史验收记录
 
 2026-12-10，BEN-09-05 增加运营显式恢复入口。隔离 PostgreSQL 和签名测试 OIDC 的 HTTPS 回归覆盖原退出操作重投、身份错配和越权拦截、保留期和写入权限制、销毁锁、空 Workspace 首次分配，以及恢复后的旧会话和票据失效。本线隔离 K3s 联验读回原 PVC/PV 的文件，并确认在线销毁后的空卷及原处置审计。P03 核准部署完整链路待验。
+
+## 2026-12-15 C 线隔离回归
+
+BEN-09-05 的退出重投、保留期重开、销毁锁定与首次分配状态回归通过。P03 仍受阻。C 线常驻测试底座已更新，仍缺生产组织 OIDC、部署与运营恢复策略核准依据。
+
+Bento `87036c69840be5b92a782b84a69cb2b4bf7ab8de`，Go 1.25.3，独占 PostgreSQL 17.12，UTC，私有 Unix socket。Go 测试进程使用 HTTPS 测试服务、合成身份提供方和环境替身。本地回归与下述部署分开执行。首轮 Server 测试通过，Workspace 测试为键值连接串追加 schema 参数后无法连接。改用新库，将 `BENTO_AUTH_TEST_DATABASE_URL` 与 `BENTO_WORKSPACE_TEST_DATABASE_URL` 均设为该库的 PostgreSQL URL 后重跑。
+
+```sh
+go -C apps/bento-server test -p 1 -race -count=1 -v ./internal/server ./internal/workspace -run '^(TestAdmissionHTTP|TestExit.*|TestReopenReservesAndPublishesOriginalVolume|TestDestructionRequestHTTP)$'
+```
+
+- [退出测试](../../../apps/bento-server/internal/workspace/exit_test.go)同键重投返回 202，Location 保持原操作。未注入真实网络丢包。
+- [准入测试](../../../apps/bento-server/internal/server/admission_test.go)中，恢复后旧会话返回 401。写入权未确认及预置过期一秒时打开均返回 409。预置匹配释放及剩余一小时后，两次打开均返回 202，响应一致，重开记录关联原关停操作。
+- 销毁待确认时重新登录仍显示 `destruction_locked`，打开返回 409，未新增分配。模拟确认后查询显示 `uninitialized`，查询未分配，旧入口返回 404，首次打开返回 202。
+
+两包均通过，无跳过。未实测组织审批、实际保留窗口、真实写入权回收、原卷文件摘要及新卷空目录。正式复跑沿用上文双集群步骤，并按 BEN-P03 核准保留和备份范围，演练恢复后核对归属、文件完整性及销毁记录。C 线受控运行 `bento-c-ben0905-87036c6` 中的 `attempt1.log`、`run.log` 分别记录首轮与复测，独占库已停止。
+
+### C 线常驻底座校准
+
+从同一提交用 `git archive --format=tar.gz HEAD` 解包，在归档根目录运行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -o ../../bento-server .`。经 C 线 Worker 运维入口在常驻底座独立升级目录校验源码和二进制，沿用底座 Dockerfile.server 构建并导入平台 K3s，滚动更新 bento-server。原版本为 `999ebad`。
+
+双副本就绪，镜像 ID 均为 `sha256:d260c94dfc1b3001229d6e213fe18e12ef3dfd3fedfb50b8b94da322c373c285`。两个进程的 SHA-256 均与本机构建的 `783c61ec8e4901761054a4b8457a2339f77b8e73f1f997a232671ecae2ff64f9` 一致。两个副本和 HTTPS 门户均返回 303，数据库接受连接，沙盒节点 Ready，PVC/PV 绑定未变。首次误查 bento realm 返回 404，按底座配置复查 bento-l4base discovery 返回 200。原始记录见上述受控运行的 `source.sha`、`rollout.log`、`health.log`。
+
+常驻底座禁止移除成员和销毁工作区。以下操作仅在独占临时环境执行。
+
+### 独占双集群业务预验证
+
+2026-12-15，受控运行 `bento-c-ben0905-87036c6`。平台和沙盒分别为单节点 K3s v1.34.1+k3s1，独立网络和卷，两个 Server 副本。PostgreSQL 17.11、Keycloak 26.8.2 新建合成身份、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、1 GiB RWOP、Immediate、Delete、保留期一小时，票据五分钟。原生 DSH 0.2.2-rc.5 从同版归档构建，镜像 ID `sha256:0e0a4ed8cb2ba22b44339c9182e88c282bfe73a0928a8026e1c54a6d172deb0c`。平台和沙盒 CPU 上限由各 3 核调整为 8 和 4 核，第二版复验前沙盒内存上限由 3 调至 5 GiB。见 `resources.log`。不据此判定生产性能。
+
+沿用上文核准 MVP 复跑步骤。以两名不同目标、一个对照和一个运营账号通过 Chromium 160.0.8195.19 登录。两轮共用对照卷，各写唯一文件名，PDF 为 374 字节，SHA-256 为 `177b7eea1330050a0dc47e54433ff2117a1635e15a4facc8dc313af8e88716c2`。运行目录下执行 `NODE_EXTRA_CA_CERTS="$PWD/ca.crt" node launch.mjs retain "$OUT"` 和对应的 `destroy` 轮。入口调用仓库 `ben-a01.mjs --operations-exit` 的临时副本，适配回环代理、证书公钥固定、门户重试和独占集群观察。单步观察 180 秒。使用只读审计角色，观察器固定本轮集群 UID 和销毁目标，仅在核对原操作、锁、卷和受阻访问后向执行器授权单个 claim。原始材料限 C 线授权人员复核。
+
+**第一版** `87036c69840be5b92a782b84a69cb2b4bf7ab8de`。与常驻升级使用同一 Server 镜像及进程摘要。初始 Workspace 和 PVC 均为空，删除执行器无通用删除授权。滚动时旧 Pod 消失造成一次读取失败，按稳定副本重查成功。见 `ready.log`、`dsh-ready.log`、`steady.log`。
+
+- `retain1.json` 首次打开等待入口超时。重新登录，`retain2.json` 证实丢弃已提交响应后同键重投和查询均为 `9e235125-436e-4d7d-983c-b27f21b697b7`，旧会话 401、旧票据 404、连接关闭。可信释放后重新准入，原卷重开成功，但浏览器等待 DSH WebSocket 超时。同期观测到静态资源 401 和 PDF 导入 502，原因未确认。该轮不计整轮通过。
+- `retained-audit.log` 记录唯一匹配重开 `d8e91059-a7dd-4a41-be98-875f0efabf88` 和原卷绑定。另行从门户登录，`readback.jsonl` 记录目标、对照均建立 101，按原路径读回相同摘要。
+- `destroy1.json` 六组通过。门户出现“重试准备”后重试原操作。原退出 `82131d3f-5838-4264-aa3e-4c2d439ecfb4`、销毁 `e253f1eb-0255-483e-933b-db871e862d93` 均保留，待确认时重新登录仍锁定，打开 409、旧入口 404。在线删除、CSI 和 HostPath 分配释放确认后首次打开，原 Workspace `b83071c6-de4b-46dd-a6d3-6a7701b140b0` 变为 `997d1ae4-1118-4c01-b248-0e4fd752d3be`，分配键、Pod 和卷均更换，旧 PDF、会话、附件与主题标记均不存在，对照连接和文件不变。见 `deletion-proof.log`、`archive.log`。备份仍待确认。
+
+**第二版** `1f13de72cac9b7022b803347e9dc98b42667a64d`。#176 修改了退出时的共享关停查询，并在无访问路由时等待迟到写入端的启动探针。已使用的原卷仍须有可信释放回执，因此两轮均换空库、换卷重跑。DSH 构建目录与验收脚本在两提交间无变更，沿用第一版 DSH。常驻及独立双副本均为 Server 镜像 ID `sha256:8f561578fc91233269963bfc90c7309837a822fa6745cb185036bf4cad14d78b`，进程 SHA-256 `b50e0fba536c8cb2df3d0ac11300154dc7032ca3c47112b48f145772dde84ccd`。滚动时一次查询命中已结束的旧 Pod，稳定后两个新进程均重新核对。见 `latest/rollout.log`、`latest/isolated.log` 和 `latest/steady.log`。
+
+- `latest/retain.json` 六组通过。原退出 `e5306b2e-889f-4fea-8e0a-f3ca18009ded`。先恢复登录，释放前打开返回 409，释放后仅一笔重开 `13bdc36d-e606-42f0-ae87-c1e2ef21da18`。原卷首次读取 502，按脚本一秒后在同一绑定读回原摘要。保留该间歇错误，原因未确认。
+- `latest/destroy.json` 六组通过。原退出 `593c3877-f575-48ed-954c-a39fc88e59e7`、原销毁 `a029fb3e-8aa0-4b9c-9f88-aacfabf8ad11` 的锁定与销毁后新分配均经门户复验。回执与卷见 `latest/archive.log`。
+- 额外回归见 `latest/run.log`。在上文测试命令中增加 `./internal/environment` 及 `Test.*StopBinding.*`，包括 `TestExitMountWait`。该轮浏览器使用已挂载卷，迟到挂载业务证据见 [BEN-09-04](BEN-09-04-EXIT-VERIFICATION.md)。
+
+### 2026-12-15 模拟组织审批与恢复
+
+用户指定模拟生产组织 OIDC、目标部署和运营恢复策略，MASTER 指定独立 Keycloak、固定 issuer/sub、独立运营账号、关联工单和双副本条件。按该范围核验 BEN-09-05 的四项功能。组织审批由测试驱动按策略模拟，登录、运营请求、退出撤权、原生 DSH 文件、关停回执及销毁均在独立环境实际执行。
+
+本轮采用第二版源码、镜像、依赖和超时，另建空数据库和新卷，沙盒内存上限调至 6 GiB。见 `sim/ready.log`。按 `sim/policy.md`，恢复登录和恢复数据分开批准。仅在未进入销毁、核对原写入权且仍在保留期内时恢复原卷。销毁已受理时拒绝原卷，已销毁时只准新分配。备份单独保留，恢复不得使旧卷复活。
+
+在受控运行目录按前述步骤配置全新测试身份和绑定，依次设置 `mode=retain`、`mode=destroy` 执行下列命令。使用新运行号及输出目录避免覆盖原件。应用侧记录真实运营账号及带工单号的原因。模拟台账按主体摘要、工单、原退出及原卷绑定核对申请、审核、拒绝、批准和恢复。不同主体及普通成员的请求也从同一恢复入口提交。
+
+```sh
+C905_RUN=01 NODE_EXTRA_CA_CERTS="$PWD/ca.crt" node launch-sim.mjs "$mode" "sim/$mode.json"
+```
+
+- **回执丢失。** 工单 `SIM-905-retain-01` 的首次退出响应在浏览器端丢弃，同键重投和原操作查询均指向 `6f0668cb-dd32-4c62-9df7-d668a7ed7252`。旧会话 401、有效期内旧票据 404、原 WebSocket 关闭。恢复后重投不撤销新会话，第二张旧票据仍为 404。
+- **保留期重开。** 普通成员代批 403，运营提交不同主体 409。北京时间 11:53:01 批准匹配身份恢复登录，写入权尚未确认，打开 409。11:53:08 确认原写入权释放，11:53:09 受理重开。两次同键打开只记录一笔匹配的成功重开 `cb81dba8-cf27-485f-84e2-5d31b5f882c1`。Workspace `63ae27b6-774d-4d9f-8a3d-f5bfbdc14e1e` 和 PVC/PV `03f2fe9e-bfd7-4835-ac50-926c29e87fae` / `a4814543-25c1-4c4e-ad90-0e35e9240c15` 保持，Pod UID 改变。原路径 `/workspace/bento-a03-d4c0ea5a-7bf7-4c91-bb77-800fac1f547c.pdf` 一次读回上述 374 字节摘要。见 `sim/retain.json`。
+- **销毁待确认。** 工单 `SIM-905-destroy-01` 的原退出为 `5a673c06-cbc1-4e2a-bf82-462e0d502a7b`。成员提交申请 `5bc9f41d-0743-4369-b615-587f04ccbd91`，运营确认 `86083d3a-d224-40b8-89fd-ab875321c7ef`。数据库记录 11:55:25.507 受理销毁 `98303939-0c71-4b00-a5aa-4568da5dfd7a`，11:55:25.977 恢复登录，11:55:38.021 确认在线删除。中间窗口以同一身份重登，仍为 `destruction_locked`，打开 409、原入口 404，原退出、销毁操作和卷绑定不变。
+- **销毁后新分配。** 原 Workspace `2e55b2ba-1f2e-4b38-b0e4-908221a2b34c` 的在线删除、CSI 回收和 HostPath 分配释放均确认。用同一身份重登，查询为未分配，原入口仍为 404。首次打开得到 `36f4c507-f9b6-4006-8e82-3c4c84731912`，分配键、Pod、PVC、PV 全部改变。销毁前已核实的 PDF、会话历史、附件与主题配置标记均未带入。原退出和销毁各一笔，均可回读。见 `sim/destroy.json`。
+
+两轮各六组断言通过，对照成员均保持原连接 101、原卷和文件摘要。保留轮对照成员首次准备时通过门户重试两次，沿用原操作；重开文件读回无重试。两轮工单分别见 `sim/SIM-905-retain-01.jsonl` 和 `sim/SIM-905-destroy-01.jsonl`。用 `sim/audit.sh` 导出只读记录 `sim/postgres.jsonl`，运行 `node sim/verify.mjs` 核对工单、角色、时序与操作 ID，结果见 `sim/verify.log`。卷及可信回执在 `sim/archive.log`。两份浏览器结果 SHA-256 依次为 `2eabc4440275949048d5d78a42ad7ff444c254fc88a147ad5a614d6e95d42df5` 和 `97ec5d5d9cff24e8b62e3691b4f2e65a595a017380511d84f30ebf0f7888fbcb`。
+
+**BEN-09-05 在指定模拟条件下功能验收通过。** 11:56 清理独立授权、测试容器、卷、网络、临时镜像标签和测试凭据，常驻双副本健康、原卷绑定未变，见 `cleanup.log`。真实组织审批、生产 OIDC、生产拓扑和恢复策略未实测。模拟组织使用单机双集群和合成身份，备份状态为 `pending_confirmation`，生产差异见 [BEN-P03](../CURRENT-READINESS.md#ben-p03-退出验收)。
