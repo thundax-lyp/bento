@@ -45,7 +45,7 @@ type Kubernetes struct {
 
 type Retrieval struct{ Kubeconfig, Context, Image string }
 
-type Destruction struct{ Namespace, Kubeconfig, Context string }
+type Destruction struct{ Namespace, Kubeconfig, Context, HostPathMeterNamespace string }
 
 const (
 	DefaultTicketTTL               = time.Minute
@@ -282,6 +282,12 @@ func loadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, errors.New("destruction requires a separate evidence namespace and a deleter kubeconfig/context")
 		}
 		cfg.Destruction = &Destruction{Namespace: namespace, Kubeconfig: kubeconfig, Context: kubeContext}
+	}
+	if mode := getenv("BENTO_HOSTPATH_PHYSICAL_RECOVERY"); mode != "" {
+		if mode != "true" || cfg.Destruction == nil {
+			return Config{}, errors.New("hostpath physical recovery requires true and destruction configuration")
+		}
+		cfg.Destruction.HostPathMeterNamespace = cfg.Destruction.Namespace
 	}
 	if socket != "" && (cfg.Retrieval != nil || cfg.Destruction != nil) {
 		return Config{}, errors.New("Kubernetes retrieval and destruction require the Kubernetes provider")

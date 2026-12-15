@@ -135,3 +135,35 @@ func hostPathUnpublished(data []byte, target FenceTarget) time.Time {
 	}
 	return time.Time{}
 }
+
+// ObserveHostPathStops discovers pending checkpoints on a dedicated HostPath
+// node. The existing node, runtime and CSI checks still decide every receipt.
+func (k Kubernetes) ObserveHostPathStops(ctx context.Context, namespace string) error {
+	data, err := k.run(ctx, nil, "get", sandboxResource, "-o", "json")
+	if err != nil {
+		return err
+	}
+	var list struct{ Items []fields }
+	if err = json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	var failures []error
+	for _, s := range list.Items {
+		var c stopCheckpoint
+		if !s.suspended() || s.Metadata.Annotations[releasedAnnotation] != "" || json.Unmarshal([]byte(s.Metadata.Annotations[stopAnnotation]), &c) != nil || c.HostPathTarget == nil || c.Driver != hostPathDriver {
+			continue
+		}
+		_, name, _ := names(c.HostPathTarget.Allocation)
+		if name != s.Metadata.Name {
+			continue
+		}
+		evidence, err := k.ObserveHostPathFence(ctx, *c.HostPathTarget)
+		if err == nil {
+			err = k.PublishFenceEvidence(ctx, namespace, evidence)
+		}
+		if err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}

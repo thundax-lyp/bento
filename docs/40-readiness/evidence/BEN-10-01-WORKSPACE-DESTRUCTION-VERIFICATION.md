@@ -1,8 +1,141 @@
 # BEN-10-01 Workspace 销毁联合证据
 
-隔离预执行 16 项检查通过，覆盖锁定、原卷删除和分配量核销。生产容量与备份处置仍需独立证据。相关 PR [#144](https://github.com/thundax-lyp/bento/pull/144)。
+核准 MVP 在线销毁通过。B 线常驻入口物理容量自动确认通过，历史浏览器预执行另有 16 项检查通过。生产容量与备份处置仍需独立证据。相关 PR [#144](https://github.com/thundax-lyp/bento/pull/144)。
 
 记录申请、运营确认、锁定及原卷删除分阶段验证。分阶段证据按各自环境和输入保留，实际运行源码 SHA 在现存记录中未逐轮核实。
+
+## 2026-12-15 B 线常驻业务入口复验
+
+**结论与版本。** 用户指定的 B 线常驻环境通过在线销毁与物理回执复验。基线从 999ebad 快进至 f8cf473，实测源码对应 `0fd44b03e6850c8f0b832854ae500ebd2b635add`。Go 1.25.3、linux/amd64，平台原服务与专用服务各两副本，运行文件 SHA-256 `0790d995dc362a2d44c830204f10f3264eea69e0b018a2bcde21192718dcb4ba`，镜像 `sha256:74f134fce8123a59fe598732d593404f8f8b3e412b18c63beb5f661e44fff17e`。观察与回收服务镜像 `sha256:28f64450b34e5ef2987b999e7d6275745fe9474d0a08692a9df8eec71c4ec91f`，DSH `sha256:c8be2864497633a8e96f56f1da4200bfffd2698652c0c8726e095bef0bdf8f6d`。原账号绑定、健康和 Provider 配置复核通过。
+
+**前置。** 依照[常驻配置](../../../deploy/kubernetes/acceptance/ben-10-01/standing.env.example)在专用两副本开启物理计量。K3s v1.34.1+k3s1、OverlayFS、HostPath CSI 1.17.1、RWOP 1 GiB、fuse2fs 1.47.4 专用 4 GiB 镜像。独立 PostgreSQL 17 与 Keycloak 26.8.2。[停止与容量观察服务](../../../deploy/kubernetes/acceptance/ben-10-01/observers.yaml)及[回收服务](../../../deploy/kubernetes/hostpath/reclaim.yaml)常驻。原域无独占镜像，保持原配置。复跑使用新合成成员、运营与对照账号，门户和应用域的 443、18083 均路由至 B 线入口。浏览器经 OIDC 登录，调用正常 HTTPS 业务接口和原生 DSH。取证端只读，无夹具 TRIM、回执注入或改库。
+
+**故障与恢复。** 首轮操作 `34410321-8fca-43ef-93c0-d482b8d9abb0` 在 120 秒内未取得容量确认。镜像从 69,632,000 降至 69,459,968 字节，释放量含额外两个旧空闲块，原逻辑要求净差恰等于原卷分配量。修复后逐块验证原卷完整释放、CSI 状态块保留及净下降下限，单独排除额外块。观察服务重启后沿用原基线与 CSI 事件自动完成，运营读回 confirmed、163,840 字节。未延长超时。
+
+**新卷复验，时间为 UTC。**
+
+1. 原生 DSH 写入 PDF、历史、附件、配置，删除前核对文件哈希。成员直接销毁返回 403，申请 `b16ef8a0-fffc-4375-a9b8-20bb659672be` 登记成功。运营退出后停止和写入权回收均为真，保留原卷。运营确认 workspace_and_dsh、retain_separately。04:22:41 读回 destruction_locked、pending_confirmation，重开 401。
+2. 操作 `6cd1764f-40d0-4dbe-836a-a580663936f3` 对应 PV UID `6a3b61f2-5415-4827-bc93-83006eabe3e4`。04:22:55 采集基线，04:22:59 CSI 完成删除，节点自动回收，04:23:02 生成物理证据。宿主同一 inode 61672330 的分配从 69,664,768 降至 69,492,736 字节。独立 FIEMAP 验证 17,007 → 16,965 块，原卷 40 个 4 KiB 块全部消失，状态块 8744 保留，额外块 8803、8804 排除。
+3. 04:23:06 业务查询 succeeded，在线删除、存储回收及 capacityRecovery 均为 confirmed，依据 hostpath_allocation_released，确认 163,840 字节。原 PVC、PV 和卷目录消失。重放返回同一操作，脱敏审计核对申请人、确认人、执行人、时间与唯一回执键。旧入口与再打开均 401。对照账号读回 10,674 字节，SHA-256 `70ae2620e8b87c38584188d7e884d9507e671df07e6f316b27a9e1a1d0d20ab2` 不变。
+4. 备份独立保持 pending_confirmation。仅证明本线专用镜像的宿主分配释放。P03 仍需生产存储负责人提供核准存储池计量、备份负责人提供保留到期与恢复验证、运营提供双人授权证据。
+
+**取证。** B 线 `evidence/ben1001-standing-0790d99/` 的 SHA256SUMS 摘要为 `336f00ce1ab7bf9c49832e54e459df0e92c80ffa1067d5a22a9a026ad530b717`。执行 `sha256sum -c SHA256SUMS`，进入 final 执行 `node ../verify.mjs`。formal.log、hashes、fence.log、audit.log、observer.log、reclaim.log、csi.log、receipts.jsonl、persisted.log、host.log、pre.map 和 post.map 可交叉核验。恢复时仅替换合成测试身份与卷，保留对照数据、常驻服务和证据。
+
+## 2026-12-15 B 线物理回执自动确认
+
+**范围及入口。** 基线 `999ebadadba76a5d816179e4c1e984a46a79be6d` 加本地任务分支。沿用下节的 K3s、OverlayFS、原生 DSH、HostPath CSI 与节点回收服务。[联合测试](../../../apps/bento-server/internal/workspace/destruction_kubernetes_test.go)直接编译仓库代码，使用独立 PostgreSQL、真实 PVC/PV、HTTPS 测试服务和正常销毁工作器。未加载 Go overlay、`probe.mjs` 或手工 TRIM。未向测试程序注入容量或 CSI 回执。两轮均保持原 360 秒上限。测试仅准备合成账号与数据、调用业务接口并取证。备份处置不在本轮重测范围。
+
+**配置与判据。** 在所有参与销毁的实例启用 `BENTO_HOSTPATH_PHYSICAL_RECOVERY=true`。使用独立存储身份运行[观察服务](../../../apps/bento-server/cmd/hostpath-destruction/main.go)，设置 `BENTO_HOSTPATH_IMAGE` 指向已核对绑定关系的专用宿主镜像，使用 kubectl、debugfs 和镜像只读访问。[权限清单](../../../deploy/kubernetes/hostpath/meter-access.yaml)通过服务端试运行。实测使用等价的隔离角色，观察者不能删除 PVC，Provider 与删除者均不能创建回执。观察者在本轮作为独立宿主进程运行，[systemd 单元](../../../deploy/kubernetes/hostpath/bento-hostpath-meter.service)未在常驻环境安装。
+
+[销毁工作器](../../../apps/bento-server/internal/environment/destruction.go)在停写和绑定核验后登记计量请求，未取得原卷物理分配基线时不得提交 PVC 删除。[独立观察者](../../../apps/bento-server/internal/environment/hostpath_image.go)按原操作、PV UID、句柄和提交窗口创建不可变的基线、CSI 和物理释放三份回执。删除后须核验同一设备及 inode、目标块空洞、CSI 状态块复用和宿主净分配差额。[回执校验](../../../apps/bento-server/internal/environment/hostpath_meter.go)匹配 CSI 事件、基线摘要和时间顺序后，业务按原 PV UID 唯一入账。`capacityRecoveryBasis` 为 `hostpath_allocation_released`，物理计量模式通过 `capacityRecoveredBytes` 返回实际字节数。
+
+| 北京时间             | 正常回收                               | 延迟回收                               |
+| -------------------- | -------------------------------------- | -------------------------------------- |
+| 操作                 | `cf8d13d7-b911-4c78-b670-4cc40898142c` | `f782cd38-a826-4fbf-b00a-4e986ecc5e67` |
+| PV UID               | `1d251910-06c5-4a65-a765-cd0fe4f90e96` | `dce206fd-6e75-4255-ae72-75caf529a942` |
+| CSI 成功             | 11:55:26.797                           | 11:58:49.407                           |
+| 宿主分配降幅         | 77,856,768 → 69,394,432 B              | 77,860,864 → 69,398,528 B              |
+| 物理释放回执时间     | 11:55:30.006                           | 11:59:03.540                           |
+| HTTPS 容量状态       | `pending_confirmation` → `confirmed`   | `pending_confirmation` → `confirmed`   |
+| 实际释放与接口字节数 | 8,462,336                              | 8,462,336                              |
+
+**反例与复核。** 正常轮用时 170.66 秒通过，延迟轮用时 150.83 秒通过。延迟轮在新命名空间和新卷上增加块大小、基线位图与既有计量标记校验。11:58:23 暂停专用节点回收服务。11:58:55 至 11:59:02 已确认 CSI，宿主仍占用 152,072 个扇区，HTTPS 连续返回容量待确认，未返回回收字节及时间。恢复标签后节点服务自行回收，11:59:03 宿主占用降至 135,544 个扇区。观察者生成物理回执，工作器随后自动确认。CSI 同句柄重报成功、观察服务重启后，三份不可变证据和单条入账记录均未改变。独立 FIEMAP 核对每轮净释放 2,066 块，保留映射的宿主地址未改变。正常轮 CSI 状态块从 8744 移到 8743，延迟轮保持 8743。
+
+**复跑与界限。** 受控归档 `evidence/ben1001-receipts-999ebad/` 下的 `REPLAY.md`、`normal/`、`delayed/` 保存步骤、二进制摘要、工作器与观察日志、宿主映射、三份回执、数据库读回和独立校验脚本。适用范围为独占 Linux 稀疏镜像、4 KiB ext4 块、镜像不超过 4 GiB、CSI 单块状态文件、无并发干扰的计量窗口。遇到不支持的布局、映射不符或净额不符保持待确认。未覆盖生产存储池、副本、快照、备份恢复和双人授权。下节的待确认记录是接入物理回执前的历史结果。
+
+## 2026-12-15 B 线正常销毁后自动回收（接入物理回执前）
+
+**范围。** B 线独占 HostPath CSI 在正常 `DeleteVolume` 后自动释放宿主分配。服务端及 DSH 版本沿用下节。基线 `999ebadadba76a5d816179e4c1e984a46a79be6d` 加本地[节点回收服务](../../../apps/bento-server/cmd/hostpath-reclaim/main_linux_amd64.go)、[构建文件](../../../deploy/kubernetes/hostpath/reclaim.Dockerfile)和 [DaemonSet](../../../deploy/kubernetes/hostpath/reclaim.yaml)。K3s v1.34.1+k3s1 使用 OverlayFS，回收服务镜像 ID 为 `sha256:795fe4e94839d3e404bb87142462e13b852795bb547948c24bf51310a590793c`。仅在标记的 Linux amd64 专用节点运行，禁用服务账号令牌、移除全部 Linux capabilities。通过打开目录的挂载 ID、文件系统类型、源与路径核验目标。节点每秒检查 CSI 根目录修改时间，目录删除或状态替换后对专用文件系统发出 FITRIM。失败 5 秒后重试，启动及每 5 分钟补偿。服务按文件系统回收，不依据卷名调用删除，不向业务接口写入容量确认。
+
+**停机补偿。** 预检时已退出独立启动的服务进程。停用 DaemonSet，在空节点写入再删除 8 MiB 随机数据，宿主占用从 135,400 增至 151,792 个扇区。重新启用服务后自动回到 135,400。正式复验使用新建卷，期间同一回收 Pod 持续运行。计量探针已移除 TRIM。历史日志字段 `trimmed` 和 `replay` 在本轮仅表示再次采样。
+
+**原卷。** 操作 `201d7972-a4f5-4388-909b-476c1d793b77`，PV UID `38f4a8ef-e41c-44e4-a1f7-892926b2de4e`，CSI 句柄 `9fbee37b-f839-11f1-8ee9-32be2d16cc10`。北京时间 11:44:06.771221 CSI 返回成功，11:44:07.022091 节点记录回收完成，日志间隔约 251 毫秒。11:44:07 独立宿主采样已确认同一 inode 61611955 从 152,064 降到 135,536 个 512 B 扇区。11:44:24.837 取得业务观察回执，随后测试首次删除后采样已是回收后的值，重复采样不变。
+
+| 项目             | 正常销毁前 | 自动回收后 |
+| ---------------- | ---------: | ---------: |
+| 宿主实际分配字节 | 77,856,768 | 69,394,432 |
+| 4 KiB 映射块     |     19,007 |     16,941 |
+| CSI 状态文件块号 |       8744 |       8743 |
+
+**物理核算。** 宿主净释放 **8,462,336 B**。独立比对 FIEMAP 与签名清单，原卷 2,066 个块中 2,065 个变为空洞，包含随机文件的全部 2,048 个块。原卷的 8743 号块被 CSI 状态文件复用，旧状态块 8744 释放。剩余 16,941 个映射的物理地址均未改变。仅对该专用镜像在宿主 ext4 上的实际分配作结论。生产 RBD、快照及副本计量、备份恢复和双人授权仍待核准。
+
+**联合结果。** `TestDestructionWorkerKubernetesHTTP` 在原 360 秒上限内用时 **259.90 秒通过**。已销毁卷的文件、历史、附件及配置未出现在新卷，保留卷在更换写入端后读回原文件。短期、长期备份分别于 11:46:42.844 和 11:47:12.981 取得处置回执。HTTPS 确认 `expired_disposed` 与在线删除。11:47:21 复查归档已清空，对照账号仍读回 `control-proof`，回收 Pod 未重启。宿主回收早于两份备份处置。接口中的 `capacityRecovery` 仍为 `pending_confirmation`，未用测试测量替代生产计量回执。
+
+**复跑。** B 线 `config/ben-10-01/auto-999ebad/REPLAY.md` 记录启动与取证方式，配置不包含 fstrim 工具。受控归档 `evidence/ben1001-auto-999ebad/` 包括构建及部署日志、`restart.log`、`csi.log`、`daemon.log`、`host.log`、`pre.map`、`post.map`、`offsets.json`、`independent.log`、`joint.log` 和摘要。旧版手工回收只保留为下节对照。
+
+## 2026-12-15 B 线宿主分配回收复验（历史主动 TRIM）
+
+**原因与对照。** 原卷的 ext4 位于稀疏镜像内。释放内部块后，宿主仍为镜像对应偏移分配空间。独占节点上分别用 fuse2fs 1.47.0 和 1.47.4 挂载两份新建的 256 MiB ext4 镜像。写入再删除 8 MiB 随机文件，两者均恢复了内部空闲块，但宿主分配均停在 49,648 个 512 B 扇区。1.47.0 执行 TRIM 返回不支持 discard。改用 [e2fsprogs 1.47.4 的 FITRIM 实现](https://github.com/tytso/e2fsprogs/blob/v1.47.4/misc/fuse2fs.c) 后显式执行 TRIM，分配降至 33,144 个扇区。这轮还释放了初始空闲块，不能直接用差值计量原卷。
+
+**修复及口径。** 仅在 B 线独占物理计量夹具使用 fuse2fs 1.47.4 和 libfuse3 3.14.0。将宿主专用 4 GiB 稀疏文件绑定到节点内的 `/tmp/test.ext4`，仅在节点内挂载到 `/var/lib/csi-hostpath-data`。先确认容器、文件、挂载身份，再对该挂载做基线 TRIM。原卷停写后，记录宿主文件分配扇区、FIEMAP 区间、原卷与 CSI 状态文件的 ext4 块号。原卷删除及 CSI 回执确认后，先测未回收状态，再执行 TRIM 和重放。使用[宿主分配探针](../../../scripts/acceptance/ben-10-01-b-capacity.mjs)核验释放偏移、宿主净分配量与重放结果。判据不使用镜像逻辑长度、TRIM 输出的扫描字节数或共享宿主的全局空闲量。
+
+**首次偏差。** 首次编译混用了 FUSE 2 头文件与 FUSE 3 库，挂载失败，改用匹配的 FUSE 3 头文件重新编译。首轮联合测试未通过块数核对。短符号链接内联存储，直接解析其 inode 得到 11 个无效块号。CSI 替换 `state.json` 时还复用了原卷的目录块。复验只采集有实际分配的条目，逐项核对扇区数与块数，并将状态文件原块和新块一起核对。不得把仍在使用的块算作释放。
+
+**复验条件。** 沿用下节的提交、原生 DSH、K3s、CSI、单节点与隔离身份配置，换用新库、新命名空间和新卷。原测试计时上限仍为 360 秒。独占夹具的 Go overlay 在原卷另写入 8 MiB 随机文件，测试二进制 SHA-256 为 `e91a3dd9a9530ab299cd5e2758d39cef96cded096c6f4b2125d87577e4ab6804`。探针 SHA-256 为 `7ecebd53dd33afcae220f58b073f47317997cd21a2b8c0f94ab0795a2817f9f5`。本轮以宿主 ext4 对镜像文件的实际块分配为边界。
+
+北京时间 11:30:10 原写入端已停止并解绑。操作 `1d7cd815-de26-419e-838d-fa5cc991f4ad` 的 PV UID 为 `cbb81381-50ea-4c3b-8a7c-6a34fe1f2c1b`，CSI 句柄为 `b96e0207-f837-11f1-9d38-3e8053dc27a9`。11:30:27.215 收到 DeleteVolume 成功，随后同句柄再次返回成功。原卷只计量一次。
+
+| 阶段                   | 镜像内部空闲块 | 宿主分配字节 |
+| ---------------------- | -------------: | -----------: |
+| 原卷停写，基线 TRIM 后 |      1,009,553 |   77,856,768 |
+| 原卷删除，尚未 TRIM    |      1,011,619 |   77,856,768 |
+| 执行 TRIM              |       未另采集 |   69,394,432 |
+| 重复 TRIM              |       未另采集 |   69,394,432 |
+
+宿主同一 inode 的 `st_blocks` 从 152,064 降至 135,536，每单位 512 B，净释放 **8,462,336 B（8 MiB + 72 KiB）**。独立 `filefrag -v -b4096` 比对显示，镜像映射块从 19,007 个降到 16,941 个。消失的 2,066 个偏移与原卷块集合完全一致，含随机文件的 2,048 个块。其余映射的物理地址均未改变，CSI 状态文件前后都在 8743 号块。对照卷占用 57,344 B 不变，读回 `control-proof`。本轮验证宿主可以重用这些块，未验证 SSD 内部擦除、生产存储池的副本或快照回收。TRIM 由 B 线验收夹具执行，产品不会据此自动登记生产容量。
+
+**联合结果。** `TestDestructionWorkerKubernetesHTTP` 于 262.90 秒通过。北京时间 11:33:03.765 与 11:33:38.829 分别取得同一操作的短期、长期备份处置回执，HTTPS 确认 `expired_disposed` 与在线删除。11:33:54 独立检查归档已清空，对照账号仍读回 `control-proof`。B 线受控目录 `config/ben-10-01/physical-999ebad/` 保存计量运行时。复跑说明、对照及联合日志、独立校验、块映射和摘要在 `evidence/ben1001-physical-999ebad/` 下，入口为 `REPLAY.md`、`ab2.log`、`retry.log`、`independent.log`、`final.log`。
+
+## 2026-12-15 B 线容量与备份隔离联验（修复前）
+
+**容量判定。** 本轮 BEN-10-01 验证了单卷文件系统分配释放。宿主文件系统没有收回镜像已占用的空间。生产物理计量和 [P03 对应的 P04、P07、P08](../KUBERNETES-PRODUCTION-CHECKLIST.md) 仍待验。
+
+**环境。** 沿用下节 `999ebadadba76a5d816179e4c1e984a46a79be6d` 及相同的控制器、CSI、DSH、Go 和数据库版本。新建单节点，加载本分支新增的 B 线参数文件，SHA-256 为 `4dddb263a8c261fe10314a7d44f52fbb2008176efce145893dbc06142d4fb907`。启动参数逐行比对通过，运行时使用 OverlayFS。仅在测试节点内用 fuse2fs 1.47.0 将专用 4 GiB 稀疏 ext4 镜像挂到 HostPath 数据目录，CSI 容器内另核实挂载。测试 overlay 增加采集与断言，二进制 SHA-256 为 `e6a5f4a1350c9ab318161ce38c77229d84c8b1b382baca7f1b73a851000f9171`。未改产品代码。
+
+**计量。** 11:15:40 原写入端停止及解绑已确认。销毁操作 `0a272a4e-4c75-4e10-87ed-04ec8412c44e` 关联 PV UID `27933c8f-8676-4ef6-a5cd-22816e40e5a2`，CSI 句柄 `b3822702-f835-11f1-afe1-0665ba954ed9` 于 11:15:54.324 和 11:15:54.347 两次返回 DeleteVolume 成功。工作器回执采用第一次成功的时间，按原卷只计算一次。删除前后分别同步文件系统及镜像，在新建替代卷前完成第二次采集。
+
+| 测量项                       |       删除前 |       删除后 |
+| ---------------------------- | -----------: | -----------: |
+| 目标卷目录占用               |     73,728 B |     目录消失 |
+| ext4 空闲块，每块 4,096 B    |    1,011,601 |    1,011,619 |
+| 对照卷目录占用               |     57,344 B |     57,344 B |
+| CSI 状态文件占用             |      4,096 B |      4,096 B |
+| 宿主文件系统为镜像分配的字节 | 69,529,600 B | 69,529,600 B |
+
+空闲块增加 18 个，正好等于目标目录原分配的 72 KiB。镜像分配按 `st_blocks × 512` 计算，净释放 0 B。两层结果独立记录，不以 PVC 申请量、目录消失或卷回收回执推算物理释放；不改变产品的容量入账状态。
+
+**备份方法。** 在写入 Workspace 记录前初始化受控清册，原卷停写后对同一测试 schema 执行 `pg_dump -Fc`，归档原卷，按同一捕获时刻登记 165 秒和 195 秒两个期限。两份相同内容的归档均含四项标记。使用 [retentionMedia](../../../scripts/recovery/retention.mjs) 对账，签名使用独立测试密钥，时钟取自 PostgreSQL。独立数据库 `pg_restore` 后读回原绑定，起初无销毁记录。使用[配对恢复脚本](../../../scripts/recovery/paired-recovery.mjs)的 `replayDestruction` 和 `replayRecord` 核验归属与绑定，错成员和错卷均拒绝。原操作重放两次后只有一条在线销毁记录。
+
+**备份结果。** 11:14:54 启动，整轮 252.22 秒通过，仍限 360 秒。两份归档初始 SHA-256 均为 `92e85c6dd3709fd4354e53c22ce5ff97061332e3d0abc1b832f0d2277670aa12`。11:18:30.903 短版本处置后，长版本摘要不变，数据库下一次到期时间指向长版本。11:19:00.888 长版本处置后，两个归档和处置暂存均不存在，对照原卷仍读回 `control-proof`。重投没有改变短版本回执字节。暂移短版本最终回执后，恢复校验与对账均拒绝，备份结论行不再存在。恢复回执并重新对账，原操作 HTTPS 同时返回 `backupState=expired_disposed` 和 `onlineDeletion=confirmed`。旁路轮询在测试结束清理 schema 后停止。
+
+**复核与边界。** B 线受控目录 `evidence/ben1001-capacity-999ebad/` 中，按 `REPLAY.md` 和下节配置准备独占节点，使用 `measure_test.go` 作为测试映射、`probe.mjs` 采集计量及处置结果。另用 `restore.mjs` 对已恢复的测试库验证销毁重放。见 `hook.log`、`joint.log`、`restore.log`、`replay.log`、`partial.log`、`final.log` 和 `SHA256SUMS`。本轮是同一备份的两种短期限，备份目录与信任目录分开但同一主机。恢复库与源库在同一 PostgreSQL 实例，销毁记录来自仍可读的源库。未验证生产保留期限、独立故障域、可信封口后的完整恢复开放、物理介质擦除或生产存储池实际占用变化。生产验收仍受阻。
+
+## 2026-12-15 B 线原生 DSH 重开复验
+
+北京时间 11:03:21 启动 [TestDestructionWorkerKubernetesHTTP](../../../apps/bento-server/internal/workspace/destruction_kubernetes_test.go)，用时 139.71 秒通过。整轮仍限 360 秒。HTTPS 使用预置会话，实际运行工作器与原生 DSH 进程，文档、历史、附件和配置由测试写入标记。未复跑取回浏览器全流程。
+
+源码 `thundax-lyp/bento@999ebadadba76a5d816179e4c1e984a46a79be6d`，Go 1.25.3 linux/amd64，测试二进制 SHA-256 为 `912e76fce9620ce2985d5cf7644eadf46358795518fbb127ff98ff909c244af8`。临时 Go overlay 只调整 B 线节点前缀、观察程序名和镜像。单节点 K3s v1.34.1+k3s1，4 CPU、6 GiB，Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11。沿用 B 线 DSH 0.2.2-rc.5 镜像标签 `364cea8`，运行 ID 为 `sha256:c8be2864497633a8e96f56f1da4200bfffd2698652c0c8726e095bef0bdf8f6d`。
+
+### B 线启动与复跑
+
+独立沙盒节点使用 [B 线 K3s 参数](../../../deploy/kubernetes/acceptance/ben-10-01/b-k3s-server.args)。仅适用于本场景，已另备独占网络、空节点数据卷、固定镜像及独立的数据库与取证身份。不要在存量节点切换快照器。以下命令从仓库根在 Bash 中执行，节点和网络名称须属于本轮 B 线。
+
+```bash
+set -euo pipefail
+config=deploy/kubernetes/acceptance/ben-10-01/b-k3s-server.args
+mapfile -t args < "$config"
+docker run -d --name "${node:?}" --network "${network:?}" --privileged --cpus 4 --memory 6g \
+  --hostname "$node" rancher/k3s:v1.34.1-k3s1 "${args[@]}"
+docker inspect -f '{{range .Args}}{{println .}}{{end}}' "$node" | sed '/^$/d' | cmp - "$config"
+```
+
+节点就绪后，从节点内的 `/var/lib/rancher/k3s/agent/etc/containerd/config.toml` 核实 `snapshotter = "overlayfs"`，并确认 `ctr plugins ls` 中该插件为 `ok`。导入固定镜像，配置前述控制器、CSI、RWOP Immediate Delete 卷、观察与删除身份。使用归档的测试映射及独占配置执行 `go -C apps/bento-server test -overlay="$overlay" -run '^TestDestructionWorkerKubernetesHTTP$' -count=1 -v ./internal/workspace`。
+
+### 超时与复验结果
+
+前轮原生镜像首跑在第二个账号准备时超时，轻量夹具补齐启动文件后 201.92 秒通过。原生镜像再次执行在 360.07 秒超时，停在保留账号重开等待就绪。该轮使用 containerd native 快照器，最后一个 Pod 创建时整轮只剩约 50 秒。超时后才独立读回原文件，该轮仍失败。同节点对照以相同镜像文件树创建写层，native 用时 17.795 秒，占 1.7 GiB。OverlayFS 前后两次均用时 0.195 秒，占 4 KiB。计时含 Docker 调用。主机负载和缓存也会影响整轮耗时。
+
+复验中，原销毁卷已删除，对照文件不变，替代 Workspace 未继承原数据。保留账号的原写入端于 11:05:15 确认释放，新 Pod 于 11:05:18 调度、11:05:25 启动、11:05:35 就绪。Pod UID 从 `ee49b49e-1c43-4d7c-8bc3-ca9bbe1b3154` 变为 `82223d22-3c45-4757-935b-97b89e802afc`，Workspace 及卷句柄 `4886ef62-f834-11f1-aa04-9ebf9d3599f6` 不变，读回 `retained-proof`。B 线受控目录 `evidence/ben1001-reopen-999ebad/` 保存构建差异、`native-retry.log`、`bench2.log`、`accept.log`、`confirm.log` 与校验清单。
 
 ## 2026-12-14 BEN-A03 第二组隔离预执行
 

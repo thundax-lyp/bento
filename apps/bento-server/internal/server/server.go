@@ -69,7 +69,7 @@ func Run() error {
 			deleter := provider
 			deleter.Kubeconfig, deleter.Context = cfg.Destruction.Kubeconfig, cfg.Destruction.Context
 			spaces.Destroyer = environment.KubernetesDestroyer{
-				Provider: provider, Deleter: deleter, Probe: provider.ConfigMapDestructionProbe(cfg.Destruction.Namespace),
+				HostPathMeterNamespace: cfg.Destruction.HostPathMeterNamespace, Provider: provider, Deleter: deleter, Probe: provider.ConfigMapDestructionProbe(cfg.Destruction.Namespace),
 			}
 		}
 	}
@@ -233,6 +233,7 @@ func kubernetesProvider(cfg config.Config) environment.Kubernetes {
 		AccessMode: k.AccessMode, Port: k.Port, PDFMaxBytes: k.PDFMaxBytes,
 		PDFWorkspaceQuotaBytes: k.PDFWorkspaceQuotaBytes,
 	}
+	provider.WatchHostPathFence = cfg.Destruction != nil && cfg.Destruction.HostPathMeterNamespace != ""
 	provider.ProbeFence = provider.ConfigMapFenceProbe(k.FenceNamespace)
 	return provider
 }

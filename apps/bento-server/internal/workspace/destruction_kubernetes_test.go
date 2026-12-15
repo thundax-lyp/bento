@@ -25,10 +25,11 @@ func TestDestructionWorkerKubernetesHTTP(t *testing.T) {
 	config := os.Getenv("BENTO_DESTRUCTION_TEST_KUBECONFIG")
 	node := os.Getenv("BENTO_STOP_TEST_NODE")
 	namespace := os.Getenv("BENTO_DESTRUCTION_TEST_NAMESPACE")
+	physical := node == "bento-l3-ben1001-capacity" && os.Getenv("BENTO_HOSTPATH_PHYSICAL_RECOVERY") == "true" && strings.HasPrefix(namespace, "bento-destruction-test-b-")
 	if config == "" || node == "" {
 		t.Skip("requires disposable K3s and HostPath CSI")
 	}
-	if !strings.HasPrefix(namespace, "bento-destruction-test-") || (node != "bento-l2-ben0905" && !strings.HasPrefix(node, "bento-l2-ben1001")) {
+	if !strings.HasPrefix(namespace, "bento-destruction-test-") || (!physical && node != "bento-l2-ben0905" && !strings.HasPrefix(node, "bento-l2-ben1001")) {
 		t.Fatal("explicit BEN-10-01 test namespace and node are required")
 	}
 	db := workspaceTestDB(t)
@@ -37,6 +38,9 @@ func TestDestructionWorkerKubernetesHTTP(t *testing.T) {
 	kube := environment.Kubernetes{Kubeconfig: config, Context: "default", Namespace: namespace,
 		Template: "destroy-test", Image: "bento-l2-ben1001-fixture:1", StorageClass: "bento-destroy-rwop",
 		Capacity: "1Gi", AppDomain: "apps.example", Port: 3080}
+	if physical {
+		kube.Image = "bento-l3-acceptance-base/dsh:364cea8"
+	}
 	if image := os.Getenv("BENTO_REJOIN_TEST_IMAGE"); image != "" {
 		if !strings.HasPrefix(image, "bento-l2-ben0905-") || node != "bento-l2-ben0905" {
 			t.Fatal("explicit isolated BEN-09-05 test image and node are required")
@@ -108,6 +112,9 @@ func TestDestructionWorkerKubernetesHTTP(t *testing.T) {
 	files := []string{"document", ".dsh/history", ".dsh/attachments/file", ".dsh/config"}
 	run("exec", writer, "--", "sh", "-ec", `mkdir -p /workspace/.dsh/attachments
 for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh", files[0], files[1], files[2], files[3])
+	if physical {
+		run("exec", writer, "--", "dd", "if=/dev/urandom", "of=/workspace/allocated.bin", "bs=1048576", "count=8")
+	}
 	run("exec", control, "--", "sh", "-ec", "printf %s control-proof > /workspace/document")
 
 	stop := environment.StopTarget{Allocation: target, OperationID: "original-stop",
@@ -265,45 +272,54 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		}
 	}
 	var includeCSI atomic.Bool
-	destroyer.Probe = func(ctx context.Context, observation environment.DestructionObservation) (evidence environment.DestructionEvidence, err error) {
-		defer func() {
-			if err != nil && ctx.Err() == nil {
-				t.Logf("destruction observation pending: %v", err)
+	if physical {
+		destroyer.Provider.Kubeconfig = os.Getenv("BENTO_DESTRUCTION_TEST_PROVIDER_KUBECONFIG")
+		if destroyer.Provider.Kubeconfig == "" || destroyer.Provider.Kubeconfig == config || destroyer.Provider.Kubeconfig == deleter.Kubeconfig {
+			t.Fatal("requires separate read-only evidence access")
+		}
+		destroyer.HostPathMeterNamespace = observerNamespace
+		destroyer.Probe = destroyer.Provider.ConfigMapDestructionProbe(observerNamespace)
+	} else {
+		destroyer.Probe = func(ctx context.Context, observation environment.DestructionObservation) (evidence environment.DestructionEvidence, err error) {
+			defer func() {
+				if err != nil && ctx.Err() == nil {
+					t.Logf("destruction observation pending: %v", err)
+				}
+			}()
+			if observation.Target != binding {
+				return environment.DestructionEvidence{}, fmt.Errorf("probe changed original binding")
 			}
-		}()
-		if observation.Target != binding {
-			return environment.DestructionEvidence{}, fmt.Errorf("probe changed original binding")
-		}
-		if data, err := invoke(nil, append(csi, "test", "!", "-e", path)...); err != nil {
-			return environment.DestructionEvidence{}, fmt.Errorf("observe original backend path: %w (%s)", err, data)
-		}
-		var storage environment.CSIReclamationReceipt
-		if includeCSI.Load() {
-			var err error
-			storage, err = kube.ObserveHostPathReclamation(ctx, observation)
+			if data, err := invoke(nil, append(csi, "test", "!", "-e", path)...); err != nil {
+				return environment.DestructionEvidence{}, fmt.Errorf("observe original backend path: %w (%s)", err, data)
+			}
+			var storage environment.CSIReclamationReceipt
+			if includeCSI.Load() {
+				var err error
+				storage, err = kube.ObserveHostPathReclamation(ctx, observation)
+				if err != nil {
+					return environment.DestructionEvidence{}, err
+				}
+			}
+			receipt, err := json.Marshal(map[string]any{
+				"Observation": observation, "ObservedAt": time.Now().UTC(), "StorageReceipt": storage,
+				"Source": "isolated CSI backend path observation", "OnlineDeleted": true,
+			})
 			if err != nil {
 				return environment.DestructionEvidence{}, err
 			}
+			configMap, err := json.Marshal(map[string]any{
+				"apiVersion": "v1", "kind": "ConfigMap",
+				"metadata": map[string]string{"name": environment.DestructionReceiptName(observation), "namespace": observerNamespace},
+				"data":     map[string]string{"evidence": string(receipt)},
+			})
+			if err != nil {
+				return environment.DestructionEvidence{}, err
+			}
+			if data, err := invoke(configMap, "-n", observerNamespace, "apply", "-f", "-"); err != nil {
+				return environment.DestructionEvidence{}, fmt.Errorf("publish test receipt: %w (%s)", err, data)
+			}
+			return kube.ConfigMapDestructionProbe(observerNamespace)(ctx, observation)
 		}
-		receipt, err := json.Marshal(map[string]any{
-			"Observation": observation, "ObservedAt": time.Now().UTC(), "StorageReceipt": storage,
-			"Source": "isolated CSI backend path observation", "OnlineDeleted": true,
-		})
-		if err != nil {
-			return environment.DestructionEvidence{}, err
-		}
-		configMap, err := json.Marshal(map[string]any{
-			"apiVersion": "v1", "kind": "ConfigMap",
-			"metadata": map[string]string{"name": environment.DestructionReceiptName(observation), "namespace": observerNamespace},
-			"data":     map[string]string{"evidence": string(receipt)},
-		})
-		if err != nil {
-			return environment.DestructionEvidence{}, err
-		}
-		if data, err := invoke(configMap, "-n", observerNamespace, "apply", "-f", "-"); err != nil {
-			return environment.DestructionEvidence{}, fmt.Errorf("publish test receipt: %w (%s)", err, data)
-		}
-		return kube.ConfigMapDestructionProbe(observerNamespace)(ctx, observation)
 	}
 	service.Destroyer = destroyer
 	read := func() destructionResult {
@@ -311,13 +327,16 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		var got destructionResult
 		data := send("GET", operations+accepted.ID, "ops-cookie", "", "", 200)
 		if err := json.Unmarshal([]byte(data), &got); err != nil || got.ID != binding.OperationID ||
-			got.CapacityRecovery != "pending_confirmation" || got.BackupState != "pending_confirmation" {
+			(!physical && got.CapacityRecovery != "pending_confirmation") || got.BackupState != "pending_confirmation" {
 			t.Fatalf("unexpected operation: %s (%v)", data, err)
 		}
 		return got
 	}
-	if before := read(); before.OnlineDeletion != "pending_confirmation" || before.WorkspaceState != "destruction_locked" {
+	if before := read(); before.CapacityRecovery != "pending_confirmation" || before.OnlineDeletion != "pending_confirmation" || before.WorkspaceState != "destruction_locked" {
 		t.Fatalf("operation completed before worker: %+v", before)
+	}
+	if physical {
+		t.Logf("operation %s capacityRecovery=pending_confirmation", binding.OperationID)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -329,10 +348,28 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		<-done
 	}()
 	wait(func() bool { return read().OnlineDeletion == "confirmed" })
-	if after := read(); after.Status != "succeeded" || after.WorkspaceState != "destroyed" || after.StorageReclamation != "pending_confirmation" {
+	if after := read(); after.Status != "succeeded" || after.WorkspaceState != "destroyed" || (!physical && after.StorageReclamation != "pending_confirmation") {
 		t.Fatalf("online deletion not reflected in operation status: %+v", after)
 	}
-	includeCSI.Store(true)
+	if physical {
+		wait(func() bool {
+			got := read()
+			if got.CapacityRecovery == "pending_confirmation" {
+				if got.CapacityRecoveredBytes != nil || got.CapacityRecoveredAt != nil {
+					t.Fatal("premature physical credit")
+				}
+				t.Logf("operation %s storageReclamation=%s capacityRecovery=pending_confirmation at=%s", got.ID, got.StorageReclamation, time.Now().UTC())
+				return false
+			}
+			if got.CapacityRecovery != "confirmed" || got.StorageReclamation != "confirmed" || got.CapacityRecoveryBasis != environment.HostPathAllocationReleased || got.CapacityRecoveredBytes == nil || *got.CapacityRecoveredBytes < 8<<20 || got.CapacityRecoveredAt == nil {
+				t.Fatalf("physical confirmation invalid %+v", got)
+			}
+			t.Logf("operation %s capacityRecovery=confirmed bytes=%d at=%s", got.ID, *got.CapacityRecoveredBytes, got.CapacityRecoveredAt.UTC())
+			return true
+		})
+	} else {
+		includeCSI.Store(true)
+	}
 	wait(func() bool { return read().StorageReclamation == "confirmed" })
 	if run("exec", control, "--", "cat", "/workspace/document") != "control-proof" {
 		t.Fatal("second account's data changed")
@@ -381,7 +418,9 @@ for file in "$@"; do printf '%s' original-proof > "/workspace/$file"; done`, "sh
 		"sh", files[0], files[1], files[2], files[3])
 	send("GET", defaultWorkspace, "alice-old", "", "", 401)
 	send("GET", operations+aliceExit.ID, "ops-cookie", "", "", 200)
-	read()
+	if got := read(); physical && got.CapacityRecovery != "confirmed" {
+		t.Fatal("lost capacity receipt")
+	}
 
 	retained := initialOpen("carol-old", "initial")
 	oldPod, oldVolume := writerFor(retained)
