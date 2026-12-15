@@ -5,7 +5,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, statSync, createReadStream, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { retentionMedia } from './retention.mjs';
-import { replayDestruction, replayRecord } from './destruction-replay.mjs';
+import { replayStanding, replayRecord } from './destruction-replay.mjs';
 
 process.umask(0o077);
 const worker = 'bento-l3-standing-1001';
@@ -40,6 +40,7 @@ async function hashFile(path) {
     for await (const chunk of createReadStream(path)) hash.update(chunk);
     return hash.digest('hex');
 }
+const replayDestruction = (row, records) => replayStanding(row, records, rows);
 const media = retentionMedia({
     worker, evidence, key, sign, readSigned, writeSigned, hashFile, assert, literal, postgres,
     sourceDb: 'bento', hasDatabase: () => false, authority, replayDestruction,

@@ -22,3 +22,28 @@ export function replayDestruction(row, records) {
         replayRecord('workspace_destruction_operation', operation),
     ];
 }
+
+// A successful reopen consumes the exact closed binding and preserves the allocation and volume.
+// Require both ends from the live source, never infer lineage from an archive's workspace ID alone.
+export function replayStanding(row, records, rows) {
+    const final = records.confirmation;
+    if (row.instance === final.instance && row.version === final.binding_version) return replayDestruction(row, records);
+    assert.match(row.close_id, /^[a-f0-9-]{36}$/);
+    const proof = rows(`SELECT jsonb_build_object('instance', w.instance, 'version', w.version)
+        FROM workspace_close_operation old
+        JOIN workspace_reopen_operation r ON r.close_operation_id=old.operation_id AND r.workspace_id=old.workspace_id
+        JOIN workspace_member_exit e ON e.close_operation_id=old.operation_id AND e.workspace_id=old.workspace_id
+        JOIN default_workspace w ON w.workspace_id=old.workspace_id
+        JOIN workspace_destruction_operation d ON d.workspace_id=w.workspace_id
+        JOIN workspace_destruction_confirmation c ON c.confirmation_id=d.confirmation_id
+        WHERE old.operation_id=${literal(row.close_id)} AND old.status='succeeded'
+        AND old.write_release_confirmed_at IS NOT NULL AND r.status='succeeded'
+        AND e.resumed_at IS NOT NULL AND e.member_id=w.member_id
+        AND r.accepted_at <= d.accepted_at AND d.operation_id=${literal(records.operation.operation_id)}
+        AND d.online_deleted_at IS NOT NULL AND w.released AND w.binding_mismatch_at IS NULL
+        AND old.instance=${literal(row.instance)} AND old.binding_version=${literal(row.version)}
+        AND (old.member_id,old.allocation_key,old.template,old.volume)=(w.member_id,w.allocation_key,w.template,w.volume)
+        AND (w.instance,w.version,w.volume)=(c.instance,c.binding_version,c.volume)`);
+    assert.equal(proof.length, 1, 'Missing trusted reopen for archived binding');
+    return replayDestruction({ ...row, instance: proof[0].instance, version: proof[0].version }, records);
+}

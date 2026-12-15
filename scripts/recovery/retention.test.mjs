@@ -130,3 +130,22 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     await assert.rejects(media.reconcile(root, 'operation'), /Archive is missing/);
     assert.equal(projection, undefined);
 });
+
+test('historical backup requires a successful reopen of the same binding and original volume', async () => {
+    const { replayStanding } = await import('./destruction-replay.mjs');
+    const row = { workspace_id: 'w', member_id: 'm', instance: 'old', version: 'v1', volume: 'pv',
+        allocation_key: 'key', template: 'dsh', close_id: 'aabbccdd-aaaa-bbbb-cccc-001122334455' };
+    const records = {
+        operation: { workspace_id: 'w', online_deleted_at: '2026-12-15', operation_id: 'op' },
+        confirmation: { ...row, instance: 'new', binding_version: 'v2', request_id: 'req' },
+        request: { workspace_id: 'w', request_id: 'req' },
+    };
+    const final = { instance: 'new', version: 'v2' };
+    assert.throws(() => replayStanding(row, records, () => []), /Missing trusted reopen/);
+    assert.throws(() => replayStanding(row, records, () => [final, final]), /Missing trusted reopen/);
+    assert.throws(() => replayStanding(row, records, () => [row]), /original binding/);
+    for (const field of ['workspace_id', 'member_id', 'volume', 'template', 'allocation_key']) {
+        assert.throws(() => replayStanding({ ...row, [field]: 'other' }, records, () => [final]), /original binding/);
+    }
+    assert.equal(replayStanding(row, records, () => [final]).length, 3);
+});
