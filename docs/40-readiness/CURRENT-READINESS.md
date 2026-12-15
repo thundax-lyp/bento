@@ -119,7 +119,7 @@
 | BEN-06-01  | 双集群服务路径               | A01 / P01 | 已实现   | 通过     | A01 与 P01 核准等效环境双成员绑定、管理及应用路径通过 | 生产 HA、容量与 P01 整组另验                | [证据](evidence/BEN-06-01-DUAL-CLUSTER-VERIFICATION.md)             |
 | BEN-06-02  | Bento 副本或入口实例故障     | A04 / P01 | 已实现   | 通过     | 核准双集群分别切换副本和入口，原操作接手、原文件读回  | 生产峰值与 P01 整组另验                     | [证据](evidence/BEN-06-02-PLATFORM-FAILOVER-VERIFICATION.md)        |
 | BEN-06-03  | 状态存储切换                 | A04 / P01 | 已实现   | 受阻     | 隔离 PostgreSQL 物理主备核对提交前及 WAL 已持久化边界 | 生产状态库切换、RPO 0 与恢复时限            | [证据](evidence/BEN-06-03-STATE-STORE-FAILOVER-VERIFICATION.md)     |
-| BEN-06-04  | 沙盒节点与存储节点故障       | A04 / P01 | 已实现   | 受阻     | 独立观察器通过两类单故障，原卷复挂且 RPO 0            | 核准正式目标节点、存储与带外隔离            | [实测证据](evidence/BEN-06-04-SINGLE-NODE-RECOVERY-VERIFICATION.md) |
+| BEN-06-04  | 沙盒节点与存储节点故障       | A04 / P01 | 已实现   | 受阻     | 独占复验两类单故障，原卷复挂且各保留 2/2 份文件       | 常驻底座仅单节点，待核准故障域与带外隔离    | [实测证据](evidence/BEN-06-04-SINGLE-NODE-RECOVERY-VERIFICATION.md) |
 | BEN-06-05  | 后端管理入口或跨集群网络异常 | A04 / P01 | 已实现   | 通过     | 管理实例及单路径自动接手，短时失联后原操作续成        | 长中断轮 87.523 秒超时，生产峰值与 P01 另验 | [证据](evidence/BEN-06-05-MANAGEMENT-OUTAGE-VERIFICATION.md)        |
 | BEN-06-06  | 身份服务实例故障             | A04 / P01 | 已实现   | 受阻     | 隔离浏览器验证同一可信发行方的身份实例切换            | 组织身份服务实例、目标网络和恢复时限        | [证据](evidence/BEN-06-06-OIDC-FAILOVER-VERIFICATION.md)            |
 
