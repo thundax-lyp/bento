@@ -210,7 +210,11 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	}
 	destroyBody = strings.Replace(destroyBody, confirmation.ID, active.ID, 1)
 	exec("UPDATE default_workspace SET version = 'new-binding' WHERE workspace_id = 'alice-work'")
-	send("POST", destroy, "operator", portal.URL, "destroy", destroyBody, 409)
+	// Use a distinct executor so self-approval cannot explain the conflict.
+	send("POST", destroy, "reviewer", portal.URL, "destroy", destroyBody, 409)
+	if err := db.QueryRow("SELECT count(*) FROM workspace_destruction_operation WHERE workspace_id = 'alice-work'").Scan(&records); err != nil || records != 0 {
+		t.Fatalf("changed binding left %d destruction operations: %v", records, err)
+	}
 	exec("UPDATE default_workspace SET version = 'version' WHERE workspace_id = 'alice-work'")
 
 	// A valid confirmation and released volume are insufficient for self-approval.
