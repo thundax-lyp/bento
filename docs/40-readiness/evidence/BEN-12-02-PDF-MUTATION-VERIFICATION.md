@@ -1,5 +1,7 @@
 # BEN-12-02 PDF 改名、删除与竞争
 
+当前结论见[核准功能验收](#2026-12-15-c-线核准功能验收)。
+
 P05 首期竞争范围是 PDF 扩展内同一 Workspace 的导入、改名和删除。DSH 及其他进程直接写卷属于另一写入范围。改名和删除从「管理 PDF」进入，先显示源路径和版本，再提交操作。生产大小和目标 CSI 待核准后联验。 [需求](../../10-requirements/BENTO-REQUIREMENTS.md#ben-12-生产文件管理与传输) · [接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md#dsh-web-导入边界)
 
 ## 隔离环境与复跑
@@ -50,3 +52,35 @@ Chromium 160.0.8195.19 两个窗口共享空临时目录。React 18.3.1 临时�
 3. 对改名和删除各截断一次上游 200 回执。页面显示待确认，回读分别确认原件已改名及删除路径空缺。再普通改名、删除剩余文件并确认成功提示。每步核对全目录及逐字节内容，无额外条目。两次旧版拒绝后合计 764 字节，改名不变，删除降至 382，最终为零。临时目录已清理。
 
 本轮未经过门户、Gateway、原生 DSH 和双集群卷。未核验双账号隔离和实际额度边界。生产 CSI、负载和其他文件类型另验。
+
+## 2026-12-15 C 线核准功能验收
+
+**BEN-12-02 通过。** 采用上文用户明确核准的独立双 K3s、HostPath、双账号和正常用户入口，覆盖根目录常规 PDF 的导入、确认覆盖、改名和删除。生产 CSI、持续负载及其他文件类型另验。外部进程直接写卷不在本次 PDF 扩展互斥范围。
+
+### 版本和部署
+
+仓库提交 `d22f849304ea2da5db32703dfd3adb4ca58df5fa`。以 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server build -trimpath -o <产物> .` 构建，两个运行进程 SHA-256 均为 `5c37be0aeacfc28f8baf4fb652711ee5e1f8d2db3ec75c5140e1abaf7e08f4f9`。Server 镜像使用 K3s 和 kubectl 1.34.1，ID 为 `sha256:dd3132d95eeaa4b018e42fe9d271114989766daa16e9ed0ff4b800a9d9a60141`。以 `docker build deploy/images/dsh` 构建 DSH 0.2.2-rc.5，两个实际 Pod 的镜像 ID 均为 `sha256:a0b0e83dbfe2126df8c623a7823f21670342afe9f9e44fd9f9adc86bc9fad5f3`。
+
+两个 K3s v1.34.1+k3s1 集群 UID 不同。PostgreSQL 17.11 空库，Keycloak 26.8.2 新测试身份，NGINX 1.27 请求体限制 101 MiB、关闭请求缓冲。Agent Sandbox 1.0.10、CSI HostPath 1.17.1，初始无 PVC。门户 303，OIDC 发现 200。Chromium 160.0.8195.19 经 HTTPS 门户进入原生 DSH。两成员各自 Workspace、Pod、PVC、PV 独立且绑定不变。运行时限额均为单件 100 MiB、逻辑额度 10 GiB、单在途。采用小样本验证逻辑用量，不验证 10 GiB 实际容量。
+
+### 顺序和复跑
+
+1. 在同配置新环境用 `node open.mjs` 打开两个成员。两次冷启动出现 `preparation_failed`，Pod 就绪后从门户重开，均得到 access 200 和 mux 101。模型目录和供应商列表曾报 502，未调用模型。两个空卷按 Pod 分别核对，初次盘点在识别对照卷前将两个零值都标作 Alice，归属按绑定及后续文件摘要复核。
+2. 用 `node formal.mjs` 的初始上传步骤让两人在各自卷导入不同内容的 rename.pdf，分别为 374 和 371 字节。首次及延长等待后均因 DSH 引导遮罩点击超时，未发出改名请求。复跑可在各窗口先按 Escape 关闭 Get started。用 `node trial3.mjs` 核对初始摘要，Alice 在「管理 PDF」核对源版本，另一窗口选择同名异内容文件并确认覆盖。改名和删除各执行两轮。32 MiB 轮在确认上传发出且服务报告在途时点击，1 MiB 轮待确认上传 201 后点击。删除另以 374 字节的 delete.pdf 起步。
+3. 尝试改名到已存在的 delete.pdf。首次注入回执丢失时测试进程未信任本轮 CA，未完成请求。盘点两原件仍在。执行 `NODE_EXTRA_CA_CERTS=<本轮 CA> node trial4.mjs`，先复核原件和重名保护，再用[回执截断逻辑](../../../scripts/acceptance/ben-01-03-browser.mjs)在上游返回 200 后对浏览器断开一次响应，分别回读改名和删除。最后执行普通改名和删除。管理界面单步 60 秒，上传窗口 120 秒，单次卷盘点 45 秒。竞争以服务实际在途状态判定。
+4. 每轮通过 inventory.sh 在两个 Pod 递归盘点，用户文件逐件比对完整名称集合、字节数及 SHA-256，记录 inode。按[导入计量逻辑](../../../deploy/images/dsh/pdf-import/host.mjs)独立求和，单列 .dsh，拒绝遗留暂存。该接口按卷实时计算，无独立余额字段。
+
+### 竞争结果
+
+下表时间为 2026-12-15 UTC，时分均为 05:19，最后一行跨至 05:20。每轮均在界面核对在途或源文件已变化提示。改名目标 new.pdf 始终未被竞争请求创建，删除冲突明确失败，覆盖发布后内容与新样本一致。
+
+| 操作         | 时序                                                                     | Alice 最终逻辑字节 |
+| ------------ | ------------------------------------------------------------------------ | ------------------ |
+| 改名时保存   | 34.942 在途，35.582 返回 409 file_operation_in_progress，38.563 保存 201 | 33554432           |
+| 改名时已修改 | 42.303 保存 201，42.919 返回 409 version_mismatch                        | 1048576            |
+| 删除时保存   | 54.018 在途，54.718 返回 409 file_operation_in_progress，57.172 保存 201 | 34603008           |
+| 删除时已修改 | 05:20:00.830 保存 201，05:20:01.455 返回 409 version_mismatch            | 2097152            |
+
+重名被拒，原件均保留。两次丢回执均先显示结果待确认。改名回读确认原路径空缺，new.pdf 保留 inode 284115533 和摘要前缀 `77d5982d991a`，用量仍为 2097152。删除回读确认 delete.pdf 不存在，用量降到 1048576。普通改名为 final.pdf 后用量不变，普通删除明确提示成功并降到 0。Bob 的 rename.pdf 始终为 371 字节、摘要前缀 `826904f9e819`。未见暂存残留。
+
+受控原件位于 C 线本轮 `$RUN_ROOT`。构建和预检见 dsh-build.log、services2.log、kready.log，绑定见 before.log、bindings.log、after.log。按序保留 open、formal、trial2、trial3、trial4 同名 mjs 和日志，及 after3.log、inventory.sh、formal.sha。trial3.mjs 与 trial4.mjs 的 SHA-256 分别为 `2ec16d14b477ca6b81490bd2cd94050efffa5e532ee64c6b913a819bce602229`、`60b06f63ba57e0ec36e6e292c723ff0657735026782e93cbd6f27555b0f7e19c`。首轮失败和预验证均未计入通过断言。
