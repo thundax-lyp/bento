@@ -1,8 +1,40 @@
 # BEN-10-02 销毁授权与原卷绑定联验
 
-## 2026-12-15 主干复核
+## 2026-12-15 模拟组织与真实 CSI 联验
 
-**BEN-10-02 仍受阻。** A03 的普通成员拒绝沿用下文核准 MVP 的历史结论。最新主干通过数据库和回执回归，尚未在同一核准环境完成本轮功能复验与生产 P03 联验。
+**BEN-10-02 功能验收通过。** 使用用户指定的两位虚拟运营人员从 Bento 入口验证 [BEN-10-02](../../10-requirements/BENTO-REQUIREMENTS.md#ben-10-workspace-销毁)。A03 的角色拒绝及本项在 P03 下的全部功能断言均通过。生产 [BEN-P03](../CURRENT-READINESS.md#ben-p03-退出验收) 仍受阻。两名虚拟人员由同一自动化执行，未证明两个自然人独立审批。
+
+### 版本、环境与适用范围
+
+北京时间 15:01–15:10，B 线独占 Docker 网络，Bento 单副本，独占 K3s v1.34.1+k3s1 沙盒节点，Agent Sandbox v1.0.10，HostPath CSI v1.17.1，PostgreSQL 17.11。从干净提交 `b1f6023aea4f040c6e3c1a3eca19e0782878d775` 用 Go 1.25.3 执行下节交叉编译命令，同时构建 `./cmd/hostpath-fence`。Server 进程与产物 SHA-256 同为 `1b1f2b02fb9c77b1f5e991b0d0b4cc8916e366b60cc995d8c28a6e9e8b1525d3`，镜像 ID 为 `sha256:dc7cd1e4b074b16aed6a03aff7970fadafdf32ec31c4704faaf774de8c70f58f`。使用已有原生 DSH 镜像 `364cea8`，运行 imageID 为 `sha256:c8be2864497633a8e96f56f1da4200bfffd2698652c0c8726e095bef0bdf8f6d`。其余镜像见原件 `images`。
+
+- **授权与入口。** 按用户指定的模拟组织和 B 线隔离验收范围，Chrome 使用各自独立的浏览器上下文，经 Nginx 1.27 HTTPS、Keycloak 26.8.2 表单及 OIDC 回调登录。浏览器限定测试证书公钥，Server 信任专用证书。网页同源请求进入实际 Bento API。林岚（`linlan`）确认、周衡（`zhouheng`）执行，启用 `BENTO_DESTRUCTION_TWO_OPERATORS=true`。确认期限设为 30 秒，使用真实时钟。该拓扑覆盖角色分离、确认有效性与持久操作，不覆盖生产组织审批或入口高可用。
+- **存储。** 每位成员经门户申请独立 1 GiB RWOP 卷，使用 Immediate、Delete。测试管理员只在专用节点对两个目标原 PV 设置 Retain，保留底层文件以供换卷后读回。此变化影响管理员删除旧 PVC 后的回收，不能阻止工作器发出 DELETE，因此还核对 Kubernetes 审计和同名新 PVC 存续。覆盖绑定与删除选择，不外推至其他驱动的物理回收、备份处置或故障域。
+- **数据。** `alpha` 的 Workspace 为 `c27e9c34-b1b1-4942-b079-89cc86ec9efc`，`beta` 为 `da02dc29-19f7-40c7-b61b-a8a96a6b1af8`，`control` 为 `0a243760-e510-4ace-bd9e-31eaa467fd95`。在各自挂载卷写入 `/workspace/ben1002.txt`。原文件依次为 50、49、52 字节，两份替换卷文件各 56 字节。取证用专用 Pod 写入、节点端只读校验。逐卷路径、字节、SHA-256 与 PVC/PV UID、CSI 句柄见 `original.json`、`alpha.marker`、`beta.marker`、`files` 和 `pv`。
+
+### 断言与现场结果
+
+| 断言                   | 预期及实测                                                                                                                                                                                                                                        | 证据                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| 普通成员直接销毁       | 两名申请人各自提交申请并回读。确认和直接销毁均为 403，无操作，申请人和对照仍 ready。                                                                                                                                                              | prepare.log                          |
+| 退出与过期确认         | 两个原 Pod 已停止，节点观察器验证 CRI 和 CSI 卸载后发布回执。两笔关闭均成功。林岚确认于 15:07:39.528922 到期，周衡 15:07:40.770 收到 409，操作数为零。                                                                                            | fence.log、receipts.json、expiry.log |
+| 确认后、受理前变化     | alpha 重新确认后，管理员按旧 PVC UID 前置条件换卷，名称和归属标签相同，PVC UID、PV UID、CSI 句柄均不同。周衡在到期前收到 409。重新核对并签发确认得到 201，确认仍绑定原卷，再次提交仍为 409。两次均无操作或锁。                                    | pre.log、db                          |
+| 独立执行与受理锁       | beta 由林岚确认，同人执行返回 409 且无操作。周衡执行返回 202，立即进入 destruction_locked。仅生成操作 `9dbcc3d6-447c-4a15-b76d-172f04398b94`。                                                                                                    | post.log、db                         |
+| 受理后、固定原卷再换卷 | 工作器持久固定原句柄 `c10aebe5-f855-11f1-894e-9eb7b37cec43` 后才换卷，新句柄为 `6ada4b5b-f856-11f1-894e-9eb7b37cec43`。启用目标名删除权限后两次调度仍保持完整原目标。相同幂等键重投返回 202 及同一操作，在线删除和回收均为 pending_confirmation。 | post.log、deleter.json、db           |
+| 删除与内容             | ResponseComplete 只有管理员两次 PVC DELETE，工作器为零。原 PV 两个 Released，新卷和对照三个 Bound。对照门户仍 ready，五份标记按字节数及 SHA-256 全部匹配。                                                                                        | deletes、pv、files、post.log         |
+
+### 原件与复跑
+
+B 线受控目录 `ben1002-b1f6023`。执行 `sha256sum -c replay.sha256`、`(cd evidence && sha256sum -c SHA256SUMS)` 和 `node verify.mjs`。脚本清单摘要为 `fd9d5c0164c20c88035401b5f16bc9588405b530cf6e590013f06c37fe364a84`，23 份原件的清单摘要为 `2c85d5b55d17fd43b5ae8a150b7c24ab64d682aa5bb25cab2496ba9523430876`。两端已独立核对清单和读回。原始日志使用 UTC。
+
+1. 在新独占网络与空库中按上述版本部署，使用 `replay/` 内节点参数、审计、控制器和 CSI 清单及仓库 sandbox、destruction、fence 授权配置。按[共享挂载说明](BEN-A03-EXIT-VERIFICATION.md#容器化-k3s-的-csi-挂载)核实 CSI 4/4、CSINode、控制器及 Server。生成本轮证书、五个独立身份与服务配置，脚本另放入本轮工作目录，按本轮实例名、集群 UID、端口和公钥更新参数。凭据不归档。
+2. 执行 `node portal.mjs`、`node open.mjs`。首次仅轮询摘要未推进延迟绑定，后续按门户流程查询原打开操作，三个 Workspace 均达到 ready。本轮数据准备时前两卷已写入，第三卷尚未就绪，复跑脚本保留了只写 beta 的续跑条件。全新空卷运行 `node data.mjs` 前移除该条件，保留独占创建与摘要断言。
+3. 执行 `node prepare.mjs`，按两笔实际关闭记录给专用节点的 `hostpath-fence` 逐笔输入 StopTarget。等待两个真实回执、关闭成功且写入权释放。依次运行 `node expire.mjs alpha`、`node pre.mjs alpha` 和 `node post.mjs beta`。
+4. 换卷前核对集群、Workspace、Sandbox 归属、停写、无挂载、PV 双向绑定和原文件。为固定受理后换卷时点，先将专用删除角色限制在未分配名称，换卷且写入 Pod 退出后再仅授权 beta 的目标 PVC 名称。只采信恢复目标授权后的重试。对照审计、数据库和五份文件后归档，按本轮独占清单回收，保留常驻资源。
+
+## 2026-12-15 主干复核（联验前）
+
+**当时受阻，后续联验见上节。** A03 的普通成员拒绝沿用下文核准 MVP 的历史结论。最新主干通过数据库和回执回归，尚未在同一核准环境完成本轮功能复验与生产 P03 联验。
 
 **版本与环境。** B 线从干净的 `a48daf1717a7a95f24fb0846bbb4b1a8323ec0fb` 使用 Go 1.25.3 构建。执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -trimpath -o "$OUT/bento-server" .`，产物 SHA-256 为 `cc94ec5c431ff477aada4674a591cac8d7ccb3d0f557b1885c255b6c0a96f416`。本次未将产物部署到常驻栈。数据库回归使用独占 PostgreSQL 17.12，镜像 ID 为 `sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9`。
 
