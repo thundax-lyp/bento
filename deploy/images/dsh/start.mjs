@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process'
-import { mkdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+
+import { workspaceReadPatch } from './read-limit.mjs'
 
 const dir = process.env.BENTO_DSH_RUN_DIR ?? '/run/bento'
 const tokenFile = dir + '/launch-token'
@@ -19,8 +21,16 @@ try {
     if (error.code !== 'EEXIST' || await readlink(packageLink) !== packaged) throw error
 }
 
+let patch = '/opt/bento/pdf-import.patch.yml'
+const readPatch = workspaceReadPatch(process.env.BENTO_PDF_MAX_BYTES)
+if (readPatch) {
+    const base = await readFile(patch, 'utf8')
+    patch = join(dir, 'workspace.patch.yml')
+    await writeFile(patch, base + readPatch, { mode: 0o600 })
+}
+
 const child = spawn('dsh', [
-    'web', '--patch', '/opt/bento/pdf-import.patch.yml', '--no-open', '--host', process.env.BENTO_DSH_HOST,
+    'web', '--patch', patch, '--no-open', '--host', process.env.BENTO_DSH_HOST,
     '--port', process.env.BENTO_DSH_PORT, '--trusted-host', process.env.BENTO_DSH_AUTHORITY,
 ], { stdio: ['ignore', 'pipe', 'pipe'] })
 child.on('error', () => process.exit(1))
