@@ -1,3 +1,4 @@
+import { readWorkspaceFile as readPdf } from './native-workspace-files.mjs';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -26,40 +27,7 @@ export async function uploadPdf(page, origin, source, input, status, check) {
     await page.locator('[data-bento-pdf-status]').filter({ hasText: source.path }).waitFor();
 }
 
-export async function readPdf(page, origin, source, timeout, check) {
-    const sessionId = 'session-' + randomUUID();
-    const response = await page.evaluate(async ({ origin, path, sessionId, timeout }) => {
-        if (location.origin !== origin) throw new Error('Unexpected DSH origin');
-        const signal = AbortSignal.timeout(timeout);
-        async function rpc(method, args) {
-            const rpcId = crypto.randomUUID();
-            const response = await fetch('/api/' + method, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal,
-                body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
-            });
-            if (!response.ok) throw new Error('DSH RPC returned HTTP ' + response.status);
-            const parts = response.headers.get('content-type')?.startsWith('multipart/form-data')
-                ? await response.formData() : null;
-            const envelope = parts ? JSON.parse(parts.get('metadata')) : await response.json();
-            if (envelope.rpcId !== rpcId || !envelope.result?.ok) throw new Error('Invalid DSH RPC response');
-            return { envelope, value: envelope.result.value, parts };
-        }
-        const created = await rpc('session/create', { request: { cwd: '/workspace', sessionId } });
-        if (created.value.sessionId !== sessionId) throw new Error('DSH did not create the requested session');
-        const { envelope, value, parts } = await rpc('workspaceFiles/readBytes', {
-            workspaceFileScopeId: sessionId, path, options: {},
-        });
-        const attachment = envelope.attachments?.find(item =>
-            item.codec === 'bytes' && item.path?.length === 1 && item.path[0] === 'data');
-        const blob = attachment && parts?.get(attachment.part);
-        if (!(blob instanceof Blob) || blob.size > 64 * 1024) throw new Error('Invalid PDF binary attachment');
-        return { path: value.absolutePath, offset: value.offset, eof: value.eof, bytes: [...new Uint8Array(await blob.arrayBuffer())] };
-    }, { origin, path: source.path, sessionId, timeout });
-    check(response.path === source.path && response.offset === 0 && response.eof === true &&
-        response.bytes.length === source.bytes && digest(Buffer.from(response.bytes)) === source.sha256,
-        'DSH session read back different PDF bytes');
-    return { sessionId, path: source.path, bytes: source.bytes, sha256: source.sha256 };
-}
+export { readPdf };
 
 export async function runLifecycle({
     config, normalPath, browserReuse, portalCloseKind, portal, route, operationPattern, environment, login, openWorkspace, step, status, check, until, timeout,

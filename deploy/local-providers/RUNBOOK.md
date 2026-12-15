@@ -14,7 +14,7 @@ export BENTO_DSH_PORT=3000
 
 启动相应的桥接进程，再启动 `go -C apps/bento-server run .`。本地 Provider 使用正常 Workspace 和 Gateway 路由。Kubernetes 的取回和销毁配置只用于 Kubernetes Provider。桥接进程及 Bento Server 在同一可信开发机上运行，回环端口和 Docker socket 由本机管理员管理。
 
-在桥接进程的环境中设置 `BENTO_PDF_MAX_BYTES` 和 `BENTO_PDF_WORKSPACE_QUOTA_BYTES` 可配置沙盒的 PDF 单文件上限和 Workspace 导入配额，单位为字节。E2B 启动 DSH 时注入这些值，OpenShell 在创建沙盒时注入。已创建的 OpenShell 沙盒在保留登记并重开时沿用创建参数。
+新镜像只配置原生 DSH 工作目录。升级前删除 YAML 中的 `workspace.pdf_max_bytes`、`workspace.pdf_workspace_quota_bytes`，否则严格解析会拒绝启动。清除已停用的 `BENTO_PDF_MAX_BYTES`、`BENTO_PDF_WORKSPACE_QUOTA_BYTES`，重建模板并核对实际运行版本。旧沙盒不会随桥接进程升级。旧 PDF 配额不会转为通用文件配额，依赖该保护的部署须先验证替代策略。
 
 ## E2B Embed
 
@@ -69,5 +69,7 @@ node scripts/providers/openshell.mjs
 node scripts/acceptance/run-ben-08-local.mjs embed
 node scripts/acceptance/run-ben-08-local.mjs openshell
 ```
+
+两条命令均通过 DSH 0.2.2-rc.5 原生会话上传文本附件，核对回执和摘要。释放前与重开后分别创建新会话，以 `workspaceFiles/readBytes` 读取同一挂载卷内的 `/workspace/.dsh/attachments/v1/files` 样本，并单独核对原会话标题。此检查覆盖卷内附件持久化，不证明用户另存到卷根的文件已恢复。升级 DSH 时须核对附件布局。
 
 故障注入只切断该次测试桥接进程的转发。运行器结束后核对并清理本次探测的计算资源，保留日志和归档证据。结果用于 BEN-08 开发验证，BEN-P04 的正式准入独立判定。

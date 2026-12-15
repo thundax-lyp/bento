@@ -1,0 +1,4 @@
+- id: workspace-controller
+  config:
+      # Keep DSH's first-use directory on the mounted Workspace volume.
+      documentsDirectory: /workspace

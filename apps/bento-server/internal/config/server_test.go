@@ -42,7 +42,6 @@ func TestLoadConfig(t *testing.T) {
 		"BENTO_OPERATOR_MEMBER_IDS":      "not-approved", "BENTO_WORKSPACE_RETENTION": "0s",
 		"BENTO_GATEWAY_TICKET_TTL": "0s", "BENTO_GATEWAY_SESSION_TTL": "bad",
 		"BENTO_GATEWAY_EXCHANGE_TIMEOUT": "500ms", "BENTO_GATEWAY_CONNECTION_CHECK_INTERVAL": "-1s",
-		"BENTO_PDF_MAX_BYTES": "0", "BENTO_PDF_WORKSPACE_QUOTA_BYTES": "1",
 	} {
 		t.Run(name, func(t *testing.T) {
 			previous := env[name]
@@ -80,12 +79,6 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil || configured.GatewayTiming.TicketTTL != 13*time.Second || configured.GatewayTiming.SessionTTL != 24*time.Second ||
 		configured.GatewayTiming.ExchangeTimeout != 3*time.Second || configured.GatewayTiming.ConnectionCheckInterval != 2*time.Second {
 		t.Fatalf("unexpected Gateway timing overrides: %+v (%v)", configured.GatewayTiming, err)
-	}
-	env["BENTO_PDF_MAX_BYTES"] = "65536"
-	env["BENTO_PDF_WORKSPACE_QUOTA_BYTES"] = "262144"
-	configured, err = loadConfig(getenv)
-	if err != nil || configured.Kubernetes.PDFMaxBytes != 65536 || configured.Kubernetes.PDFWorkspaceQuotaBytes != 262144 {
-		t.Fatalf("PDF limits did not reach the Kubernetes configuration: %v", err)
 	}
 	env["BENTO_FENCE_EVIDENCE_NAMESPACE"] = "bento-fence"
 	if configured, err := loadConfig(getenv); err != nil || configured.Kubernetes.FenceNamespace != "bento-fence" {

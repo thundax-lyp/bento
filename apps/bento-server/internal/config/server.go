@@ -39,8 +39,8 @@ type Kubernetes struct {
 	Template, Image, RuntimeClass                 string
 	StorageClass, Capacity, AppDomain, AccessMode string
 	Port                                          int
-	PDFMaxBytes, PDFWorkspaceQuotaBytes           int64
-	FenceNamespace                                string
+
+	FenceNamespace string
 }
 
 type Retrieval struct{ Kubeconfig, Context, Image string }
@@ -178,26 +178,6 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	if mode != "" && mode != "ReadWriteOncePod" && mode != "ReadWriteOnce" {
 		return Config{}, errors.New("BENTO_WORKSPACE_ACCESS_MODE must be ReadWriteOncePod or ReadWriteOnce")
 	}
-	pdfMaxBytes, pdfQuotaBytes := int64(256*1024), int64(1024*1024)
-	for _, setting := range []struct {
-		key   string
-		value *int64
-	}{
-		{"BENTO_PDF_MAX_BYTES", &pdfMaxBytes},
-		{"BENTO_PDF_WORKSPACE_QUOTA_BYTES", &pdfQuotaBytes},
-	} {
-		if raw := getenv(setting.key); raw != "" {
-			size, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil || size < 1 || size >= 1<<53-1 || strconv.FormatInt(size, 10) != raw {
-				return Config{}, fmt.Errorf("%s must be a positive decimal byte count below 2^53-1", setting.key)
-			}
-			*setting.value = size
-		}
-	}
-	if pdfMaxBytes > pdfQuotaBytes {
-		return Config{}, errors.New("BENTO_PDF_MAX_BYTES must not exceed BENTO_PDF_WORKSPACE_QUOTA_BYTES")
-	}
-
 	gatewayTiming := GatewayTiming{
 		TicketTTL:               DefaultTicketTTL,
 		SessionTTL:              DefaultSessionTTL,
@@ -266,7 +246,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 			Kubeconfig: getenv("BENTO_KUBECONFIG"), Context: getenv("BENTO_KUBE_CONTEXT"), Namespace: getenv("BENTO_KUBE_NAMESPACE"),
 			Template: getenv("BENTO_SANDBOX_TEMPLATE"), Image: getenv("BENTO_DSH_IMAGE"), RuntimeClass: getenv("BENTO_RUNTIME_CLASS"),
 			StorageClass: getenv("BENTO_STORAGE_CLASS"), Capacity: getenv("BENTO_WORKSPACE_CAPACITY"), AppDomain: domain,
-			AccessMode: mode, Port: port, PDFMaxBytes: pdfMaxBytes, PDFWorkspaceQuotaBytes: pdfQuotaBytes,
+			AccessMode: mode, Port: port,
 		},
 		GatewayTiming: gatewayTiming, ConnectionLimit: connectionLimit, Retention: retention,
 		AlertAllocationThreshold: alertAllocationThreshold, AlertCapacityPercent: alertCapacityPercent, AlertWebhook: alertWebhook,

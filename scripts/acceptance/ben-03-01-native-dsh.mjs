@@ -1,11 +1,12 @@
+import { verifyNativeFiles } from "./native-workspace-files.mjs";
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 
-const [module, portal, listener, issuer, prompt, reply] = process.argv.slice(2);
+const [module, portal, issuer, prompt, reply] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(module).href);
 const browser = await chromium.launch({
     executablePath: process.env.BENTO_TEST_CHROMIUM,
-    args: ['--no-proxy-server', `--host-resolver-rules=MAP *.env.test ${listener}`],
+    args: ['--no-proxy-server', `--host-resolver-rules=MAP *.native.localhost 127.0.0.1`],
 });
 
 try {
@@ -24,15 +25,14 @@ try {
         }
     };
     const appURL = (response) => new URL(response.url());
-    const isApp = (response) => appURL(response).origin !== portal && appURL(response).hostname.endsWith('.env.test');
+    const isApp = (response) => appURL(response).origin !== portal && appURL(response).hostname.endsWith('.native.localhost');
 
     async function openWorkspace() {
         const entry = page.waitForResponse((res) => isApp(res) && appURL(res).pathname === '/_bento/entry');
         const document = page.waitForResponse((res) => isApp(res) && res.request().resourceType() === 'document'
             && appURL(res).pathname === '/');
         await page.locator('#open').click();
-        const redeemed = await entry;
-        const root = await document;
+        const [redeemed, root] = await Promise.all([entry, document]);
         assert.equal(redeemed.status(), 303);
         assert.equal(await redeemed.headerValue('location'), '/');
         assert.equal(root.status(), 200);
@@ -79,6 +79,15 @@ try {
     assert.equal(await root.headerValue('x-test-replica'), '0');
 
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page.getByText("Default workspace",{exact:true}).first().waitFor();
+    await page.getByRole("button", {name: "Add workspace", exact:true}).click();
+    const picker = page.getByRole("dialog",{name:"Select Workspace Directory"});
+    await picker.getByRole("button",{name:"Edit path"}).click();
+    const field = picker.getByRole("textbox",{name:"Edit path"});
+    await field.fill("/workspace");
+    await field.press("Enter");
+    await picker.getByRole("button",{name:"Open", exact:true}).click();
+    await picker.waitFor({state:"hidden"});
     const composer = page.locator('[data-composer-input][contenteditable="true"]').first();
     await composer.click();
     await composer.pressSequentially(prompt);
@@ -94,6 +103,7 @@ try {
         assert.ok(assets.some((asset) => asset.type === type && asset.status === 200), `expected a loaded ${type}`);
     }
     assert.ok(assets.every((asset) => asset.origin === origin && asset.status === 200));
+    await verifyNativeFiles(page, origin);
     const after = await summary();
     assert.equal(after.workspaceId, before.workspaceId);
     assert.equal(after.appUrl, before.appUrl);
@@ -102,8 +112,8 @@ try {
         assistantReply: true, sameWorkspace: true }));
 } catch (error) {
     // Browser errors may contain URLs with transient entry credentials.
-    const location = error.stack?.match(/ben-03-01-native-dsh\.mjs:\d+:\d+/)?.[0];
-    console.error(location, error.code ?? error.name);
+    const location = error.stack?.match(/(ben-03-01-native-dsh|native-workspace-files)\.mjs:\d+:\d+/)?.[0];
+    console.error(location, error.code ?? error.name, error.message.match(/net::ERR_[A-Z_]+/)?.[0]);
     process.exitCode = 1;
 } finally {
     await browser.close();

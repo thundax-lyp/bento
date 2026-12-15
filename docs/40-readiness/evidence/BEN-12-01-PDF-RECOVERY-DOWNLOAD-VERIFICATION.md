@@ -51,7 +51,7 @@ Chromium 160.0.8195.19、Go 1.25.3 测试进程内 HTTPS 门户和 Gateway、Pos
 ### 复跑与结果
 
 1. 用 `node --test deploy/images/dsh/read-limit.test.mjs deploy/images/dsh/pdf-import/host.test.mjs` 检查配置生成和导入行为，20 项通过。
-2. 基于 [浏览器夹具](../../../scripts/acceptance/ben-01-03-browser.mjs) 和 [Go 入口](../../../apps/bento-server/internal/server/pdf_isolation_browser_test.go) 使用临时测试覆盖文件，运行 `go -C apps/bento-server test -overlay=<overlay.json> -race -count=1 -v -run '^TestSavedPDFIsolationBrowser$' ./internal/server`。仅三档正常路径，未将临时夹具纳入仓库。调整测试容器的两个 PDF 限额，使用 sizedPdf 在 trailer 前补空白，按表中顺序由同一成员从门户打开 DSH，逐件通过文件选择控件上传。检查 201、界面保存路径、卷内长度和摘要，关闭初始浏览器上下文。
+2. 基于 [浏览器夹具](../../../scripts/acceptance/ben-01-03-browser.mjs) 和 [Go 入口](../../../apps/bento-server/internal/server/workspace_file_isolation_browser_test.go) 使用临时测试覆盖文件，运行 `go -C apps/bento-server test -overlay=<overlay.json> -race -count=1 -v -run '^TestSavedPDFIsolationBrowser$' ./internal/server`。仅三档正常路径，未将临时夹具纳入仓库。调整测试容器的两个 PDF 限额，使用 sizedPdf 在 trailer 前补空白，按表中顺序由同一成员从门户打开 DSH，逐件通过文件选择控件上传。检查 201、界面保存路径、卷内长度和摘要，关闭初始浏览器上下文。
 3. 每件新开浏览器上下文重登，在 /workspace 创建 DSH 会话，用 [readPdf](../../../scripts/acceptance/ben-a02-lifecycle.mjs) 的 RPC 流程把测试附件上限调为 100 MiB，在浏览器内核对完整 Blob 的长度、SHA-256、路径、偏移和 EOF。按文件名、原路径分别查询，均返回 200 且路径和字节数正确。右键原生文件菜单下载，核对保存名、字节数与摘要。全部完成后卷快照不变。
 4. 按[计时设计](../../30-designs/TIMEOUT-AND-TIMING.md)的三档评审预算作单样本对照。以 Playwright 进程单调时钟从上传请求事件计到页面确认，从触发菜单下载前计到浏览器保存完成，单步观察 120 秒。下表为修复后结果，四份摘要分别来自源件、卷、DSH 和浏览器。每档各方向只有一个样本，不能判定成功率或 P95。
 

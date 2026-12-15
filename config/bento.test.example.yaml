@@ -21,8 +21,6 @@ workspace:
     storage_class: replace-with-test-class
     capacity: 1Gi
     access_mode: ReadWriteOncePod
-    pdf_max_bytes: 262144
-    pdf_workspace_quota_bytes: 1048576
 
 gateway:
     ticket_ttl: 8s
