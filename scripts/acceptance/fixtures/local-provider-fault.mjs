@@ -11,7 +11,7 @@ async function listen(server) {
 
 // Every proxy is scoped to a single test bridge. Other lanes still use their
 // original Docker and Lima endpoints throughout the fault.
-export async function startProviderFault(port, embed) {
+export async function startProviderFault(port, embed, apiPort = 3000) {
     let interrupted = false;
     let lostCreate = false;
     let creates = 0;
@@ -45,7 +45,7 @@ export async function startProviderFault(port, embed) {
               const outgoing = request(
                   {
                       hostname: "127.0.0.1",
-                      port: 3000,
+                      port: apiPort,
                       method: incoming.method,
                       path: incoming.url,
                       headers: incoming.headers,

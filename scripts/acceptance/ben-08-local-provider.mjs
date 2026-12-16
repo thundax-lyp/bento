@@ -1,5 +1,7 @@
+import { access, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { readWorkspaceFile, uploadWorkspaceAttachment } from "./native-workspace-files.mjs";
@@ -16,9 +18,10 @@ const browser = await chromium.launch({
 });
 let stage = "login";
 try {
-    const login = async (subject) => {
+    const login = async (subject, userAgent) => {
         const context = await browser.newContext({
             ignoreHTTPSErrors: true,
+            userAgent,
             locale: "en-US",
         });
         await context.addCookies([
@@ -83,8 +86,8 @@ try {
             },
             { url, key: randomUUID() },
         );
-    async function openWorkspace() {
-        const entry = alice.waitForResponse(
+    async function openWorkspace(page = alice) {
+        const entry = page.waitForResponse(
             (response) => new URL(response.url()).pathname === "/_bento/entry",
             { timeout: 180_000 },
         );
@@ -99,19 +102,21 @@ try {
             )
                 navigating = true;
         };
-        alice.on("response", onAccess);
+        page.on("response", onAccess);
         try {
-            const open = alice.locator("#open");
-            const refresh = alice.locator("#refresh");
+            // Initial refresh can hide #refresh while Playwright waits for a stable
+            // button. Re-resolve the current action on every click attempt.
+            const action = page.locator("#refresh:visible:enabled, #open:visible:enabled");
             for (;;) {
-                if (!navigating && alice.url().startsWith(portal + "/")) {
-                    if (
-                        (await refresh.isVisible()) &&
-                        (await refresh.isEnabled())
-                    )
-                        await refresh.click();
-                    if (await open.isEnabled()) await open.click();
-                }
+                if (
+                    !navigating &&
+                    page.url().startsWith(portal + "/") &&
+                    (await action.isVisible())
+                )
+                    await Promise.race([
+                        entry,
+                        action.click({ noWaitAfter: true }),
+                    ]);
                 const response = await Promise.race([entry, delay(1000)]);
                 if (response) {
                     assert.equal(response.status(), 303);
@@ -123,7 +128,7 @@ try {
                 "Portal response sequence:",
                 portalStatus.slice(-15).join(" "),
             );
-            const state = await alice
+            const state = await page
                 .locator("#status")
                 .textContent({ timeout: 1000 })
                 .catch(() => null);
@@ -131,9 +136,9 @@ try {
                 console.error("Portal status:", state);
             throw error;
         } finally {
-            alice.off("response", onAccess);
+            page.off("response", onAccess);
         }
-        await alice.waitForURL(
+        await page.waitForURL(
             (url) =>
                 url.hostname.endsWith(".env.test") &&
                 url.origin !== portal &&
@@ -184,6 +189,73 @@ try {
     const source = await uploadWorkspaceAttachment(alice, origin, sessionId);
     await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
 
+    const fixture = process.env.BENTO_TEST_WORKSPACE_FIXTURE;
+    const rootFile = fixture && {
+        path: "/workspace/ben-" + before.workspaceId + ".txt",
+        bytes: Buffer.byteLength(before.workspaceId),
+        sha256: createHash("sha256").update(before.workspaceId).digest("hex"),
+    };
+    async function verifyRootFile(phase) {
+        stage = "Workspace root " + phase;
+        await readWorkspaceFile(alice, origin, rootFile, 15000, assert.ok);
+        console.log(JSON.stringify({ phase, rootFile }));
+    }
+    if (rootFile) {
+        await writeFile(join(fixture, "workspace.ready"), before.workspaceId, { flag: "wx" });
+        const deadline = Date.now() + 60000;
+        for (;;) {
+            try {
+                await access(join(fixture, "workspace.done"));
+                break;
+            } catch (error) {
+                if (error.code !== "ENOENT" || Date.now() >= deadline) throw error;
+                await delay(250);
+            }
+        }
+        await verifyRootFile("before");
+    }
+    const transfer = process.env.BENTO_TEST_TRANSFER_REOPEN === "1"
+        ? await transferFiles()
+        : null;
+
+    // The operator drives the two real cutovers outside the browser.
+    // A signal alone is insufficient: reauthorize and read both objects.
+    const checkpoints = process.env.BENTO_TEST_PROVIDER_CUTOVERS;
+    if (checkpoints) {
+        const target = process.env.BENTO_TEST_PROVIDER_CUTOVER;
+        assert.ok(["gateway", "database"].includes(target));
+        stage = "cutover " + target;
+        const signal = join(checkpoints, target);
+        const started = Date.now();
+        await writeFile(signal + ".ready", String(started), { flag: "wx" });
+        for (;;) {
+            try {
+                await access(signal + ".done");
+                break;
+            } catch (err) {
+                if (err.code !== "ENOENT" || Date.now() - started > 120000)
+                    throw err;
+                await delay(250);
+            }
+        }
+        await alice.goto(portal + "/");
+        await openWorkspace();
+        assert.deepEqual(await summary(), before);
+        const result = await rpc("session/projections", {
+            request: { sessionId },
+        });
+        assert.equal(result.values.title, title);
+        await readWorkspaceFile(alice, origin, source, 15000, assert.ok);
+        console.log(
+            JSON.stringify({
+                target,
+                elapsedMs: Date.now() - started,
+                workspace: before.workspaceId,
+                sessionId,
+                sha256: source.sha256,
+            }),
+        );
+    }
     stage = "reject unsupported stop";
     await alice.goto(portal + "/");
     await alice.locator("#close-limits").waitFor({ state: "visible" });
@@ -292,6 +364,124 @@ try {
     });
     assert.equal(original.values.title, title);
     await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
+    if (rootFile) await verifyRootFile("after");
+    if (transfer) await transferFiles(transfer);
+    else if (process.env.BENTO_TEST_TRANSFER === "1") await transferFiles();
+    async function transferFiles(previous) {
+        const files = [];
+        for (const size of [1, 10, 100]) {
+            stage = (previous ? "restore " : "transfer ") + size + " MiB";
+            const prior = previous?.find((file) => file.size === size);
+            if (previous) assert.ok(prior);
+            const name = prior?.name ?? "transfer-" + randomUUID() + ".bin";
+            const result = await alice.evaluate(
+                async ({ name, size, sessionId, expected }) => {
+                    async function digest(bytes) {
+                        return Array.from(
+                            new Uint8Array(
+                                await crypto.subtle.digest("SHA-256", bytes),
+                            ),
+                            (n) => n.toString(16).padStart(2, "0"),
+                        ).join("");
+                    }
+                    let sha256 = expected;
+                    let uploadMs;
+                    const length = size * 1024 * 1024;
+                    if (!expected) {
+                        const data = new Uint8Array(size * 1024 * 1024);
+                        for (let i = 0; i < data.length; i += 65536)
+                            crypto.getRandomValues(data.subarray(i, i + 65536));
+                        sha256 = await digest(data);
+                        const start = performance.now();
+                        const upload = await fetch(
+                            "/api/session/uploadFileBinary?" +
+                                new URLSearchParams({ sessionId, name }),
+                            {
+                                method: "POST",
+                                headers: { "Content-Type": "application/octet-stream" },
+                                body: new Blob([data], { type: "application/octet-stream" }),
+                                signal: AbortSignal.timeout(120000),
+                            },
+                        );
+                        const receipt = await upload.json();
+                        uploadMs = performance.now() - start;
+                        if (
+                            upload.status !== 200 ||
+                            !receipt.ok || !receipt.value?.receiptId ||
+                            receipt.value.file?.attachmentId !== "sha256:" + sha256 ||
+                            receipt.value.file.name !== name ||
+                            receipt.value.file.bytes !== data.length
+                        )
+                            return { upload: upload.status };
+                    }
+                    const path = "/workspace/.dsh/attachments/v1/files/" + sha256.slice(0, 2) + "/" + sha256 + "/" + name;
+                    const downloadStart = performance.now();
+                    const received = new Uint8Array(length);
+                    for (let offset = 0; offset < length;) {
+                        const rpcId = crypto.randomUUID();
+                        const response = await fetch(
+                            "/api/workspaceFiles/readBytes",
+                            {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                signal: AbortSignal.timeout(120000),
+                                body: JSON.stringify({
+                                    type: "client-request",
+                                    rpcId,
+                                    method: "workspaceFiles/readBytes",
+                                    payload: {
+                                        args: {
+                                            workspaceFileScopeId: sessionId,
+                                            path,
+                                            options: { range: { offset } },
+                                        },
+                                    },
+                                }),
+                            },
+                        );
+                        if (
+                            !response.ok ||
+                            !response.headers
+                                .get("content-type")
+                                ?.startsWith("multipart/form-data")
+                        )
+                            return { download: response.status, uploadMs };
+                        const parts = await response.formData();
+                        const envelope = JSON.parse(parts.get("metadata"));
+                        const attachment = envelope.attachments?.find(
+                            (item) =>
+                                item.codec === "bytes" && item.path?.[0] === "data",
+                        );
+                        const bytes = await parts
+                            .get(attachment.part)
+                            .arrayBuffer();
+                        const read = envelope.result.value;
+                        const end = offset + bytes.byteLength;
+                        if (
+                            envelope.rpcId !== rpcId ||
+                            !envelope.result.ok ||
+                            read.offset !== offset ||
+                            read.absolutePath !== path ||
+                            !bytes.byteLength ||
+                            end > length ||
+                            read.eof !== (end === length)
+                        )
+                            return { verified: false, offset };
+                        received.set(new Uint8Array(bytes), offset);
+                        offset = end;
+                    }
+                    const downloadMs = performance.now() - downloadStart;
+                    const verified = (await digest(received)) === sha256;
+                    return { uploadMs, downloadMs, sha256, verified };
+                },
+                { name, size, sessionId, expected: prior?.sha256 },
+            );
+            console.log(JSON.stringify({ stage, sizeMiB: size, ...result }));
+            assert.equal(result.verified, true);
+            files.push({ name, size, sha256: result.sha256 });
+        }
+        return files;
+    }
     let connectionFaultVerified = false;
     if (faultURL) {
         const evidence = await (await fault("evidence")).json();
@@ -304,8 +494,123 @@ try {
         }
         connectionFaultVerified = true;
     }
+    let revocation;
+    if (process.env.BENTO_TEST_PROVIDER_REVOKE === "1") {
+        stage = "secondary login";
+        const other = await login("admitted", "BentoAcceptanceSecondary");
+        await openWorkspace(other);
+        const operator = await login("operator");
+        const pages = [alice, other];
+        stage = "live connections";
+        await Promise.all(
+            pages.map((page) =>
+                page.evaluate(
+                    () =>
+                        new Promise((resolve, reject) => {
+                            const ws = new WebSocket(
+                                "wss://" + location.host + "/api/remote.mux",
+                            );
+                            window.probe = ws;
+                            ws.onopen = () => resolve();
+                            ws.onerror = () =>
+                                reject(new Error("mux open failed"));
+                            ws.onclose = () => {
+                                window.closedAt = Date.now();
+                            };
+                            setTimeout(
+                                () => reject(new Error("mux open timeout")),
+                                10000,
+                            );
+                        }),
+                ),
+            ),
+        );
+        if (process.env.BENTO_TEST_PROVIDER_QUOTA === "1") {
+            stage = "member connection quota";
+            const rejection = await alice.evaluate(async () => {
+                window.extraConnections = [];
+                for (let i = 0; i < 7; i++) {
+                    const result = await new Promise((resolve) => {
+                        const ws = new WebSocket(
+                            "wss://" + location.host + "/api/remote.mux",
+                        );
+                        ws.onopen = () => {
+                            window.extraConnections.push(ws);
+                            resolve("open");
+                        };
+                        ws.onerror = () => resolve("denied");
+                        setTimeout(() => resolve("timeout"), 10000);
+                    });
+                    if (result === "timeout") throw new Error("quota timeout");
+                    if (result === "denied") break;
+                }
+                const response = await fetch("/", {
+                    headers: { Accept: "text/event-stream" },
+                    signal: AbortSignal.timeout(10000),
+                });
+                return {
+                    status: response.status,
+                    code: (await response.json()).error,
+                };
+            });
+            assert.deepEqual(rejection, {
+                status: 429,
+                code: "member_connection_limit",
+            });
+            console.log(JSON.stringify(rejection));
+        }
+        stage = "operator exit";
+        const receipt = await operator.evaluate(async () => {
+            const response = await fetch(
+                "/api/v1/ops/members/local-provider-alice/exit",
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": crypto.randomUUID(),
+                    },
+                    body: JSON.stringify({
+                        reason: "local provider active connection acceptance",
+                    }),
+                },
+            );
+            return { status: response.status, body: await response.json() };
+        });
+        assert.equal(receipt.status, 202);
+        assert.equal(receipt.body.memberState, "revoked");
+        const effective = Date.parse(receipt.body.effectiveAt);
+        stage = "disconnect and deny";
+        revocation = await Promise.all(
+            pages.map(async (page) => {
+                await page.waitForFunction(() => window.closedAt, null, {
+                    timeout: 30000,
+                });
+                const ms =
+                    (await page.evaluate(() => window.closedAt)) - effective;
+                assert.ok(ms >= 0 && ms <= 30000);
+                assert.equal((await get(page, origin + "/")).status, 401);
+                const reconnect = await page.evaluate(
+                    () =>
+                        new Promise((resolve) => {
+                            const ws = new WebSocket(
+                                "wss://" + location.host + "/api/remote.mux",
+                            );
+                            ws.onopen = () => {
+                                ws.close();
+                                resolve("opened");
+                            };
+                            ws.onerror = () => resolve("denied");
+                            setTimeout(() => resolve("timeout"), 10000);
+                        }),
+                );
+                assert.equal(reconnect, "denied");
+                return { ms, reconnect };
+            }),
+        );
+    }
     console.log(
         JSON.stringify({
+            revocation,
             connectionFaultVerified,
             lostReleaseConfirmation: true,
             workspace: before.workspaceId,
