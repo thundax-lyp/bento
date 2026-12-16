@@ -1,10 +1,18 @@
 # BEN-13-02 异常发现及响应开发联验
 
-## 2026-12-16 应用回归
+## 2026-12-16 L3 应用复验
 
-B 线从 e1a2fbe 到 34bfcf2。本机 macOS arm64、Go 1.25.3、独占 PostgreSQL 17.12，沿用下述双 handler、测试 OIDC、HTTPS、Gateway 与回环接收器。五类应用回归通过，正式验收待 MASTER 核准环境等效性。server-007 别名无法解析，环境文件目标未登录成功，未确认 L3 部署或资源状态。本次临时库已停止并清理。
+server-007 交互登录后核实 L3 五容器停止，另起 postgres:17（82903352d6fa，17.11，512 MiB，单核），独立匿名卷、空 public schema、回环 58083。宿主前后可用 24 GiB。按下表同一夹具和断言复跑，五类通过，待 MASTER 独立确认。
 
-原件位于本线 `e2e/evidence/BEN-13-02/e1a2fbe-b/`。按下文单测命令复跑。before.log 在新断言下报 `connection_capacity: missing or mismatched original operation`。after.log 实跑 12.14 秒通过，SHA-256 为 `9b4032eb01bd8745c5c071ccfa1f2ef1ba85317f14b17cf951d9d36a70ccff6f`。
+从 34bfcf2 用 Go 1.25.3 在本机执行 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server test -c ./internal/server -o /tmp/server.test`，上传后两端 SHA-256 均为 `a86645092d343197a66fffbbf63dabf0241a30e0d5006a24d90aef1a6fd5aa5e`。在专属目录配置 BENTO_AUTH_TEST_DATABASE_URL 指向独立库，执行 `./server.test -test.run '^TestOperationsAlerts$' -test.count=1 -test.v`，12.27 秒 PASS，无跳过。
+
+逐对核对 6 次开启和 6 次结案，Workspace、原操作、类型和开启时间一致。ID 2 为 rejection_cleared，表示拒绝解除，其余结果与下表相同。下述日志敏感标记零命中。已清理远端目录、容器和匿名卷。项目外复核件 `~/.local/state/bento-b/evidence/BEN-13-02/l3-34bfcf2/run.log` 两端 SHA-256 均为 `3abdf126ba42b2a34be204bcb9719df72f75faa348db8309e4a0d5261949c36d`。
+
+## 2026-12-16 本机预验
+
+B 线从 e1a2fbe 到 34bfcf2。本机 macOS arm64、Go 1.25.3、独占 PostgreSQL 17.12，沿用下述双 handler、测试 OIDC、HTTPS、Gateway 与回环接收器。五类应用回归通过，随后在 L3 复验。初次连接时 server-007 别名无法解析，环境文件目标未登录成功，未确认 L3 部署或资源状态。本次临时库已停止并清理。
+
+原件位于本线 `~/.local/state/bento-b/evidence/BEN-13-02/e1a2fbe-b/`。按下文单测命令复跑。before.log 在新断言下报 `connection_capacity: missing or mismatched original operation`。after.log 实跑 12.14 秒通过，SHA-256 为 `9b4032eb01bd8745c5c071ccfa1f2ef1ba85317f14b17cf951d9d36a70ccff6f`。
 
 | 告警 ID | 注入与恢复                                                       | 结案结果                                                    |
 | ------- | ---------------------------------------------------------------- | ----------------------------------------------------------- |
