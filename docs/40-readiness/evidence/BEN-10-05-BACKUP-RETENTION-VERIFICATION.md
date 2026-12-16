@@ -81,3 +81,28 @@ A 线使用专用 Lima Ubuntu 26.04、Docker 29.10.2、双 K3s v1.34.1+k3s1、Ho
 - 20:01:02.132 为仍在保留期的长版本封口，连续覆盖日志位置 2 至 16。恢复前移走对照卷的原 PDF。恢复和开放后，3 个旧门户会话和 3 个旧网关凭据均返回 401。销毁与撤权成员经 OIDC 新登录仍无法打开 Workspace。同一销毁操作仍为 `destroyed`，在线删除为 `confirmed`。对照成员重开原卷，从原路径读回 337 字节，SHA-256 为 `64ba9509d8359fbe4f68bdf31fa46fc3ad9ff4e685de51f85e7313efdc7abfc2`，DSH 配置标记一致。恢复后按原操作对账仍为 `retained`，并正常释放对照卷。
 - 长版本自然到期后，对账前回读 `pending_confirmation`。20:13:13.494 对账完成，两版本目标归档均已处置，原操作回读 `expired_disposed` 和处置时间。再次重投时长版本回执、处置时间及仍受保护的对照归档摘要均保持一致。
 - 实现提交为 `b06120b`、`aae168d`、`ab388b6` 和 `83854c2`。补充期限表示范围校验后构建的运营镜像索引为 `sha256:0d319e05a779969675ddd2469ff5c4849d25b28138b948af002e78c686decd16`，用默认容器入口在恢复后重投成功。本线 `npm run check` 通过。另在已合入 BEN-10-04 的主干 `c10a408` 上用独立 PostgreSQL 执行 `TestDestructionRequestHTTP`，验证原申请人和运营方的备份状态读回、到期前后的状态转换，以及原销毁锁定。
+
+## 2026-12-16 C 线复核（P03 受阻）
+
+基线 `312e5eb` 与 L4 标记 `ef664e1` 的 Git 差异仅在 docs。本次仅扩展测试。L4 常驻 /server SHA-256 与 BEN-10-04 记录相同，为 `27e7886f7ce75d8728362a9d85412d1ebb014dc932ddfc07435292f08c2758c9`。五容器运行，按门户域名访问 / 与 /login 均为 303，直接用回环 IP 为 404。dev realm 配置启用一个开发账号，未登录。库中一个准入主体、一个 Workspace、零条备份投影，静态 PVC 已绑定。未在常驻卷上销毁或恢复。
+
+按 C 线派单在 Mac 临时目录和独立 PostgreSQL 上验证应用断言。原始输出及巡检脚本存于 server-007 的 `~/bento-dev/bento-l4/dev-ef664e1/e2e/evidence/BEN-10-05/c-312e5eb-01/`。从本 PR 仓库根执行，需本机 PostgreSQL 工具、Node 和 Go。
+
+```sh
+ssh "${L4_SSH_TARGET:?set authorized server-007 SSH alias}" 'cd ~/bento-dev/bento-l4/dev-ef664e1/e2e/evidence/BEN-10-05/c-312e5eb-01 && sha256sum -c SHA256SUMS && bash inspect.sh'
+(
+set -e
+T=$(mktemp -d /tmp/ben1005.XXXXXX)
+initdb -D "$T/db" -A trust -U bento >/dev/null
+pg_ctl -D "$T/db" -l "$T/log" -o "-k $T -h ''" start
+trap 'pg_ctl -D "$T/db" stop' EXIT
+node --test scripts/recovery/retention.test.mjs
+cd apps/bento-server
+BENTO_WORKSPACE_TEST_DATABASE_URL="postgres://bento@/postgres?host=$T&sslmode=disable" go test -count=1 -v ./internal/workspace -run '^TestDestructionRequestHTTP$'
+)
+```
+
+- HTTP 测试通过。原申请人和运营方查到在线删除 confirmed，保留期内有 backupRetainUntil，到期未对账回到 pending_confirmation，完成后有 backupDisposedAt 和 expired_disposed。这里直接写入合成投影，仅断言时间字段存在。
+- Node 三项通过。临时文件模拟配对归档，数据库、签名和时钟使用测试替身。短版本改名及删除后中断均可续跑，缺最终回执时对账和恢复校验都拒绝。补齐证据和归档后仍保留长版本，推进时钟越过长版本期限后目标归档消失，重投保持处置投影和两份回执不变。另核对同卷重开证明和异机回执签名约束。
+- 上述 A 线 ext4 记录支持当时的真实双版本、重新登录拒绝和对照卷读回。此后 `cf250f9`、`f0b40bb`、`5418afe` 改动授权、异机处置和历史卷证明，不能据此认定当前版本已完成恢复。现有 L4 单沙盒与上文双 K3s 专用夹具不匹配，未执行整套还原。需 MASTER 协调独占恢复窗口，平台方提供空白隔离目标、独立介质和可信记录，按上文全流程复验授权、销毁筛选、新会话拒绝及对照卷读回。
+- 生产专项仍缺运营方核准的保留期限与恢复授权、备份方全介质及副本清册和到期凭证、平台方目标环境演练。短期限和合成投影无法证明生产覆盖。
