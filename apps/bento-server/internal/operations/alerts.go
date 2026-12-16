@@ -82,7 +82,7 @@ WITH failed AS MATERIALIZED (
  SELECT 'allocation_errors'::text AS kind, workspace_id AS scope, workspace_id, operation_id FROM failed
  WHERE (SELECT count(*) FROM failed) >= $1
  UNION ALL
- SELECT 'connection_capacity', w.workspace_id, w.workspace_id, ''
+ SELECT 'connection_capacity', w.workspace_id, w.workspace_id, w.operation_id
  FROM default_workspace w JOIN (
    SELECT member_id FROM gateway_connection_slot GROUP BY member_id HAVING count(*)::numeric * 100 >= $2::numeric * $3::int
  ) slots USING (member_id) WHERE $2 > 0 AND NOT w.archived
