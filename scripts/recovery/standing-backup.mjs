@@ -1,4 +1,4 @@
-// Dedicated B acceptance storage only. Never publish a restored database or mount an archived volume.
+// Dedicated acceptance storage only. Never publish a restored database or mount an archived volume.
 import { generateKeyPairSync, sign as signReceipt } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { receiptBody, verifyReceipt } from './replica-receipt.mjs';
@@ -12,12 +12,15 @@ import { replayStanding, replayRecord, replayReplica } from './destruction-repla
 
 process.umask(0o077);
 const local = process.env.BENTO_BACKUP_REPLICA === 'true';
-const worker = local ? 'bento-b-offline-replica' : 'bento-l3-standing-1001';
+const worker = local ? process.env.BENTO_BACKUP_CONTAINER : process.env.BENTO_BACKUP_SOURCE;
+assert.match(worker, local ? /^bento-test-[a-z0-9]{1,16}-replica$/ : /^bento-test-[a-z0-9]{1,16}-standing$/);
+const context = process.env.BENTO_BACKUP_SOURCE_CONTEXT;
+if (!local) assert.match(context, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/);
 const root = join(process.cwd(), 'archives');
 const evidence = join(process.cwd(), 'authority');
 const keyPath = join(evidence, 'key');
 const [action, argument] = process.argv.slice(2);
-const run = (args, options = {}) => execFileSync(local ? args[0] : 'docker', local ? args.slice(1) : args, { encoding: 'utf8', ...options })?.trim();
+const run = (args, options = {}) => execFileSync(local ? args[0] : 'docker', local ? args.slice(1) : ['--context', context, ...args], { encoding: 'utf8', ...options })?.trim();
 const db = (...args) => local ? args : ['exec', '-i', worker + '-db', ...args];
 const postgres = (database, input) => run(db('psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', database), { input });
 const query = sql => postgres('bento', sql);

@@ -60,7 +60,7 @@ const proxyConfig = { server: `http://127.0.0.1:${proxy.address().port}` };
 
 const browser = await chromium.launch({
     proxy: proxyConfig,
-    executablePath: process.env.BENTO_RECOVERY_BROWSER ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: process.env.BENTO_RECOVERY_BROWSER || undefined,
     args: [
         `--host-resolver-rules=MAP *.${domain} 127.0.0.1:${port}`,
         '--ignore-certificate-errors-spki-list=' + readFileSync(join(fixture, 'tls-spki.txt'), 'utf8').trim(),

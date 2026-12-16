@@ -27,6 +27,7 @@ if (!process.argv.includes("--go-only")) {
     run(process.execPath, [
         "--test",
         "deploy/images/dsh/capacity.test.mjs",
+        "scripts/recovery/fixtures.test.mjs",
         "scripts/recovery/retention.test.mjs",
         "scripts/recovery/external-record-smoke.test.mjs",
         "scripts/acceptance/fixtures/provider-signal.test.mjs",
