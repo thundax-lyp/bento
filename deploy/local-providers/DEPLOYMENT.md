@@ -88,6 +88,19 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 
 设置 `BENTO_TEST_TRANSFER=1` 后，在重开并核对原附件之后，分别上传 1、10、100 MiB 原生附件并读回校验。仅用于一次性测试环境，保留附件直至清理；这不覆盖大文件归档恢复，也不改变服务端上限。
 
-服务器独立 Embed 复验另设 `BENTO_TEST_EMBED_SHORT_DNS=1`，仅为测试沙盒中的 DSH 设置 `RES_OPTIONS="attempts:1 timeout:1"`。该配置降低解析重试预算，可能提前报告解析失败，未修改宿主机解析器。默认不启用。
-
 连接限额专项同时设置 `BENTO_TEST_PROVIDER_REVOKE=1` 和 `BENTO_TEST_PROVIDER_QUOTA=1`。同一成员分别登录两个代理，在原生连接基础上继续建立 WebSocket 直到受限，使用声明事件流的请求核对 429 与 `member_connection_limit`。退出前核对数据库中该成员有 6 个名额且属于两个代理，再验证两条活动连接断开与拒绝重连。该专项目标不包含 20 个并发环境的吞吐。
+
+## BEN-08-01 原生附件复验
+
+Embed 在沙盒内 DNS 无响应时，可在启动桥接进程前设置 `BENTO_TEST_EMBED_SHORT_DNS=1` 做对照。仅新准备的沙盒启动脚本向 DSH 传入 `RES_OPTIONS="attempts:1 timeout:1"`，已有运行实例不变。未设置时使用原解析器配置。此选项缩短失败等待，可能使慢 DNS 更早失败。需要正常解析的服务须另行验证。不要关闭绑定复核或放宽网关超时。
+
+OpenShell 派生镜像仅为固定摘要的 DSH 0.2.2-rc.5 附件库调整目录同步边界。前提是镜像已创建 `/workspace`，释放时 Gateway 保留该沙盒登记，重开仍使用原 Workspace。新建 `.dsh` 仍须同步 `/workspace`，其他主目录沿用上游行为。升级依赖时若摘要不符，构建会失败，须复核上游实现。旧登记继续使用原镜像，验证时请用独立新登记，勿删除原有数据。
+
+在无卷挂载的临时容器中验证并发首次写入、目录打开失败传播及其他主目录的行为：
+
+```sh
+docker run --rm -i --network none --entrypoint node "$BENTO_OPENSHELL_IMAGE" \
+  --input-type=module < deploy/images/dsh-openshell/attachment-boundary.test.mjs
+```
+
+完整用例与未覆盖范围见[原生附件复验](../../docs/40-readiness/evidence/BEN-08-01-NATIVE-ATTACHMENT.md)。
