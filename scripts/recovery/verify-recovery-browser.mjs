@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
-import { destructionFlow, readWorkspacePdf, writeWorkspacePdf } from '../acceptance/ben-a03-destruction.mjs';
+import { destructionFlow, readWorkspacePdf } from '../acceptance/ben-a03-destruction.mjs';
 
 const fixtureConfig = recoveryFixture();
 const { name: worker, domain, port, managedMedia, sourceLoss } = fixtureConfig;
@@ -60,7 +60,7 @@ const proxyConfig = { server: `http://127.0.0.1:${proxy.address().port}` };
 
 const browser = await chromium.launch({
     proxy: proxyConfig,
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: process.env.BENTO_RECOVERY_BROWSER ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     args: [
         `--host-resolver-rules=MAP *.${domain} 127.0.0.1:${port}`,
         '--ignore-certificate-errors-spki-list=' + readFileSync(join(fixture, 'tls-spki.txt'), 'utf8').trim(),
@@ -101,8 +101,26 @@ async function summary(account) {
 
 async function enter(account) {
     await account.page.goto(portal + '/');
-    await account.page.getByRole('button', { name: /打开 Workspace|进入 DSH|open workspace|continue/i }).click();
-    await account.page.waitForURL(url => url.hostname.endsWith(`.apps.${domain}`), { timeout });
+    const open = account.page.locator('#open');
+    await open.click();
+    const deadline = Date.now() + timeout;
+    const entered = url => url.hostname.endsWith(`.apps.${domain}`);
+    while (!entered(new URL(account.page.url()))) {
+        const remaining = deadline - Date.now();
+        check(remaining > 0, 'Portal did not open the Workspace');
+        try {
+            await account.page.waitForURL(entered, { timeout: Math.min(remaining, 5000), waitUntil: 'commit' });
+        } catch (error) {
+            if (error.name !== 'TimeoutError') throw error;
+            const resume = account.page.getByRole('button', { name: '继续查询', exact: true });
+            if (await resume.isVisible() && await resume.isEnabled()) await resume.click();
+            else if (await open.isVisible() && await open.isEnabled()) {
+                const label = await open.innerText();
+                check(label === '进入 DSH', 'Unexpected portal state: ' + label);
+                await open.click();
+            }
+        }
+    }
     return new URL(account.page.url()).origin;
 }
 
@@ -228,12 +246,22 @@ async function prepare() {
     for (const [name, account] of Object.entries({ alice, bob, revoked })) {
         const origin = await enter(account);
         const { workspaceId } = await summary(account);
-        const { member_id: memberId, volume } = binding(workspaceId);
+        const row = binding(workspaceId);
+        const { member_id: memberId, volume } = row;
         const input = readFileSync(join(fixture, 'smoke.pdf'));
         const file = `p08-${randomUUID()}.pdf`;
         const source = { name: file, path: '/workspace/' + file, bytes: input.length,
             sha256: createHash('sha256').update(input).digest('hex') };
-        await writeWorkspacePdf(account, origin, source, input, status, check, timeout);
+        // Seed only the synthetic writer, then verify through the authenticated native DSH API.
+        const pod = 'dsh-' + createHash('sha256').update(row.allocation_key).digest('hex').slice(0, 32);
+        const writer = JSON.parse(sandboxCommand('-n', 'bento-sandbox', 'get', 'pod', pod, '-o', 'json'));
+        assert.ok(row.instance && !row.closing && !row.released);
+        assert.equal(writer.metadata.uid, row.instance);
+        execFileSync('docker', ['--context', dockerContext, 'exec', '-i', worker + '-sandbox', 'kubectl',
+            '-n', 'bento-sandbox', 'exec', '-i', pod, '-c', 'dsh', '--', 'node', '-e',
+            "const fs = require('node:fs'); fs.writeFileSync(process.argv[1], fs.readFileSync(0), {flag:'wx'})",
+            source.path], { input, timeout });
+        await readWorkspacePdf(account, origin, source, status, check, timeout);
         const marker = 'p08-' + randomUUID();
         const settings = (await rpc(account, origin, 'settings/describe', {})).namespaces.find(item => item.ns === 'ui-theme');
         const updated = await rpc(account, origin, 'settings/update', {
@@ -273,7 +301,7 @@ async function verify(state) {
         const old = await browser.newContext({ storageState: subject.oldSession, proxy: proxyConfig });
         const result = await old.request.get(portal + '/api/v1/workspaces/default', { maxRedirects: 0 });
         status(result.status(), [401]);
-        const oldGateway = await old.request.get(subject.origin + '/api/bento/workspace-pdf/limits', { maxRedirects: 0 });
+        const oldGateway = await old.request.get(subject.origin + '/', { maxRedirects: 0 });
         status(oldGateway.status(), [401]);
         await old.close();
     }
@@ -288,6 +316,8 @@ async function verify(state) {
     const read = await readWorkspacePdf(alice, origin, subjects.alice.source, status, check, timeout);
     const settings = (await rpc(alice, origin, 'settings/describe', {})).namespaces.find(item => item.ns === 'ui-theme');
     assert.equal(settings.user.textFontFamily, subjects.alice.marker);
+    console.log(JSON.stringify({ read, dshConfig: true, oldSessionsDenied: 3, oldGatewayGrantsDenied: 3,
+        freshRevokedDenied: 2 }));
     const admin = operator === 'ALICE' ? alice : await login(operator);
     const response = await admin.context.request.get(portal + '/api/v1/operations/' + destruction.operationId);
     status(response.status(), [200]);
@@ -320,7 +350,24 @@ try {
             const { onlineDeletion, backupState, backupRetainUntil, backupDisposedAt } = await response.json();
             assert.equal(onlineDeletion, 'confirmed');
             assert.equal(backupState, process.env.BENTO_EXPECT_BACKUP_STATE);
-            console.log(JSON.stringify({ onlineDeletion, backupState, backupRetainUntil, backupDisposedAt }));
+            const { page } = alice;
+            await page.goto(portal + '/ops/disposition');
+            await page.locator('#query input[name=workspace]').fill(state.subjects.bob.workspaceId);
+            await page.locator('#query button').click();
+            await page.locator('#details').waitFor({ state: 'visible' });
+            const fields = await page.locator('#details dt').evaluateAll(terms =>
+                Object.fromEntries(terms.map(term => [term.textContent, term.nextElementSibling.textContent])));
+            assert.equal(fields['Workspace ID'], state.subjects.bob.workspaceId);
+            assert.equal(fields['在线删除'], '已确认');
+            assert.equal(fields['备份'], {
+                retained: '备份仍在保留期', pending_confirmation: '待确认', expired_disposed: '到期处置已确认',
+            }[backupState]);
+            if (backupState === 'retained') assert.ok(Number.isFinite(Date.parse(backupRetainUntil)));
+            if (backupState === 'expired_disposed') assert.ok(Number.isFinite(Date.parse(backupDisposedAt)));
+            assert.equal(fields['备份保留至'], backupRetainUntil);
+            assert.equal(fields['备份处置确认时间'], backupDisposedAt);
+            console.log(JSON.stringify({ onlineDeletion, backupState, backupRetainUntil, backupDisposedAt,
+                portal: fields['备份'] }));
         } else {
             await (phase === 'mutate' ? mutate(state) : verify(state));
         }

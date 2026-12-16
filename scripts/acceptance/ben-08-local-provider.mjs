@@ -269,6 +269,7 @@ try {
     assert.equal(await alice.locator("#release").isEnabled(), true);
     const limits = await alice.locator("#close-limits").innerText();
     assert.match(limits, /不支持停止、挂起、原进程恢复/);
+    assert.match(limits, /核对已保存的文件和会话.*更换实例后原进程不会延续/);
     assert.equal(
         await alice.getByRole("button", { name: /停止|挂起|恢复/ }).count(),
         0,

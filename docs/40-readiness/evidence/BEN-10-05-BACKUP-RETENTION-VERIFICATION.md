@@ -2,6 +2,8 @@
 
 适用 [BEN-10-05](../../10-requirements/BENTO-REQUIREMENTS.md#ben-10-workspace-销毁)、[K8S-P08](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p08-备份配对还原和防止旧授权复活) 及 [B 线配对恢复基线](BEN-11-02-PAIRED-RECOVERY-VERIFICATION.md)。
 
+**BEN-10-05 功能验收通过。** 见本文末尾 C 线隔离恢复复验。生产专项仍见 BEN-P03。
+
 ## 隔离边界
 
 - 仅使用 C 线的双 K3s、PostgreSQL、Keycloak 和 HostPath CSI。受控介质为初始为空的私有目录。外部私有目录持有签名密钥、清册、可信封口、先行处置记录和处置回执。源 PostgreSQL 在排除于配对转储的 schema 中保存清册标识及当前签名。清册初始化时已有 Workspace 的历史覆盖未确认。
@@ -81,3 +83,138 @@ A 线使用专用 Lima Ubuntu 26.04、Docker 29.10.2、双 K3s v1.34.1+k3s1、Ho
 - 20:01:02.132 为仍在保留期的长版本封口，连续覆盖日志位置 2 至 16。恢复前移走对照卷的原 PDF。恢复和开放后，3 个旧门户会话和 3 个旧网关凭据均返回 401。销毁与撤权成员经 OIDC 新登录仍无法打开 Workspace。同一销毁操作仍为 `destroyed`，在线删除为 `confirmed`。对照成员重开原卷，从原路径读回 337 字节，SHA-256 为 `64ba9509d8359fbe4f68bdf31fa46fc3ad9ff4e685de51f85e7313efdc7abfc2`，DSH 配置标记一致。恢复后按原操作对账仍为 `retained`，并正常释放对照卷。
 - 长版本自然到期后，对账前回读 `pending_confirmation`。20:13:13.494 对账完成，两版本目标归档均已处置，原操作回读 `expired_disposed` 和处置时间。再次重投时长版本回执、处置时间及仍受保护的对照归档摘要均保持一致。
 - 实现提交为 `b06120b`、`aae168d`、`ab388b6` 和 `83854c2`。补充期限表示范围校验后构建的运营镜像索引为 `sha256:0d319e05a779969675ddd2469ff5c4849d25b28138b948af002e78c686decd16`，用默认容器入口在恢复后重投成功。本线 `npm run check` 通过。另在已合入 BEN-10-04 的主干 `c10a408` 上用独立 PostgreSQL 执行 `TestDestructionRequestHTTP`，验证原申请人和运营方的备份状态读回、到期前后的状态转换，以及原销毁锁定。
+
+## 2026-12-16 C 线初验（历史阶段）
+
+基线 `312e5eb` 与 L4 标记 `ef664e1` 的 Git 差异仅在 docs。本次仅扩展测试。L4 常驻 /server SHA-256 与 BEN-10-04 记录相同，为 `27e7886f7ce75d8728362a9d85412d1ebb014dc932ddfc07435292f08c2758c9`。五容器运行，按门户域名访问 / 与 /login 均为 303，直接用回环 IP 为 404。dev realm 配置启用一个开发账号，未登录。库中一个准入主体、一个 Workspace、零条备份投影，静态 PVC 已绑定。未在常驻卷上销毁或恢复。
+
+按 C 线派单在 Mac 临时目录和独立 PostgreSQL 上验证应用断言。原始输出及巡检脚本存于 server-007 的 `~/bento-dev/bento-l4/dev-ef664e1/e2e/evidence/BEN-10-05/c-312e5eb-01/`。从本 PR 仓库根执行，需本机 PostgreSQL 工具、Node 和 Go。
+
+```sh
+ssh "${L4_SSH_TARGET:?set authorized server-007 SSH alias}" 'cd ~/bento-dev/bento-l4/dev-ef664e1/e2e/evidence/BEN-10-05/c-312e5eb-01 && sha256sum -c SHA256SUMS && bash inspect.sh'
+(
+set -e
+T=$(mktemp -d /tmp/ben1005.XXXXXX)
+initdb -D "$T/db" -A trust -U bento >/dev/null
+pg_ctl -D "$T/db" -l "$T/log" -o "-k $T -h ''" start
+trap 'pg_ctl -D "$T/db" stop' EXIT
+node --test scripts/recovery/retention.test.mjs
+cd apps/bento-server
+BENTO_WORKSPACE_TEST_DATABASE_URL="postgres://bento@/postgres?host=$T&sslmode=disable" go test -count=1 -v ./internal/workspace -run '^TestDestructionRequestHTTP$'
+)
+```
+
+- HTTP 测试通过。原申请人和运营方查到在线删除 confirmed，保留期内有 backupRetainUntil，到期未对账回到 pending_confirmation，完成后有 backupDisposedAt 和 expired_disposed。这里直接写入合成投影，仅断言时间字段存在。
+- Node 三项通过。临时文件模拟配对归档，数据库、签名和时钟使用测试替身。短版本改名及删除后中断均可续跑，缺最终回执时对账和恢复校验都拒绝。补齐证据和归档后仍保留长版本，推进时钟越过长版本期限后目标归档消失，重投保持处置投影和两份回执不变。另核对同卷重开证明和异机回执签名约束。
+- 上述 A 线 ext4 记录支持当时的真实双版本、重新登录拒绝和对照卷读回。此后 `cf250f9`、`f0b40bb`、`5418afe` 改动授权、异机处置和历史卷证明，不能据此认定当前版本已完成恢复。现有 L4 单沙盒与上文双 K3s 专用夹具不匹配，未执行整套还原。需 MASTER 协调独占恢复窗口，平台方提供空白隔离目标、独立介质和可信记录，按上文全流程复验授权、销毁筛选、新会话拒绝及对照卷读回。
+- 生产专项仍缺运营方核准的保留期限与恢复授权、备份方全介质及副本清册和到期凭证、平台方目标环境演练。短期限和合成投影无法证明生产覆盖。
+
+## 2026-12-16 C 线隔离恢复复验
+
+用户授权按 #199 在等效隔离环境验证 BEN-10-05 应用断言。使用 `927b833` 构建 Linux amd64 Bento Server、HostPath 释放和销毁观察工具。同步到 `1154b02` 后核对 `git diff 927b833 1154b02 -- apps/bento-server/internal/workspace apps/bento-server/internal/environment scripts/recovery deploy/images/dsh` 为空。主干门户仅增加 stop 不受支持时的提示，不影响本次 K3s 路径和处置页。运行本 PR 的浏览器脚本。DSH 镜像标记 `ef664e1`，其构建目录与候选一致。原始记录在 L4 的 `e2e/evidence/BEN-10-05/c-927b833-02/`，包括组件摘要、集群 UID、阶段输出、归档与回执摘要。原始记录清单 SHA-256 为 `3a31d6df2b74254aa864417283d2841d5b3e3f3b4940cac20d83dd693ad435c0`。以下时间均为 UTC。
+
+双 K3s v1.34.1+k3s1、Agent Sandbox 1.0.10、HostPath CSI 1.17.1、RWOP 1 GiB、PostgreSQL 17.11、Keycloak 26.8.2 和 Chromium。源库封口后隔离，目标为同一专用 PostgreSQL 实例中的新库 `bento_recovery`。归档和可信材料放在 ext4 的不同私有目录。实际停写、卷归档、登录、授权重放、过期删除和恢复读回均在专属夹具运行。短期限按真实时钟到期。生产 30 天滚动保留、全介质覆盖、独立故障域与目标负载指标仍按 BEN-P03 验证。
+
+第一轮独立运营账号没有已验证卷，恢复门禁拒绝该账号查询（401）。保留该结果。两份目标归档最终处置于 07:29:06.338，重投时间及回执不变。第二轮在新库初始化前指定对照成员为运营方，原恢复白名单规则不变。仅使用第二轮同一操作串联完整断言。
+
+### 第二轮断言
+
+- 两次备份分别于 07:33:14.529 和 07:33:26.983 取到同一日志位置 1，各含三个卷。每个 Workspace 经原生 DSH 读回 374 字节 PDF 并写入独立配置标记。普通成员直接销毁返回 403，运营受理后原操作 `2138407e-bba0-4598-b8e4-42087e17e350` 在 07:33:56.389 确认在线删除。门户处置页和操作 API 均显示已确认、备份仍在保留期，截止 07:39:26.983。首次查询误用了第一轮运营配置，返回 401，切回第二轮运营账号后完成核对。此处验证授权运营用户界面。原申请人查询由上节独立 HTTP 测试覆盖。
+- 暂移长版本目标归档后对账拒绝，门户待确认，归还后六份归档摘要一致。短版 07:35:19.529 到期，先待确认，对账后仅处置一份，长版期限不变。暂移短版最终回执后对账再次拒绝，门户待确认。归还原件后同操作重投，短版回执摘要未变。改名和删除中断续跑由本 PR 的介质测试覆盖。
+- 长版封口覆盖位置 2 至 16。错误密钥和缺封口分别拒绝，目标库数量和应用副本数都为零。归还封口并移走对照卷原 PDF 后，从仍含销毁对象的长版恢复。被销毁与撤权的两个成员列为 blocked，仅对照 Workspace `f7a61e55-1845-4a13-b801-344587892746` 可开放。恢复后仍按原操作回读已确认和同一保留期限，五份尚存归档摘要均未变。
+- 三个旧门户会话、三个旧 Gateway 凭据访问各自应用根路径均返回 401。已销毁与仅撤权成员重新经 OIDC 登录后查询默认 Workspace 仍为 401。原操作仍为 destroyed 和 confirmed。对照成员从原路径读回 374 字节，SHA-256 为 `177b7eea1330050a0dc47e54433ff2117a1635e15a4facc8dc313af8e88716c2`，DSH 配置标记一致。恢复库查得 PVC/PV UID 组合 `8669f105-2606-416d-baf6-98cc07c26e72/cc275ab0-0730-454c-b8e9-25e9945b999b` 与备份前一致。
+- 对照正常释放。首次到期检查早于长版截止，两次页面预期未满足，对账仍仅处置一份。确认跨过截止点后，原操作显示待确认，07:39:39.228 对账完成，门户显示“到期处置已确认”及对应时间。两个目标归档均不存在，重投后处置时间、两份签名回执和四份非目标归档的 SHA-256 均未改变。
+
+### 复跑条件与命令
+
+使用上文 C 夹具，创建全新空库和专属介质。Docker 仅连接已核准的本线夹具。在平台和沙盒的专属 K3s 中部署同版 Server、DSH 和两个 HostPath 观察工具，沙盒容器 hostname 和节点均为 `c-sandbox`。预准入 ALICE 和 BOB，配置 ALICE 为运营方，第三个合成账号使用 realm 中的 unadmitted。私有账号文件包含 ALICE、BOB、DENIED 的 BENTO_A01 登录变量，不设置 BENTO_A01_OPERATOR_USER。旧版 PDF 插件已移出当前镜像。浏览器工具核对合成写入 Pod UID 后预置 PDF，通过原生 DSH 读回并写入 DSH 配置。此处不验收上传功能。
+
+在仓库根设置 `fixture`（含 ca.crt、tls-spki.txt、realm.json、smoke.pdf、second.env）、`playwright`（Playwright 模块绝对路径）、`BENTO_RECOVERY_BROWSER`（Chromium 可执行文件）、`run`（新建私有目录）。下列命令按阶段运行，浏览器端能访问本线回环入口，运营端的 media 和 trusted 必须始终位于同一台运营主机。
+
+```bash
+set -eo pipefail
+umask 077
+export BENTO_RECOVERY_FIXTURE=c NODE_EXTRA_CA_CERTS="$fixture/ca.crt"
+mkdir "$run/media" "$run/trusted"
+openssl rand 32 > "$run/trusted/key"
+p() { docker --context desktop-linux exec bento-c-test-platform kubectl -n bento-platform "$@"; }
+offline() {
+    p scale deployment/bento-server --replicas=0
+    p wait --for=delete pod -l app.kubernetes.io/name=bento-server --timeout=120s
+}
+online() {
+    p scale deployment/bento-server --replicas=1
+    p rollout status deployment/bento-server --timeout=120s
+}
+rec() {
+    node scripts/recovery/paired-recovery.mjs "$1" "$run/media${2:+/$2}" "$run/trusted/key" "${3:-}"
+}
+browser() {
+    BENTO_EXPECT_BACKUP_STATE="$2" node --env-file="$fixture/second.env" \
+        scripts/recovery/verify-recovery-browser.mjs "$1" "$fixture" "$run/state.json" "$playwright"
+}
+offline
+rec init
+online
+browser prepare
+offline
+rec backup short 125
+rec backup long 360
+sha256sum "$run"/media/*/*.tar > "$run/initial.sha256"
+online
+browser mutate
+operation=$(node -p 'require(process.argv[1]).destruction.operationId' "$run/state.json")
+rec reconcile "" "$operation"
+browser disposition retained
+target=$(node -p 'require(process.argv[1]).body.archives.find(a=>a.row.workspace_id===require(process.argv[2]).subjects.bob.workspaceId).identity.handle' "$run/media/long/manifest.json" "$run/state.json")
+mv "$run/media/long/$target.tar" "$run/trusted/held.tar"
+if rec reconcile "" "$operation"; then exit 1; fi
+mv "$run/trusted/held.tar" "$run/media/long/$target.tar"
+browser disposition pending_confirmation
+rec reconcile "" "$operation"
+sha256sum -c "$run/initial.sha256"
+browser disposition retained
+# 短版本自然到期后
+browser disposition pending_confirmation
+rec reconcile "" "$operation"
+browser disposition retained
+control="$run/trusted/worker-c-retention"
+receipt=$(echo "$control"/short.*.disposed.json)
+sha256sum "$receipt" > "$run/short.sha256"
+mv "$receipt" "$receipt.held"
+if rec reconcile "" "$operation"; then exit 1; fi
+mv "$receipt.held" "$receipt"
+browser disposition pending_confirmation
+rec reconcile "" "$operation"
+sha256sum -c "$run/short.sha256"
+offline
+rec seal long
+openssl rand 32 > "$run/trusted/other-key"
+if node scripts/recovery/paired-recovery.mjs restore "$run/media/long" "$run/trusted/other-key"; then exit 1; fi
+seal="$control/seal-long.json"
+mv "$seal" "$seal.held"
+if rec restore long; then exit 1; fi
+mv "$seal.held" "$seal"
+docker --context desktop-linux exec bento-c-test-db psql -U bento -d postgres -Atc \
+    "select count(*) from pg_database where datname='bento_recovery'" | grep -x 0
+p get deployment bento-server -o jsonpath='{.spec.replicas}' | grep -x 0
+# 仅在停写的专属沙盒中暂移对照文件
+file=$(node -p 'require(process.argv[1]).subjects.alice.source.name' "$run/state.json")
+handle=$(node -p 'require(process.argv[1]).body.archives.find(a=>a.row.workspace_id===require(process.argv[2]).subjects.alice.workspaceId).identity.handle' "$run/media/long/manifest.json" "$run/state.json")
+docker --context desktop-linux exec bento-c-test-sandbox mv "/var/lib/csi-hostpath-data/$handle/$file" /tmp/prior2.pdf
+rec restore long
+rec open long
+p rollout status deployment/bento-server --timeout=90s
+rec reconcile "" "$operation"
+browser disposition retained
+browser verify
+browser release-restored
+# 长版本自然到期后
+browser disposition pending_confirmation
+rec reconcile "" "$operation"
+sha256sum "$control"/*.disposed.json > "$run/final.sha256"
+rec reconcile "" "$operation"
+sha256sum -c "$run/final.sha256"
+sha256sum -c --ignore-missing "$run/initial.sha256"
+browser disposition expired_disposed
+```

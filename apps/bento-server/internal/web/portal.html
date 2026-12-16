@@ -75,6 +75,9 @@ function controls() {
   }
   closeLimits.hidden = unavailable.length === 0;
   closeLimits.textContent = unavailable.length ? `当前环境后端不支持${unavailable.join("、")}操作。` : "";
+  if (workspace?.closeCapabilities?.stop === false) {
+    closeLimits.textContent += "重新连接后，请在 DSH 中核对已保存的文件和会话。连接可用不代表原进程仍在运行，更换实例后原进程不会延续。";
+  }
   refreshButton.hidden = !locked && !paused && !unavailableBackend && workspace.environmentState !== "closing";
   refreshButton.disabled = !!busy;
   open.textContent = ready ? "进入 DSH" : failure ? "重试准备" : operation ? "继续查询" : "打开 Workspace";

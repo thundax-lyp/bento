@@ -14,7 +14,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     const evidence = join(base, 'evidence');
     for (const directory of [root, evidence]) mkdirSync(directory, { mode: 0o700 });
 
-    const now = '2026-12-12T00:00:10.000Z';
+    let now = '2026-12-12T00:00:10.000Z';
     const handle = 'aabbccdd-aaaa-bbbb-cccc-001122334455';
     const row = { workspace_id: 'workspace', volume: 'volume', version: 1 };
     const digest = value => createHash('sha256').update(value).digest('hex');
@@ -125,11 +125,28 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     unlinkSync(receipt);
     await assert.rejects(media.reconcile(root, 'operation'), /Final disposal receipt is missing/);
     assert.equal(projection, undefined);
+    await assert.rejects(media.verifyRestore(expiredDirectory, manifest), /Final disposal receipt is missing/);
     writeFileSync(receipt, originalReceipt, { mode: 0o600 });
 
     unlinkSync(retained);
     await assert.rejects(media.reconcile(root, 'operation'), /Archive is missing/);
     assert.equal(projection, undefined);
+
+    writeFileSync(retained, 'volume', { mode: 0o600 });
+    await media.reconcile(root, 'operation');
+    assert.match(projection, /2026-12-12T00:01:00.000Z/);
+    now = '2026-12-12T00:01:01.000Z';
+    await media.reconcile(root, 'operation');
+    assert.equal(existsSync(retained), false);
+    const finalProjection = projection;
+    assert.ok(finalProjection.includes(`VALUES ('operation', NULL, NULL, '${now}'::timestamptz)`));
+    const lastReceipt = join(evidence, 'worker-c-retention', 'retained.' + handle + '.disposed.json');
+    const bytes = readFileSync(lastReceipt);
+    now = '2026-12-12T00:01:02.000Z';
+    await media.reconcile(root, 'operation');
+    assert.equal(projection, finalProjection);
+    assert.deepEqual(readFileSync(lastReceipt), bytes);
+    assert.deepEqual(readFileSync(receipt), originalReceipt);
 });
 
 test('historical backup requires a successful reopen of the same binding and original volume', async () => {
