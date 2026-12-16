@@ -1,5 +1,4 @@
-import { access, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { waitForReceipt } from "./fixtures/provider-signal.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -201,17 +200,7 @@ try {
         console.log(JSON.stringify({ phase, rootFile }));
     }
     if (rootFile) {
-        await writeFile(join(fixture, "workspace.ready"), before.workspaceId, { flag: "wx" });
-        const deadline = Date.now() + 60000;
-        for (;;) {
-            try {
-                await access(join(fixture, "workspace.done"));
-                break;
-            } catch (error) {
-                if (error.code !== "ENOENT" || Date.now() >= deadline) throw error;
-                await delay(250);
-            }
-        }
+        await waitForReceipt(fixture, "workspace", before.workspaceId, 60000);
         await verifyRootFile("before");
     }
     const transfer = process.env.BENTO_TEST_TRANSFER_REOPEN === "1"
@@ -225,19 +214,8 @@ try {
         const target = process.env.BENTO_TEST_PROVIDER_CUTOVER;
         assert.ok(["gateway", "database"].includes(target));
         stage = "cutover " + target;
-        const signal = join(checkpoints, target);
         const started = Date.now();
-        await writeFile(signal + ".ready", String(started), { flag: "wx" });
-        for (;;) {
-            try {
-                await access(signal + ".done");
-                break;
-            } catch (err) {
-                if (err.code !== "ENOENT" || Date.now() - started > 120000)
-                    throw err;
-                await delay(250);
-            }
-        }
+        await waitForReceipt(checkpoints, target, before.workspaceId, 120000);
         await alice.goto(portal + "/");
         await openWorkspace();
         assert.deepEqual(await summary(), before);
@@ -269,7 +247,8 @@ try {
     assert.equal(await alice.locator("#release").isEnabled(), true);
     const limits = await alice.locator("#close-limits").innerText();
     assert.match(limits, /不支持停止、挂起、原进程恢复/);
-    assert.match(limits, /核对已保存的文件和会话.*更换实例后原进程不会延续/);
+    assert.equal(before.bindingRecovery, "bound");
+    assert.match(limits, /当前实例与原卷.*进程.*尚未核实.*文件内容和会话尚未逐项验证/);
     assert.equal(
         await alice.getByRole("button", { name: /停止|挂起|恢复/ }).count(),
         0,
@@ -377,6 +356,7 @@ try {
     stage = "portal reopen and readback";
     await openWorkspace();
     const after = await summary();
+    assert.equal(after.bindingRecovery, "reopened");
     assert.equal(after.workspaceId, before.workspaceId);
     assert.equal(after.appUrl, origin);
     const sessions = await rpc("session/list", { _request: {} });

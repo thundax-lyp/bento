@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,8 +16,6 @@ const embed = provider === "embed";
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const storage = resolve(required("BENTO_LOCAL_WORKSPACE_DATA"));
-const state = await mkdtemp(join(storage, "portal-" + provider + "-"));
-const socket = join(state, "bridge.sock");
 required("BENTO_AUTH_TEST_DATABASE_URL");
 required("BENTO_TEST_PLAYWRIGHT_MODULE");
 
@@ -37,8 +35,8 @@ async function embedKey() {
         [
             "shell",
             "--workdir",
-            "/srv/e2b-embed",
-            "e2b-embed",
+            required("BENTO_TEST_EMBED_WORKDIR"),
+            required("BENTO_TEST_EMBED_VM"),
             "docker",
             "compose",
             "exec",
@@ -57,7 +55,6 @@ async function embedKey() {
 
 const env = {
     ...process.env,
-    BENTO_LOCAL_PROVIDER_SOCKET: socket,
     BENTO_ENV_DOMAIN: "env.test",
     BENTO_DSH_PORT: "3000",
     BENTO_SANDBOX_TEMPLATE: embed
@@ -65,9 +62,12 @@ const env = {
         : "openshell-local-dsh",
 };
 const gatewayPort = Number(
-    process.env.BENTO_TEST_OPENSHELL_GATEWAY_PORT ?? 18226,
+    embed ? 0 : required("BENTO_TEST_OPENSHELL_GATEWAY_PORT"),
 );
-if (!Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535)
+if (
+    !embed &&
+    (!Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535)
+)
     throw new Error("Invalid local Gateway port");
 
 if (embed) {
@@ -75,11 +75,9 @@ if (embed) {
     required("BENTO_E2B_RUNTIME_ARCHIVE");
     env.E2B_API_KEY = process.env.BENTO_TEST_EMBED_KEY || (await embedKey());
     delete env.BENTO_TEST_EMBED_KEY;
-    env.BENTO_E2B_WORKSPACE_DIR = state;
 } else {
     required("BENTO_OPENSHELL_CLI");
     required("BENTO_OPENSHELL_IMAGE");
-    env.BENTO_OPENSHELL_STATE_DIR = state;
     env.BENTO_OPENSHELL_POLICY = join(
         root,
         "deploy/images/dsh-openshell/policy.yaml",
@@ -94,22 +92,11 @@ if (
     )
 )
     throw new Error("Invalid local Embed port");
-const fault = await startProviderFault(
-    embed ? proxyPort : gatewayPort,
-    embed,
-    apiPort,
-);
-Object.assign(env, fault.env);
-const bridge = spawn(
-    process.execPath,
-    [
-        embed
-            ? "scripts/providers/e2b-embed.mjs"
-            : "scripts/providers/openshell.mjs",
-    ],
-    { cwd: root, env, stdio: "inherit" },
-);
-const closed = once(bridge, "exit");
+const state = await mkdtemp(join(storage, "portal-" + provider + "-"));
+const socket = join(state, "bridge.sock");
+env.BENTO_LOCAL_PROVIDER_SOCKET = socket;
+env[embed ? "BENTO_E2B_WORKSPACE_DIR" : "BENTO_OPENSHELL_STATE_DIR"] = state;
+let bridge, closed, fault;
 
 async function waitForSocket() {
     for (let attempt = 0; attempt < 40 && bridge.exitCode === null; attempt++) {
@@ -204,7 +191,25 @@ async function cleanupOpenShell() {
     }
 }
 
+const errors = [];
 try {
+    fault = await startProviderFault(
+        embed ? proxyPort : gatewayPort,
+        embed,
+        apiPort,
+    );
+    Object.assign(env, fault.env);
+    bridge = spawn(
+        process.execPath,
+        [
+            embed
+                ? "scripts/providers/e2b-embed.mjs"
+                : "scripts/providers/openshell.mjs",
+        ],
+        { cwd: root, env, stdio: "inherit" },
+    );
+    closed = once(bridge, "close");
+
     await waitForSocket();
     const test = spawn(
         "go",
@@ -222,13 +227,30 @@ try {
     );
     const [status] = await once(test, "exit");
     process.exitCode = status ?? 1;
+} catch (error) {
+    errors.push(error);
 } finally {
-    bridge.kill("SIGTERM");
     try {
-        await closed;
-        if (embed) await cleanupEmbed();
-        else await cleanupOpenShell();
-    } finally {
-        fault.close();
+        if (bridge) {
+            bridge.kill("SIGTERM");
+            await closed;
+            if (embed) await cleanupEmbed();
+            else await cleanupOpenShell();
+        }
+        await rm(state, { recursive: true, force: true });
+    } catch (error) {
+        errors.push(
+            new Error("Provider cleanup failed, inspect " + state, {
+                cause: error,
+            }),
+        );
+    }
+    try {
+        fault?.close();
+    } catch (error) {
+        errors.push(error);
     }
 }
+if (errors.length === 1) throw errors[0];
+if (errors.length)
+    throw new AggregateError(errors, "Provider test and cleanup failed");
