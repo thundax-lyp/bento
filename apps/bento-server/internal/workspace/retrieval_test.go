@@ -158,6 +158,12 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	post("key", payload, 409)
 	blocked.Store(false)
 
+	post("key", strings.Replace(payload, "approved handover", "", 1), 400)
+	post("key", strings.Replace(payload, "ORG-42", "", 1), 400)
+	var accepted bool
+	if err := db.QueryRow("SELECT EXISTS (SELECT FROM workspace_retrieval_operation)").Scan(&accepted); err != nil || accepted {
+		t.Fatalf("rejected retrieval persisted: %v (%v)", accepted, err)
+	}
 	location, body := post("key", payload, 202)
 	var receipt retrievalResult
 	if err := json.Unmarshal([]byte(body), &receipt); err != nil || receipt.ID == "" ||

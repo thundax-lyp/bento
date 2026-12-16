@@ -39,3 +39,26 @@ go -C apps/bento-server test ./internal/server -run '^TestAdmissionHTTP$/^Worksp
 ## 生产联验
 
 目标环境的运营授权配置、组织工单及外部交付渠道、实际原卷与 CSI 回收、容量释放和备份保留仍须联验。开发用例的已确认存储结果来自测试回执。容量、备份和外部交接沿用独立状态。
+
+## 2026-12-16 C 线本机回归
+
+基线 `da707a5` 加本轮测试改动。P05 仍受阻。L4 的 SSH 登录停在交互密码提示，未核实上轮清理、当前镜像、身份、依赖和数据，未部署。派单所述 `ef664e1` 到基线的 apps 差异仅为本地 Provider 测试和门户禁用挂起时的提示。不能据此认定运行版本。
+
+独占 PostgreSQL 17.12（私有 Unix socket、各测试独立 schema）、Go 1.25.3、测试 HTTPS 和 OIDC、Playwright Core 1.66.0 与 Chromium Headless Shell 1259。沿用上文四个环境变量。首轮 WorkspaceDisposition 对同一时刻的时区文本作全等比较失败，改为解析 RFC3339 后按 UTC 纳秒精度比较。未改产品。最终两包共七项和七个子项通过，无跳过。测试证书出现 TLS 握手告警，浏览器断言均执行。
+
+```sh
+go -C apps/bento-server test ./internal/workspace ./internal/server -run '^Test(DispositionAudit|DispositionEvidenceBrowser|RetrievalAcceptanceHTTP|DestructionRequestHTTP|PendingConfirmationCases|AdmissionHTTP|ExitRevokesImmediatelyAndRetainsAfterRelease)$' -count=1 -v
+```
+
+| 入口     | 实测与限制                                                                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 取回     | 完整工单定位原 Workspace 和操作，核对授权原因、领取人和传输结果。缺工单或原因返回 400，成员 403，受理前操作表为空。外部交接仍未确认。                      |
+| 销毁     | 申请人查本人结论，其他申请不串单，邻员 404。运营可见确认人、执行人和原因。缺确认或原因 400，未落销毁操作。在线删除和存储已确认时容量和备份仍可待确认。     |
+| 强制撤权 | 成员提交 403，运营缺原因 400，未落退出记录。有效退出后原会话 401，运营按原操作回读执行人和原因。未给失效身份开放查询。                                     |
+| 异常结案 | 缺失、错配和未确认三条浏览器路径通过。自动对账按原操作持有证据、残留与后续动作，成员仅见本人结论，运营列表对成员 403。尚未证明独立结案执行身份与授权依据。 |
+
+沿用上文敏感字段排除断言。拒绝后查库只证明未新增相应操作。未证明所有外部副作用。历史 [BEN-10-04](BEN-10-04-DESTRUCTION-RECONCILIATION-VERIFICATION.md) 的 L4 分项对账、[#200 期限与备份](BEN-10-05-BACKUP-RETENTION-VERIFICATION.md) 的到期回执及 [BEN-11-04](BEN-11-04-CONFIRMATION-CASES-VERIFICATION.md) 的恢复结案来自不同操作，不能串为本次工单。生产工单、外部交接、CSI、容量和备份仍需联验。
+
+私有目录 `~/.local/state/bento-c/evidence/BEN-13-04/c-da707a5-01/` 保留首轮 test 和最终 final，后者 SHA-256 为 `11c10f785c32de7a54b8d2799da1eaaefdd5611492caa5268521c172636b9667`。本机数据库已停止，临时簇移入废纸篓，未修改 L4。
+
+同步到 `12597fc` 后复跑同一命令。门户增加不支持挂起时的重连提示，七项及七个子项仍全部通过，无跳过。原件 latest 的 SHA-256 为 `d9d62ef712ab9b7ea530454e979dca6601427e5592a0b7d1af197feca5fe5773`。该轮独占簇也已停止并移入废纸篓。

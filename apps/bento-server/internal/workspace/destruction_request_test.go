@@ -186,6 +186,13 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("POST", destroy, "operator", portal.URL, "", destroyBody, 400)
 	send("POST", destroy, "reviewer", portal.URL, "destroy", destroyBody, 409) // still writable
 
+	const exitPath = "/api/v1/ops/members/alice/exit"
+	send("POST", exitPath, "alice", portal.URL, "exit", reason, 403)
+	send("POST", exitPath, "operator", portal.URL, "exit", "{}", 400)
+	var rejectedPersisted bool
+	if err := db.QueryRow("SELECT EXISTS (SELECT FROM workspace_member_exit WHERE member_id = 'alice')").Scan(&rejectedPersisted); err != nil || rejectedPersisted {
+		t.Fatalf("rejected exit persisted: %v (%v)", rejectedPersisted, err)
+	}
 	exitLocation, _ := send("POST", "/api/v1/ops/members/alice/exit", "operator", portal.URL, "exit", reason, 202)
 	if err := service.advanceClose(t.Context(), stopFunc(func(_ context.Context, target environment.StopTarget) (environment.StopState, error) {
 		if target.WorkspaceID != "alice-work" || target.Volume != "original" {
@@ -200,6 +207,11 @@ func TestDestructionRequestHTTP(t *testing.T) {
 		t.Fatalf("release did not establish retention: %s", retained)
 	}
 
+	send("POST", destroy, "operator", portal.URL, "destroy", strings.Replace(destroyBody, "retire old data", "", 1), 400)
+	send("POST", destroy, "operator", portal.URL, "destroy", reason, 400)
+	if err := db.QueryRow("SELECT EXISTS (SELECT FROM workspace_destruction_operation WHERE workspace_id = 'alice-work')").Scan(&rejectedPersisted); err != nil || rejectedPersisted {
+		t.Fatalf("rejected destruction persisted: %v (%v)", rejectedPersisted, err)
+	}
 	send("POST", strings.Replace(destroy, "alice-work", "bob-work", 1), "operator", portal.URL, "destroy", destroyBody, 409)
 	exec("UPDATE workspace_destruction_confirmation SET expires_at = now() - interval '1 second' WHERE confirmation_id = $1", confirmation.ID)
 	send("POST", destroy, "reviewer", portal.URL, "destroy", destroyBody, 409)

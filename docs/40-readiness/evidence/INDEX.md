@@ -6,6 +6,7 @@
 
 受控原件路径中的 `$RUN_ROOT` 指对应轮次所在执行线的归档根目录，`$REPO_ROOT` 指该轮仓库根目录。`addr-NN` 为地址代号，仅用于比对变化。
 
+- [BEN-13-04 授权处置与审计复验](BEN-13-04-DISPOSITION-AUDIT-VERIFICATION.md)
 - [BEN-05 与 BEN-12 原生 DSH 文件传输](BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)
 - [BEN-05-06、BEN-11-01 与 BEN-12-03 硬限额与并发复验](BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#最终结果)
 

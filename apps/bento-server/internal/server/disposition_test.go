@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
@@ -123,11 +124,17 @@ func testWorkspaceDisposition(t *testing.T, db *sql.DB, server *httptest.Server,
 	checkDestruction := func(wantState, online, csi string, observed *string) state {
 		t.Helper()
 		result := check(wantState)
+		if observed != nil && result.LastObservedAt != nil {
+			instant, err := time.Parse(time.RFC3339, *result.LastObservedAt)
+			if err != nil || instant.UTC().Format(time.RFC3339Nano) != *observed {
+				t.Fatalf("观察时刻错误: got %s want %s", *result.LastObservedAt, *observed)
+			}
+		}
 		if result.Destruction["onlineDeletion"] != online || result.Destruction["storageReclamation"] != csi ||
 			result.Destruction["capacityRecovery"] != "pending_confirmation" ||
 			result.Destruction["backupState"] != "pending_confirmation" ||
 			(observed == nil && result.LastObservedAt != nil) ||
-			(observed != nil && (result.LastObservedAt == nil || *result.LastObservedAt != *observed)) ||
+			(observed != nil && result.LastObservedAt == nil) ||
 			result.Exit["workspaceState"] != wantState {
 			t.Fatalf("销毁状态错误: %+v", result)
 		}
