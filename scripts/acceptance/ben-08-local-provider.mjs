@@ -1,7 +1,7 @@
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { readWorkspaceFile, uploadWorkspaceAttachment } from "./native-workspace-files.mjs";
@@ -189,6 +189,35 @@ try {
     const source = await uploadWorkspaceAttachment(alice, origin, sessionId);
     await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
 
+    const fixture = process.env.BENTO_TEST_WORKSPACE_FIXTURE;
+    const rootFile = fixture && {
+        path: "/workspace/ben-" + before.workspaceId + ".txt",
+        bytes: Buffer.byteLength(before.workspaceId),
+        sha256: createHash("sha256").update(before.workspaceId).digest("hex"),
+    };
+    async function verifyRootFile(phase) {
+        stage = "Workspace root " + phase;
+        await readWorkspaceFile(alice, origin, rootFile, 15000, assert.ok);
+        console.log(JSON.stringify({ phase, rootFile }));
+    }
+    if (rootFile) {
+        await writeFile(join(fixture, "workspace.ready"), before.workspaceId, { flag: "wx" });
+        const deadline = Date.now() + 60000;
+        for (;;) {
+            try {
+                await access(join(fixture, "workspace.done"));
+                break;
+            } catch (error) {
+                if (error.code !== "ENOENT" || Date.now() >= deadline) throw error;
+                await delay(250);
+            }
+        }
+        await verifyRootFile("before");
+    }
+    const transfer = process.env.BENTO_TEST_TRANSFER_REOPEN === "1"
+        ? await transferFiles()
+        : null;
+
     // The operator drives the two real cutovers outside the browser.
     // A signal alone is insufficient: reauthorize and read both objects.
     const checkpoints = process.env.BENTO_TEST_PROVIDER_CUTOVERS;
@@ -335,15 +364,18 @@ try {
     });
     assert.equal(original.values.title, title);
     await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
-    if (process.env.BENTO_TEST_TRANSFER === "1") {
+    if (rootFile) await verifyRootFile("after");
+    if (transfer) await transferFiles(transfer);
+    else if (process.env.BENTO_TEST_TRANSFER === "1") await transferFiles();
+    async function transferFiles(previous) {
+        const files = [];
         for (const size of [1, 10, 100]) {
-            stage = "transfer " + size + " MiB";
-            const name = "transfer-" + randomUUID() + ".bin";
+            stage = (previous ? "restore " : "transfer ") + size + " MiB";
+            const prior = previous?.find((file) => file.size === size);
+            if (previous) assert.ok(prior);
+            const name = prior?.name ?? "transfer-" + randomUUID() + ".bin";
             const result = await alice.evaluate(
-                async ({ name, size, sessionId }) => {
-                    const data = new Uint8Array(size * 1024 * 1024);
-                    for (let i = 0; i < data.length; i += 65536)
-                        crypto.getRandomValues(data.subarray(i, i + 65536));
+                async ({ name, size, sessionId, expected }) => {
                     async function digest(bytes) {
                         return Array.from(
                             new Uint8Array(
@@ -352,32 +384,40 @@ try {
                             (n) => n.toString(16).padStart(2, "0"),
                         ).join("");
                     }
-                    const sha256 = await digest(data);
+                    let sha256 = expected;
+                    let uploadMs;
+                    const length = size * 1024 * 1024;
+                    if (!expected) {
+                        const data = new Uint8Array(size * 1024 * 1024);
+                        for (let i = 0; i < data.length; i += 65536)
+                            crypto.getRandomValues(data.subarray(i, i + 65536));
+                        sha256 = await digest(data);
+                        const start = performance.now();
+                        const upload = await fetch(
+                            "/api/session/uploadFileBinary?" +
+                                new URLSearchParams({ sessionId, name }),
+                            {
+                                method: "POST",
+                                headers: { "Content-Type": "application/octet-stream" },
+                                body: new Blob([data], { type: "application/octet-stream" }),
+                                signal: AbortSignal.timeout(120000),
+                            },
+                        );
+                        const receipt = await upload.json();
+                        uploadMs = performance.now() - start;
+                        if (
+                            upload.status !== 200 ||
+                            !receipt.ok || !receipt.value?.receiptId ||
+                            receipt.value.file?.attachmentId !== "sha256:" + sha256 ||
+                            receipt.value.file.name !== name ||
+                            receipt.value.file.bytes !== data.length
+                        )
+                            return { upload: upload.status };
+                    }
                     const path = "/workspace/.dsh/attachments/v1/files/" + sha256.slice(0, 2) + "/" + sha256 + "/" + name;
-                    const start = performance.now();
-                    const upload = await fetch(
-                        "/api/session/uploadFileBinary?" +
-                            new URLSearchParams({ sessionId, name }),
-                        {
-                            method: "POST",
-                            headers: { "Content-Type": "application/octet-stream" },
-                            body: new Blob([data], { type: "application/octet-stream" }),
-                            signal: AbortSignal.timeout(120000),
-                        },
-                    );
-                    const receipt = await upload.json();
-                    const uploadMs = performance.now() - start;
-                    if (
-                        upload.status !== 200 ||
-                        !receipt.ok || !receipt.value?.receiptId ||
-                        receipt.value.file?.attachmentId !== "sha256:" + sha256 ||
-                        receipt.value.file.name !== name ||
-                        receipt.value.file.bytes !== data.length
-                    )
-                        return { upload: upload.status };
                     const downloadStart = performance.now();
-                    const received = new Uint8Array(data.length);
-                    for (let offset = 0; offset < data.length;) {
+                    const received = new Uint8Array(length);
+                    for (let offset = 0; offset < length;) {
                         const rpcId = crypto.randomUUID();
                         const response = await fetch(
                             "/api/workspaceFiles/readBytes",
@@ -423,8 +463,8 @@ try {
                             read.offset !== offset ||
                             read.absolutePath !== path ||
                             !bytes.byteLength ||
-                            end > data.length ||
-                            read.eof !== (end === data.length)
+                            end > length ||
+                            read.eof !== (end === length)
                         )
                             return { verified: false, offset };
                         received.set(new Uint8Array(bytes), offset);
@@ -434,11 +474,13 @@ try {
                     const verified = (await digest(received)) === sha256;
                     return { uploadMs, downloadMs, sha256, verified };
                 },
-                { name, size, sessionId },
+                { name, size, sessionId, expected: prior?.sha256 },
             );
-            console.log(JSON.stringify({ sizeMiB: size, ...result }));
+            console.log(JSON.stringify({ stage, sizeMiB: size, ...result }));
             assert.equal(result.verified, true);
+            files.push({ name, size, sha256: result.sha256 });
         }
+        return files;
     }
     let connectionFaultVerified = false;
     if (faultURL) {

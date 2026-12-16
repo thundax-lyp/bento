@@ -43,7 +43,7 @@ export BENTO_E2B_RUNTIME_ARCHIVE="$(cd ../e2b-workspace && pwd)/runtime.tar.gz"
 node scripts/providers/e2b-embed.mjs
 ```
 
-释放先停止专用 DSH 用户下的进程，把 Workspace 与 `.dsh` 写入带校验值的归档并确认落盘，再销毁原沙盒。重开通过持久操作和分配键找回原归档，在新沙盒恢复后发布入口。开发配置上限为 32 MiB 压缩归档、单个桥接进程和一小时计算实例寿命。没有受控归档的意外计算丢失、主机或磁盘故障需要独立恢复方案。
+释放先停止专用 DSH 用户下的进程，把 Workspace 与 `.dsh` 写入带校验值的归档并确认落盘，再销毁原沙盒。重开通过持久操作和分配键找回原归档，在新沙盒恢复后发布入口。开发配置上限为 128 MiB 压缩归档、单个桥接进程和一小时计算实例寿命。没有受控归档的意外计算丢失、主机或磁盘故障需要独立恢复方案。
 
 ## OpenShell
 
@@ -92,7 +92,11 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 
 ## BEN-08-01 原生附件复验
 
-新建 Embed 沙盒的 DSH 启动脚本向 NODE_OPTIONS 追加 `--report-exclude-network`（已验证 Node 24.19.0）。首次文件锁识别 libc 时，Node 诊断报告跳过网络信息，避免同步反向解析阻塞事件循环。应用 DNS 重试、绑定复核和网关超时保持原配置。已有进程不变。回退须恢复旧脚本并使用新实例。历史短 DNS 选项已移除。Embed 压缩归档上限仍为 32 MiB，超限时不得将传输成功计作恢复通过。
+另设 `BENTO_TEST_TRANSFER_REOPEN=1` 时改在释放前上传并校验三档，重开后不再上传，直接从原路径读回并比对原摘要。该选项优先于 `BENTO_TEST_TRANSFER`。只用于专用空 Workspace。
+
+可同时将 `BENTO_TEST_WORKSPACE_FIXTURE` 指向本轮新建的私有空目录。出现 workspace.ready 后，在 60 秒内核对文件中的 Workspace UUID、测试成员、Provider 绑定和实例。以沙盒 Workspace 用户在卷根新建 `/workspace/ben-<UUID>.txt`，内容为该 UUID 的 ASCII 字节（无换行），不得覆盖已有文件。成功后在私有目录创建 workspace.done。浏览器在释放前和重开后用新会话分别核对路径、大小和 SHA-256。取证后按本轮绑定清理测试实例。
+
+新建 Embed 沙盒的 DSH 启动脚本向 NODE_OPTIONS 追加 `--report-exclude-network`（已验证 Node 24.19.0）。首次文件锁识别 libc 时，Node 诊断报告跳过网络信息，避免同步反向解析阻塞事件循环。应用 DNS 重试、绑定复核和网关超时保持原配置。已有进程不变。回退须恢复旧脚本并使用新实例。历史短 DNS 选项已移除。Embed 压缩归档上限为 128 MiB，便于同时容纳三档样本和 DSH 数据。桥接在内存中处理归档，按并发数预留内存。销毁前检查沙盒归档长度、摘要和落盘副本，恢复时在解包前检查上传摘要。超限时保留实例且操作待确认，DSH 此时已停止，需保留原盘并单独处理。该限制不能作为生产容量承诺。
 
 OpenShell 派生镜像仅为固定摘要的 DSH 0.2.2-rc.5 附件库调整目录同步边界。前提是镜像已创建 `/workspace`，释放时 Gateway 保留该沙盒登记，重开仍使用原 Workspace。新建 `.dsh` 仍须同步 `/workspace`，其他主目录沿用上游行为。升级依赖时若摘要不符，构建会失败，须复核上游实现。旧登记继续使用原镜像，验证时请用独立新登记，勿删除原有数据。
 
