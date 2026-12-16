@@ -1,5 +1,35 @@
 # BEN-13-02 异常发现及响应开发联验
 
+## 2026-12-16 L3 应用复验
+
+server-007 交互登录后核实 L3 五容器停止，另起 postgres:17（82903352d6fa，17.11，512 MiB，单核），独立匿名卷、空 public schema、回环 58083。宿主前后可用 24 GiB。按下表同一夹具和断言复跑，MASTER 独立核对 34bfcf2、L3 原件及六组开启和结案记录，确认 BEN-13-02 五类应用功能验收通过。生产 P05、K8S-P09 另验。
+
+从 34bfcf2 用 Go 1.25.3 在本机执行 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server test -c ./internal/server -o /tmp/server.test`，上传后两端 SHA-256 均为 `a86645092d343197a66fffbbf63dabf0241a30e0d5006a24d90aef1a6fd5aa5e`。在专属目录配置 BENTO_AUTH_TEST_DATABASE_URL 指向独立库，执行 `./server.test -test.run '^TestOperationsAlerts$' -test.count=1 -test.v`，12.27 秒 PASS，无跳过。
+
+逐对核对 6 次开启和 6 次结案，Workspace、原操作、类型和开启时间一致。ID 2 为 rejection_cleared，表示拒绝解除，其余结果与下表相同。下述日志敏感标记零命中。已清理远端目录、容器和匿名卷。项目外复核件 `~/.local/state/bento-b/evidence/BEN-13-02/l3-34bfcf2/run.log` 两端 SHA-256 均为 `3abdf126ba42b2a34be204bcb9719df72f75faa348db8309e4a0d5261949c36d`。
+
+## 2026-12-16 本机预验
+
+B 线从 e1a2fbe 到 34bfcf2。本机 macOS arm64、Go 1.25.3、独占 PostgreSQL 17.12，沿用下述双 handler、测试 OIDC、HTTPS、Gateway 与回环接收器。五类应用回归通过，随后在 L3 复验。初次连接时 server-007 别名无法解析，环境文件目标未登录成功，未确认 L3 部署或资源状态。本次临时库已停止并清理。
+
+原件位于本线 `~/.local/state/bento-b/evidence/BEN-13-02/e1a2fbe-b/`。按下文单测命令复跑。before.log 在新断言下报 `connection_capacity: missing or mismatched original operation`。after.log 实跑 12.14 秒通过，SHA-256 为 `9b4032eb01bd8745c5c071ccfa1f2ef1ba85317f14b17cf951d9d36a70ccff6f`。
+
+| 告警 ID | 注入与恢复                                                       | 结案结果                                                    |
+| ------- | ---------------------------------------------------------------- | ----------------------------------------------------------- |
+| 1、2    | 两个 Workspace 分配拒绝达到 2，恢复后重开                        | allocation_ready、below_error_threshold，后者只表示低于阈值 |
+| 3       | 代理断连 502 后恢复 204                                          | healthy_observed                                            |
+| 4       | 绑定检查返回 ErrStorageUnavailable 后恢复，未用管理 API 失败替代 | healthy_observed                                            |
+| 5       | 持有 4/5 SSE 达到 80% 后释放                                     | below_capacity_threshold                                    |
+| 6       | 首开时间回拨 16 分钟超过 15 分钟，再确认绑定                     | confirmation_case_closed，initial_binding_recorded          |
+
+开启和结案均由 maintainer 按 ID 回查，核对通知与详情的 Workspace、原操作 ID 和 initial_open，普通成员逐条 403。首次拒收后共享队列重试键和正文一致，未逐类重复拒收。通知和详情检查私有样本与启动票据前缀，日志检索样本、票据前缀、Cookie、Bearer、token= 和 URL 均零命中。
+
+相比 127b374，基线更新了依赖观测排序。本次将容量告警关联到触发时该成员当前 Workspace 的原操作，与开流前数据库 ID 核对。槽按成员统计，不能还原单条连接请求，未验证切换 Workspace 时旧流重叠，未回填历史空 ID。
+
+[BEN-11-04](BEN-11-04-CONFIRMATION-CASES-VERIFICATION.md) 在 1b53fdc 实等 15 分钟，[BEN-05-03](BEN-05-03-WRITE-FAILURE-VERIFICATION.md) 在 ef664e1 验证硬限额卷写失败。均未证明本版真实 CSI 故障至通知闭环。a839ca3 离线方案不计通过。目标渠道、核准阈值、真实 CSI、值班升级和生产 P05、K8S-P09 另验。
+
+## 历史开发联验
+
 Bento B，独占 l3，checkout 为 `/Volumes/storage/workspace/bento-b`。起始主干为 `fa6acc74df15bb50886e032a48587a76d0f565d9`。候选实现、测试和本证据随同一提交交付，复跑时用 `git rev-parse HEAD` 记录候选 SHA。验收对应 BEN-P05 的开发联验。
 
 ## 正常入口与投递
