@@ -1,5 +1,27 @@
 # BEN-13-02 异常发现及响应开发联验
 
+## 2026-12-16 应用回归
+
+B 线从 e1a2fbe 到 34bfcf2。本机 macOS arm64、Go 1.25.3、独占 PostgreSQL 17.12，沿用下述双 handler、测试 OIDC、HTTPS、Gateway 与回环接收器。五类应用回归通过，正式验收待 MASTER 核准环境等效性。server-007 别名无法解析，环境文件目标未登录成功，未确认 L3 部署或资源状态。本次临时库已停止并清理。
+
+原件位于本线 `e2e/evidence/BEN-13-02/e1a2fbe-b/`。按下文单测命令复跑。before.log 在新断言下报 `connection_capacity: missing or mismatched original operation`。after.log 实跑 12.14 秒通过，SHA-256 为 `9b4032eb01bd8745c5c071ccfa1f2ef1ba85317f14b17cf951d9d36a70ccff6f`。
+
+| 告警 ID | 注入与恢复                                                       | 结案结果                                                    |
+| ------- | ---------------------------------------------------------------- | ----------------------------------------------------------- |
+| 1、2    | 两个 Workspace 分配拒绝达到 2，恢复后重开                        | allocation_ready、below_error_threshold，后者只表示低于阈值 |
+| 3       | 代理断连 502 后恢复 204                                          | healthy_observed                                            |
+| 4       | 绑定检查返回 ErrStorageUnavailable 后恢复，未用管理 API 失败替代 | healthy_observed                                            |
+| 5       | 持有 4/5 SSE 达到 80% 后释放                                     | below_capacity_threshold                                    |
+| 6       | 首开时间回拨 16 分钟超过 15 分钟，再确认绑定                     | confirmation_case_closed，initial_binding_recorded          |
+
+开启和结案均由 maintainer 按 ID 回查，核对通知与详情的 Workspace、原操作 ID 和 initial_open，普通成员逐条 403。首次拒收后共享队列重试键和正文一致，未逐类重复拒收。通知和详情检查私有样本与启动票据前缀，日志检索样本、票据前缀、Cookie、Bearer、token= 和 URL 均零命中。
+
+相比 127b374，基线更新了依赖观测排序。本次将容量告警关联到触发时该成员当前 Workspace 的原操作，与开流前数据库 ID 核对。槽按成员统计，不能还原单条连接请求，未验证切换 Workspace 时旧流重叠，未回填历史空 ID。
+
+[BEN-11-04](BEN-11-04-CONFIRMATION-CASES-VERIFICATION.md) 在 1b53fdc 实等 15 分钟，[BEN-05-03](BEN-05-03-WRITE-FAILURE-VERIFICATION.md) 在 ef664e1 验证硬限额卷写失败。均未证明本版真实 CSI 故障至通知闭环。a839ca3 离线方案不计通过。目标渠道、核准阈值、真实 CSI、值班升级和生产 P05、K8S-P09 另验。
+
+## 历史开发联验
+
 Bento B，独占 l3，checkout 为 `/Volumes/storage/workspace/bento-b`。起始主干为 `fa6acc74df15bb50886e032a48587a76d0f565d9`。候选实现、测试和本证据随同一提交交付，复跑时用 `git rev-parse HEAD` 记录候选 SHA。验收对应 BEN-P05 的开发联验。
 
 ## 正常入口与投递

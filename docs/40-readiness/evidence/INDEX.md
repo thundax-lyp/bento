@@ -87,6 +87,7 @@
 - [BEN-11-03 滚动升级与中断恢复（双副本功能验收）](BEN-11-03-ROLLING-UPGRADE-VERIFICATION.md#2026-12-15-双副本功能验收)
 - [BEN-11-04 长期待确认双副本功能验收与开发验证](BEN-11-04-CONFIRMATION-CASES-VERIFICATION.md)
 - [BEN-13-01 权限分工及变更（执行受限）](BEN-13-01-SHARED-ROLES-VERIFICATION.md#2026-12-15-正常业务入口与角色审计)
+- [BEN-13-02 异常发现及响应](BEN-13-02-OPERATIONS-ALERTS-VERIFICATION.md)
 - [BEN-13-03 Kubernetes 上线、维护、退出与恢复](BEN-13-03-PROVIDER-MAINTENANCE-VERIFICATION.md#2026-12-15-kubernetes-功能验收)
 
 ## 仓库基线与治理
