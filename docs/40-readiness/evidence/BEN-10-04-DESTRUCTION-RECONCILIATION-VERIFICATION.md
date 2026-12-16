@@ -1,5 +1,18 @@
 # BEN-10-04 删除异常与分项对账联合验证
 
+## 2026-12-16 应用功能验收
+
+**BEN-10-04 功能通过。** MASTER 复核原件和测试断言，核准本次隔离环境仅用于[删除超时或局部完成](../../10-requirements/BENTO-REQUIREMENTS.md#ben-10-workspace-销毁)的应用断言。按[应用与基础设施的验收边界](../../30-designs/BENTO-DESIGN.md#应用与基础设施的验收边界)，生产 [BEN-P03](../CURRENT-READINESS.md#ben-p03-退出验收) 仍受阻。
+
+C 线在干净提交 `ef664e1656cbe2731028e549d2271370e7dabfdb` 用 Go 1.25.3 启动测试 OIDC、进程内 Bento HTTPS 服务和持久工作器。L4 使用专用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、RWOP 卷及 PostgreSQL 17.11。与 `de1a75d` 对比，服务端、Kubernetes 部署和需求无变化。复跑使用下节 HTTPS 命令及下文 B 线的 Provider、PostgreSQL 命令。三项均执行且无跳过。
+
+- **HTTPS 与运营查询**（`TestDestructionReconciliationKubernetesHTTPS`，102.68 秒）。Workspace `47d4b35a-b8b4-4335-9d15-a9701ec096ca` 的销毁操作为 `9cee31bd-5a9a-4804-a821-6afeabce8748`。首次请求未转发，原卷仍绑定，恢复登录后重开被拒。第二次提交成功但响应丢失，PVC 终止期间仍锁定原对象。两次提交仅有一次受限工作器 DELETE，审计返回 200。成员越权处置和运营查询被拒。
+- **分项确认与重投**（同一 HTTPS 测试）。PVC/PV 消失后观测超时，运营查询与原操作仍显示在线删除待确认。核实原目录移除后才确认在线删除，随后独立确认 CSI 回收。同名重建后开放迟到容量回执，数据库核对原 PV UID 派生键、CSI 回执和在线完成时间，只有一笔逻辑容量入账。重投返回原操作。替换卷与邻居卷的绑定和标记字节均保持不变。
+- **原生卷与 Provider**（`TestKubernetesDestroyWithLocalCSI`，58.21 秒）。独立验证 CSI 回执重投的容量键稳定、同名替换卷仍绑定、第二账号文件不变。HTTPS 原生采样中，原 PVC/PV UID 为 `d1eb817d-1828-42ae-92f1-1113ac6a33de` / `3f9592c7-a4c0-4ab7-a5db-1e497f9ef8ec`，替换后为 `95fab560-a253-49a3-b5cd-8148af5d05dd` / `4d8dbde3-6dc3-4d59-83ce-56b26c88f734`。
+- **独立备份状态**（`TestDestructionRequestHTTP`，5.19 秒）。错 CSI 事件保持待确认，匹配后停止重试。HTTPS 联验结束时备份仍待确认。数据库回归用合成投影核对保留期限和到期处置时间的独立记录与查询，未验证真实介质处置。BEN-10-05 与 K8S-P08 结论不变。
+
+脱敏原件位于 server-007 的 `~/bento-dev/bento-l4/dev-ef664e1/e2e/evidence/BEN-10-04/20261216T132425/`。`SHA256SUMS` 的 SHA-256 为 `9360c65652a5f1cd8bec1a2316b29b7b73b153ad4c98171392d6f7fbcb860fd9`。运行 `sha256sum -c SHA256SUMS` 核对 `https`、`provider`、`db`、`audit`、`native`、`run.md`、`cleanup` 七份文件均通过。临时资源已释放。
+
 ## 隔离环境与复跑
 
 1. 从 `74f52f1` 的 C 线 checkout 启动本轮专用 Docker K3s v1.34.1+k3s1 和 PostgreSQL 17.11。Kubernetes 节点、容器名和主机名均为 `bento-c-ben1004`，数据库容器为 `bento-c-ben1004-db`。API 和数据库只映射到回环地址。使用新节点和数据库，运行结束后删除本轮专用容器及其存储。
