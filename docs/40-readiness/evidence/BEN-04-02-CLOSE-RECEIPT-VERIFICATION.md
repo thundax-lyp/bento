@@ -4,14 +4,14 @@
 
 ## 2026-12-14 正式验收
 
-**BEN-04-02 通过。** 本次核准范围为 C 线 Kubernetes 双集群的停止和释放回执丢失，覆盖已停止但回执不可见、后端不可达且原实例仍可写两类故障。结论仅适用于本子场景，不代表 BEN-A04 或 K8S-P05 整组通过。
+**BEN-04-02 通过。** 本次核准范围为 Kubernetes 双集群的停止和释放回执丢失，覆盖已停止但回执不可见、后端不可达且原实例仍可写两类故障。结论仅适用于本子场景，不代表 BEN-A04 或 K8S-P05 整组通过。
 
 ### 版本与环境
 
-常驻 18084 的两个副本运行 `364cea8`，早于 #147 的路由刷新与跨副本长连接复核。历史 #146 只预执行了 stop 回执暂扣。本轮在受控主机的 l4 新建独立双集群，以 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a` 全量重测四种组合。回填时同步的 #151 仅修改文档。
+常驻门户的两个副本运行 `364cea8`，早于 #147 的路由刷新与跨副本长连接复核。历史 #146 只预执行了 stop 回执暂扣。本轮在受控主机上新建独立双集群，以 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a` 全量重测四种组合。回填时同步的 #151 仅修改文档。
 
 - Go 1.25.3 构建 Linux amd64 Server 和观察器。两个 Server 运行镜像 ID 均为 `sha256:c618305dab6815ba04a4c2f3802ff00856a0dbc3e42fddea0c08739621a9ac78`，容器内二进制摘要与构建产物一致。K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Keycloak 26.8.2、原生 DSH 0.2.2-rc.5。
-- Chrome 160.0.8195.19 通过回环代理和 SSH 转发到独立的 19084，仅信任本次测试证书的 SPKI 例外。测试成员 alice 在 `https://portal.ben0402.test:18084` 登录，进入 Workspace `65efafa1-f0e3-4f85-b55f-d5e532a377b6`。浏览器使用同源 API 关停、查询、重投和重开。独立 Nginx 选路并返回实际上游地址，A 为 `addr-04`，B 为 `addr-03`。
+- Chrome 160.0.8195.19 通过回环代理和 SSH 转发到独立的临时端口，仅信任本次测试证书的 SPKI 例外。测试成员 alice 在 `https://portal.ben0402.test:${PORTAL_PORT}` 登录，进入 Workspace `65efafa1-f0e3-4f85-b55f-d5e532a377b6`。浏览器使用同源 API 关停、查询、重投和重开。独立 Nginx 选路并返回实际上游地址，A 为 `addr-04`，B 为 `addr-03`。
 
 ### 实测判据与结果
 
@@ -32,7 +32,7 @@
 
 在受控主机的 `$RUN_ROOT/evidence/ben-04-02-f2a8ceb/` 执行 `sha256sum -c SHA256SUMS` 和 `node verify.mjs | diff - results.txt`。65 份原件校验通过，清单自身 SHA-256 为 `49df8d177c030c67dea492ee44567267432196eb3767c44515f9d54c38e678b7`。完整标识和摘要见 `results.txt`，请求、门户和回执见四组同名日志和 JSON，Pod 顺序及数据库见 `pods.log` 和 `final.txt`。附加连通性探针首次误用本地上下文，已用 Provider 配置复测，见 `normal.txt`、`offline.txt`、`restored.txt`。
 
-按 `replay.md` 用新资源运行 `node formal.mjs`，参数依次为 `stop-hold`、`release-hold`、`stop-offline`、`release-offline`。本轮已清理独立容器、卷、网络、镜像和 19084 监听。常驻 18084 仍监听，两个原副本 Ready，两组原卷 Bound，见 `cleanup.log` 和 `base-after.txt`。
+按 `replay.md` 用新资源运行 `node formal.mjs`，参数依次为 `stop-hold`、`release-hold`、`stop-offline`、`release-offline`。本轮已清理独立容器、卷、网络、镜像和临时端口监听。常驻门户端口仍监听，两个原副本 Ready，两组原卷 Bound，见 `cleanup.log` 和 `base-after.txt`。
 
 ## 历史实验基线
 
@@ -84,10 +84,10 @@ BEN-04-02 的门户可在回执丢失或刷新后回读原关停操作。关停�
 
 本轮仅补测 BEN-04-02 / BEN-A04、K8S-P05 的 stop 分支。未取得目标核准，仍属隔离预执行。未复测 release、Provider 不可达或旧实例仍运行分支。
 
-在受控主机的 l4 从干净基线 `969f0f192fb44e2d93c2a545a7211964a7e8bfe9` 用 Go 1.25.3 构建 Linux amd64 Server 和节点观察器。两套 K3s v1.34.1+k3s1 使用 Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11 和 Keycloak 26.8.2。两个 Server 运行镜像 ID 均为 `sha256:22572ea578721c4482024d7e20909fb94e19e2a123c8fe51d84eb61be8be72b0`，容器内二进制摘要与构建结果一致。Chrome 160.0.8195.19 通过测试证书 SPKI 例外访问 `https://portal.ben0402.test:18084`，以测试成员 alice 登录，门户进入原生 DSH 0.2.2-rc.5。关停和重开通过浏览器同源 API 执行，隔离 Nginx 按请求头选副本并回传上游地址。
+在受控主机上从干净基线 `969f0f192fb44e2d93c2a545a7211964a7e8bfe9` 用 Go 1.25.3 构建 Linux amd64 Server 和节点观察器。两套 K3s v1.34.1+k3s1 使用 Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11 和 Keycloak 26.8.2。两个 Server 运行镜像 ID 均为 `sha256:22572ea578721c4482024d7e20909fb94e19e2a123c8fe51d84eb61be8be72b0`，容器内二进制摘要与构建结果一致。Chrome 160.0.8195.19 通过测试证书 SPKI 例外访问 `https://portal.ben0402.test:${PORTAL_PORT}`，以测试成员 alice 登录，门户进入原生 DSH 0.2.2-rc.5。关停和重开通过浏览器同源 API 执行，隔离 Nginx 按请求头选副本并回传上游地址。
 
 1. 副本 A（`addr-06`）受理 stop 返回 202。原生 `/api/remote.mux` 连接从 101、收发帧到断开。观察器将真实回执先发布到独立的 `held` 命名空间，02:40:35 UTC 已观察到 `RuntimeStopped=true` 和 `StorageFenced=true`。此时 `bento-fence` 无匹配回执，沙盒命名空间无 Pod。
 2. 副本 B（`addr-05`）以原键 `efbc8138-05a0-480c-9ee0-515952e86740` 重投返回 202。两副本回读同一操作 `1b388b9d-cf2b-4ce5-b692-541d915a64f3` 为 `pending_confirmation`，摘要为 `closing` 且指向原操作。首次提前重开返回空体 409，探针解析 JSON 中断。修正探针后重新登录，沿用原键和原操作复核，再次得到 409。发布前仍为零 Pod，未观察到第二写入端。
 3. 02:41:08 UTC 同一观察器重新观测并向 `bento-fence` 发布回执，两份回执的 Target 完全一致。数据库仅一条关停操作，副本 B 回读原操作为 `succeeded`。重开操作 `18752ca3-0a4b-4a2d-ae67-d49584583af8` 受理后，副本 A 回读就绪。唯一 Pod 从 `88ab9382-e8a5-465b-87b8-872995d857e4` 换为 `a544236d-786c-4fe0-9c4b-ef91509fc219`，RWOP PVC/PV UID 保持 `ecabf70e-9f48-4236-8e8d-517f5ed40e87/ae94be66-a648-45a3-b354-2fc98446a698`。两端读取 `/workspace/proof` 的 SHA-256 均为 `ca6f79c117676813fee15011fbd5241dbae11955a46b57c1cb07d177e230cfc4`。
 
-原件位于受控主机的 `$RUN_ROOT/evidence/ben-04-02-969f0f1/`。先运行 `sha256sum -c SHA256SUMS`，清单自身 SHA-256 为 `c5fcc1ea5a808ef4bd25d5c29ae12caf2a5d00b808b1ed461c9349e67a77854a`。按 `replay.md` 在新隔离资源复跑，核对 `run.log`、`continue.log`、`ingress.txt`、`hold.json`、`publish.json` 和 `final.txt`。首次冷启动等待超时后重新进入门户。上文独立 Go 测试本轮因未配置专用集群跳过。清理前核验双集群 UID 和网络成员，清理后回读确认本轮容器、卷、镜像、网络和 18084 监听均已释放，见 `cleanup.log`。
+原件位于受控主机的 `$RUN_ROOT/evidence/ben-04-02-969f0f1/`。先运行 `sha256sum -c SHA256SUMS`，清单自身 SHA-256 为 `c5fcc1ea5a808ef4bd25d5c29ae12caf2a5d00b808b1ed461c9349e67a77854a`。按 `replay.md` 在新隔离资源复跑，核对 `run.log`、`continue.log`、`ingress.txt`、`hold.json`、`publish.json` 和 `final.txt`。首次冷启动等待超时后重新进入门户。上文独立 Go 测试本轮因未配置专用集群跳过。清理前核验双集群 UID 和网络成员，清理后回读确认本轮容器、卷、镜像、网络和门户端口监听均已释放，见 `cleanup.log`。

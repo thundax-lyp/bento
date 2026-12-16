@@ -1,0 +1,9 @@
+[Unit]
+Description=Bento dedicated exit backup and expiry reconciliation
+
+[Service]
+Type=oneshot
+WorkingDirectory=%f
+EnvironmentFile=%f/backup.env
+UMask=0077
+ExecStart=/usr/bin/env node standing-backup.mjs tick 180

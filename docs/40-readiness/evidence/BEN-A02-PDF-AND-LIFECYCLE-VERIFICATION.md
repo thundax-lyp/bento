@@ -6,9 +6,9 @@
 
 ## BEN-A02 核准 MVP 验收
 
-2026-12-11 17:08–17:11（北京时间），Bento A 在受控主机的独占 `bento-l2-a02-c80e403` 运行中用 Chromium `160.0.8195.19` 通过 `--normal-path` 的 18 项检查。部署基线和浏览器验收源码均为 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1`。A02 使用独立 Keycloak realm、成员、数据库和 Workspace。平台与沙盒均为 Docker 隔离 K3s `v1.34.1+k3s1`。平台集群运行 Bento Server 和 NGINX 1.27.5，专用 Docker 网络内运行 Keycloak 26.8.2 和 PostgreSQL 17.11。沙盒集群运行 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和原生 DSH `0.2.2-rc.5`。模型使用固定测试替身。本次文件验证使用原生 DSH 文件 RPC。
+2026-12-11 17:08–17:11（北京时间），测试人员在受控主机的独占 `bento-test-a02-c80e403` 运行中用 Chromium `160.0.8195.19` 通过 `--normal-path` 的 18 项检查。部署基线和浏览器验收源码均为 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1`。A02 使用独立 Keycloak realm、成员、数据库和 Workspace。平台与沙盒均为 Docker 隔离 K3s `v1.34.1+k3s1`。平台集群运行 Bento Server 和 NGINX 1.27.5，专用 Docker 网络内运行 Keycloak 26.8.2 和 PostgreSQL 17.11。沙盒集群运行 Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和原生 DSH `0.2.2-rc.5`。模型使用固定测试替身。本次文件验证使用原生 DSH 文件 RPC。
 
-HTTPS 门户与登录使用 `127.0.0.1:18082`，环境通配域通过同一平台入口的内网 443 路由。Chromium 与 Node 信任本轮 CA。平台 Server 以专用 Provider 身份通过 TLS 访问沙盒 API，经私网访问 DSH。NGINX 使用 HTTP/1.1、保留 Upgrade 和 Connection 升级头，并设 `proxy_request_buffering off`、`proxy_buffering off`。浏览器建立真实应用 WebSocket，暂停请求体的实测确认请求按段转发。 [配额与流式入口证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#ben-a02-核准-mvp-限额)
+HTTPS 门户与登录使用 `127.0.0.1:${PORTAL_PORT}`，环境通配域通过同一平台入口的内网 443 路由。Chromium 与 Node 信任本轮 CA。平台 Server 以专用 Provider 身份通过 TLS 访问沙盒 API，经私网访问 DSH。NGINX 使用 HTTP/1.1、保留 Upgrade 和 Connection 升级头，并设 `proxy_request_buffering off`、`proxy_buffering off`。浏览器建立真实应用 WebSocket，暂停请求体的实测确认请求按段转发。 [配额与流式入口证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#ben-a02-核准-mvp-限额)
 
 | 绑定与文件                         | 实测值                                                                                                                                                                                                           |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

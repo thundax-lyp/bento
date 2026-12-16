@@ -75,8 +75,11 @@ function controls() {
   }
   closeLimits.hidden = unavailable.length === 0;
   closeLimits.textContent = unavailable.length ? `当前环境后端不支持${unavailable.join("、")}操作。` : "";
-  if (workspace?.closeCapabilities?.stop === false) {
-    closeLimits.textContent += "重新连接后，请在 DSH 中核对已保存的文件和会话。连接可用不代表原进程仍在运行，更换实例后原进程不会延续。";
+  if (workspace?.bindingRecovery && ready) {
+    const result = workspace.bindingRecovery === "reopened"
+      ? "已在替换实例上重新挂载原卷，释放前的进程未延续。"
+      : "已确认当前实例与原卷的绑定，进程是否持续运行尚未核实。";
+    closeLimits.textContent += result + "文件内容和会话尚未逐项验证，请在 DSH 中核对已保存的文件和会话。";
   }
   refreshButton.hidden = !locked && !paused && !unavailableBackend && workspace.environmentState !== "closing";
   refreshButton.disabled = !!busy;
@@ -122,10 +125,10 @@ confirmationList.closest("details").addEventListener("toggle", async event => {
     const response = await request("/api/v1/workspaces/confirmation-cases");
     const entries = await response.json();
     const names = {
-      initial_open: "首次分配", reopen: "重开", stop: "停止", release: "释放", exit: "成员退出", destroy: "销毁",
+      binding_check: "绑定复核", initial_open: "首次分配", reopen: "重开", stop: "停止", release: "释放", exit: "成员退出", destroy: "销毁",
     };
     const conclusions = {
-      initial_open: "首次绑定已确认", reopen: "重开绑定已确认", stop: "写入权已释放", release: "写入权已释放",
+      binding_check: "本次绑定复核已结束", initial_open: "首次绑定已确认", reopen: "重开绑定已确认", stop: "写入权已释放", release: "写入权已释放",
       exit: "退出保护核对已完成", destroy: "在线删除与存储回收已确认",
     };
     confirmationList.replaceChildren(...entries.map(entry => {

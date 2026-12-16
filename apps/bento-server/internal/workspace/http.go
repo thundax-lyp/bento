@@ -12,6 +12,7 @@ import (
 )
 
 type summary struct {
+	BindingRecovery   string                         `json:"bindingRecovery,omitempty"`
 	CloseCapabilities *environment.CloseCapabilities `json:"closeCapabilities,omitempty"`
 	WorkspaceID       string                         `json:"workspaceId,omitempty"`
 	WorkspaceState    string                         `json:"workspaceState"`
@@ -159,6 +160,12 @@ func (s Service) Register(mux *http.ServeMux, readSession func(*http.Request) (a
 				state.EnvironmentState, state.OpenOperationID = "binding_pending_confirmation", r.operationID
 			} else if ready {
 				state.EnvironmentState, state.AppURL = "ready", binding.AppURL
+				if state.CloseCapabilities != nil && !state.CloseCapabilities.Stop {
+					state.BindingRecovery = "bound"
+					if r.reopened {
+						state.BindingRecovery = "reopened"
+					}
+				}
 			} else if r.instance.Valid && checkingRuntime {
 				state.EnvironmentState = "backend_unavailable"
 			}

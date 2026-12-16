@@ -8,7 +8,7 @@
 
 ### 重复回调与资源观测
 
-任务分支 `89ccb92` 已含 `50ba1bb`。在受控主机的 `bento-l2/ben0102-50ba1bb` 使用独占双 K3s v1.34.1+k3s1、PostgreSQL 17.11 临时 schema、Agent Sandbox 控制器 v1.0.10 和 CSI hostpath。平台两副本为 `805f4ec`。测试前比对本线与服务器归档内 Bento Server 的 Go 源码和模块文件，排序后的校验清单摘要均为 `b6d3f4e36c373389ec3cd0c8fee5dfee06b8b81fb80477cdf9b45a05ceab5cff`。
+任务分支 `89ccb92` 已含 `50ba1bb`。在受控主机的 `${EVIDENCE_ROOT}/ben0102-50ba1bb` 使用独占双 K3s v1.34.1+k3s1、PostgreSQL 17.11 临时 schema、Agent Sandbox 控制器 v1.0.10 和 CSI hostpath。平台两副本为 `805f4ec`。测试前比对本次测试与服务器归档内 Bento Server 的 Go 源码和模块文件，排序后的校验清单摘要均为 `b6d3f4e36c373389ec3cd0c8fee5dfee06b8b81fb80477cdf9b45a05ceab5cff`。
 
 执行的是 [TestPortalLoginFailures](../../../apps/bento-server/internal/server/login_failures_test.go) 的 `CallbackReplay` 子测试。请求走进程内 HTTPS 测试门户和模拟身份服务，未经过部署的双副本。测试副本保留模拟的 `Inspect`，在 `Ensure` 接入真实 Kubernetes 分配，并在原有数据库快照处独立读取 Sandbox、Pod 和 PVC。先从空命名空间正常打开 Workspace，确认实际 Pod Ready、PVC Bound，避免用始终为空的环境证明无新增。
 
@@ -70,11 +70,11 @@ A01 和 A04 现场验收仍受阻。需在核准的门户、发行方和 Kuberne
 
 BEN-01-02 已通过隔离 PostgreSQL 和真实 Bento HTTPS 路由验证。四类登录失败均未新增会话、绑定或 Provider 分配，身份服务恢复后已准入成员可重新登录并访问原 Workspace。A01 和 A04 仍需目标环境取证。
 
-### 2026-12-14 A 线分项复验
+### 2026-12-14 分项复验
 
 **分项复验时整项尚未通过。** 本轮仅核准 BEN-A01 未获准成员拒绝和 BEN-A04 身份服务不可用。授权码失效、回调重放只核对历史记录与模拟测试。两项仍缺核准目标上可追溯的合规证据，须补齐版本、用户提示、会话和绑定前后快照及实际沙盒增量后再判定。
 
-A 线从 `eeb21d0` 建分支，快进至 `94d7249`。执行 `git diff --name-only 805f4ec 94d7249`，差异均在 docs 下。核对 [登录接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)、[服务设计](../../30-designs/BENTO-SERVER-DESIGN.md) 和 [回调实现](../../../apps/bento-server/internal/auth/auth.go)，服务在准入通过后才写登录会话。
+从 `eeb21d0` 建分支，快进至 `94d7249`。执行 `git diff --name-only 805f4ec 94d7249`，差异均在 docs 下。核对 [登录接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)、[服务设计](../../30-designs/BENTO-SERVER-DESIGN.md) 和 [回调实现](../../../apps/bento-server/internal/auth/auth.go)，服务在准入通过后才写登录会话。
 
 #### 模拟结果
 
@@ -82,7 +82,7 @@ A 线从 `eeb21d0` 建分支，快进至 `94d7249`。执行 `git diff --name-onl
 
 #### 核准环境实测
 
-在受控主机的 `bento-l2/ben0102-eeb21d0` 新建独占双 K3s v1.34.1+k3s1、Keycloak 26.8.2、PostgreSQL 17.11 和 HTTPS 入口。平台首次启动出现 kubelet socket 跨设备错误，仅重启临时平台容器，待双节点 Ready、CSI 4/4、Sandbox 控制器 1/1 和 Bento 2/2 后执行。两副本均使用 `805f4ec`，镜像 ID 为 `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。独占网络使用 `https://portal.b0102.test:18082/`，未接管常驻回环端口。Chromium 160.0.8195.19 信任本轮 CA。临时 realm 有四名用户，三名列入准入名单。
+在受控主机的 `${EVIDENCE_ROOT}/ben0102-eeb21d0` 新建独占双 K3s v1.34.1+k3s1、Keycloak 26.8.2、PostgreSQL 17.11 和 HTTPS 入口。平台首次启动出现 kubelet socket 跨设备错误，仅重启临时平台容器，待双节点 Ready、CSI 4/4、Sandbox 控制器 1/1 和 Bento 2/2 后执行。两副本均使用 `805f4ec`，镜像 ID 为 `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。独占网络使用 `https://portal.b0102.test:${PORTAL_PORT}/`，未接管常驻回环端口。Chromium 160.0.8195.19 信任本轮 CA。临时 realm 有四名用户，三名列入准入名单。
 
 每次用新浏览器从门户首页正常登录，前后运行 `bash snapshot.sh`。下表按执行顺序记录 PostgreSQL 登录会话总数。全程准入记录 3 条，默认 Workspace 绑定、沙盒、业务 Pod、PVC 均为 0，沙盒命名空间事件为空。
 
@@ -95,7 +95,7 @@ A 线从 `eeb21d0` 建分支，快进至 `94d7249`。执行 `git diff --name-onl
 
 **A01 准入拒绝和 A04 身份服务不可用两项正式通过。** 故障仅中断独占入口到 Keycloak 令牌服务的上游，浏览器认证页正常。注入和恢复后均比对运行中的入口配置。两次成功登录均停在门户，未点击打开 Workspace。
 
-执行 `bash teardown.sh` 按资源 ID 和标签清理临时容器、卷、网络、凭据和浏览器配置。常驻 Bento 2/2，回环 18082 仍监听。原件和脚本留在上述私有目录，执行 `sha256sum -c SHA256SUMS` 复核，清单 SHA-256 为 `aa1aeaf84a8fc6453e555b19f93fa9c69afa6749bd9bd3ca088880be4126ee4b`。复跑需新建独占环境和临时成员。
+执行 `bash teardown.sh` 按资源 ID 和标签清理临时容器、卷、网络、凭据和浏览器配置。常驻 Bento 2/2，回环门户端口仍监听。原件和脚本留在上述私有目录，执行 `sha256sum -c SHA256SUMS` 复核，清单 SHA-256 为 `aa1aeaf84a8fc6453e555b19f93fa9c69afa6749bd9bd3ca088880be4126ee4b`。复跑需新建独占环境和临时成员。
 
 验后同步 `29d5036`。新增运行变化仅在 DSH PDF 导入，`git diff --exit-code 805f4ec 29d5036 -- apps/bento-server` 无差异。本次没有启动 DSH 沙盒，未重新部署 PDF 导入组件。
 
@@ -103,7 +103,7 @@ A 线从 `eeb21d0` 建分支，快进至 `94d7249`。执行 `git diff --name-onl
 
 **模拟发行方联验通过，当时尚缺重复回调联验。** 本轮任务提交 `f5d4d75`，与主线 `29d5036` 仅差本页。复核 `git diff --exit-code 805f4ec HEAD -- apps/bento-server` 无差异。两副本运行镜像 ID 与上节一致。未修改业务代码或原有成员数据。
 
-在受控主机的 `bento-l2/ben0102-f5d4d75` 重建独占双 K3s v1.34.1+k3s1、Bento 2/2、PostgreSQL 17.11、Sandbox 控制器 1/1、CSI 4/4 和私有 HTTPS 入口。用 Node.js 22.23.5 固定返回失效错误，未签发真实凭据。准备三条临时准入记录。部署就绪后执行 `bash run.sh`，Playwright 1.66.0 驱动 Chromium 从门户首页正常进入登录。模拟发行方记录两次 `invalid_grant`，浏览器一次回调返回 401，显示 `Authorization code is invalid or expired. Start a new login.`。
+在受控主机的 `${EVIDENCE_ROOT}/ben0102-f5d4d75` 重建独占双 K3s v1.34.1+k3s1、Bento 2/2、PostgreSQL 17.11、Sandbox 控制器 1/1、CSI 4/4 和私有 HTTPS 入口。用 Node.js 22.23.5 固定返回失效错误，未签发真实凭据。准备三条临时准入记录。部署就绪后执行 `bash run.sh`，Playwright 1.66.0 驱动 Chromium 从门户首页正常进入登录。模拟发行方记录两次 `invalid_grant`，浏览器一次回调返回 401，显示 `Authorization code is invalid or expired. Start a new login.`。
 
 核对 `evidence/before`、`after` 和 `delayed`。从首份快照到延迟复查共 28 秒，三次登录会话、默认 Workspace 绑定、Sandbox、业务 Pod 和 PVC 均为 0，准入记录均为 3。两次沙盒命名空间事件查询均为空。执行 `bash teardown.sh` 清理本轮临时资源，常驻服务仍为 2/2。原件与脚本在上述目录可用 `sha256sum -c SHA256SUMS` 核对，清单摘要为 `9feac3381d6d90562281eb15173c0297855306b0a105d647f34e13480f7e5942`。
 

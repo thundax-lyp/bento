@@ -4,14 +4,14 @@
 
 **BEN-06-01 通过，限 A01 和 P01 本行核准的服务路径。** [核准 MVP 现场记录](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)已核对两套集群、实际 Provider 身份、两名成员的持久绑定及 Gateway 到 DSH 的私网流量。[BEN-P01](../../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)覆盖 BEN-06 全部，生产拓扑、权限和高可用目标仍须验证。
 
-## 2026-12-14 A 线核准等效服务路径
+## 2026-12-14 核准等效服务路径
 
 用户经 MASTER 核准本行等效验证，仅覆盖 BEN-06-01 的缩配服务路径。沿用 A01 在 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1` 的双成员首次分配、拒绝准入、登出与重登记录。新环境重新取证两名成员的浏览器登录、独立绑定、实际 Provider 权限和原生 DSH 通信。单机共享内核、磁盘和物理网络，无法证明独立故障域、生产容量、控制面和依赖高可用或 BEN-P01 整组通过。
 
-- A 线基线 `2439893906a852fd4951bd5f8b8d6c3a85d6b843`。执行 `git diff --name-only b02b08e HEAD` 仅见两份 Readiness 文档。构建提交为 `b02b08e5f3219a86432f8c5810e00f4c36c0a150`。候选 Server 镜像 `bento-l2-ben0701/server:b02b08e` 的二进制 SHA-256 为 `32dc84ac97b9e07fc333ac78bf743c60788fbe5704997ca320101571602ee929`。
-- 在 A 线隔离目录用 `docker exec <常驻平台节点> kubectl -n bento-platform exec <Pod> -- sha256sum /usr/local/bin/bento-server` 分别回读两个常驻副本，均为 `805f4ec` 镜像，二进制 SHA-256 为 `3f6a8ec9c68022144c18ae1295736b7e6065c1814530a6db15dc42f5a0a978dd`。保留原部署、卷和回环入口。
-- 常驻两份 DSH 和候选 `bento-l2-ben0701/dsh:b02b08e` 的 `/usr/local/bin/dsh` SHA-256 均为 `36f86742e0c3cc1c3b2dbaa6582ee00b0c37bc4f5a190f7531b5303bf3efb6d9`。候选为 `0.2.2-rc.5`，启动脚本、补丁及 PDF 包三个文件与 #159 一致。常驻的 `client.mjs` 为 `6bc25921…`，候选为 `78e70b89…`。
-- `free -h` 和 `vmstat 2 9` 显示总内存 62 GiB，初始可用 16 GiB，八次间隔采样均有换入、无换出。隔离目录 `ben0601-2439893` 已生成测试 CA、域名证书及未启用的成员定义。核准预算为两集群各两个节点，每节点 2 CPU / 2 GiB，依赖合计不超过 2 GiB。
+- 基线 `2439893906a852fd4951bd5f8b8d6c3a85d6b843`。执行 `git diff --name-only b02b08e HEAD` 仅见两份 Readiness 文档。构建提交为 `b02b08e5f3219a86432f8c5810e00f4c36c0a150`。候选 Server 镜像 `bento-test-ben0701/server:b02b08e` 的二进制 SHA-256 为 `32dc84ac97b9e07fc333ac78bf743c60788fbe5704997ca320101571602ee929`。
+- 在隔离目录用 `docker exec <常驻平台节点> kubectl -n bento-platform exec <Pod> -- sha256sum /usr/local/bin/bento-server` 分别回读两个常驻副本，均为 `805f4ec` 镜像，二进制 SHA-256 为 `3f6a8ec9c68022144c18ae1295736b7e6065c1814530a6db15dc42f5a0a978dd`。保留原部署、卷和回环入口。
+- 常驻两份 DSH 和候选 `bento-test-ben0701/dsh:b02b08e` 的 `/usr/local/bin/dsh` SHA-256 均为 `36f86742e0c3cc1c3b2dbaa6582ee00b0c37bc4f5a190f7531b5303bf3efb6d9`。候选为 `0.2.2-rc.5`，启动脚本、补丁及 PDF 包三个文件与 #159 一致。常驻的 `client.mjs` 为 `6bc25921…`，候选为 `78e70b89…`。
+- `free -h` 和 `vmstat 2 9` 的八次间隔采样均有换入、无换出。隔离目录 `ben0601-2439893` 已生成测试 CA、域名证书及未启用的成员定义。核准预算为两集群各两个节点，每节点 2 CPU / 2 GiB，依赖合计不超过 2 GiB。
 
 ### #164 合入后的独占环境
 

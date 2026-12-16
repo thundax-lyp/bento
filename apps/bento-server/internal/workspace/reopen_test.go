@@ -178,9 +178,20 @@ func TestReopenReservesAndPublishesOriginalVolume(t *testing.T) {
 			})
 			got, err := s.load(ctx, "member")
 			finished, opErr := s.lifecycleOperation(ctx, "member", reserved.ID)
-			if err != nil || opErr != nil || got.released || got.closing || got.closeKind != "" || got.volume.String != "original" ||
+			if err != nil || opErr != nil || !got.reopened || got.released || got.closing || got.closeKind != "" || got.volume.String != "original" ||
 				got.instance.String != "new-pod" || got.version.String != "new-version" || finished.Status != "succeeded" {
 				t.Fatalf("new binding was not atomically published: %+v / %+v, %v / %v", got, finished, err, opErr)
+			}
+			// Exercise the actual portal summary with the same volume and
+			// newly published instance. Do not infer file contents from readiness.
+			observed := valid(saved)
+			s.Provider = releaseOnlyProvider{&openTestProvider{visible: true, bindings: map[environment.Allocation]environment.Observation{observed.Allocation: observed}}}
+			mux = http.NewServeMux()
+			s.Register(mux, func(*http.Request) (auth.Session, error) { return auth.Session{MemberID: "member"}, nil })
+			res := request("GET", summaryPath, "member", "")
+			var recovered summary
+			if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &recovered) != nil || recovered.BindingRecovery != "reopened" {
+				t.Fatalf("missing recovery result: %d %s", res.Code, res.Body)
 			}
 			if request("POST", openPath, "member", "new").Header().Get("Location") != location {
 				t.Fatal("retry after completion did not return the original reopen")

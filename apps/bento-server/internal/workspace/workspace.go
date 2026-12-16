@@ -22,6 +22,7 @@ ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS closing boolean NOT NULL 
  ADD COLUMN IF NOT EXISTS released boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS binding_mismatch_at timestamptz,
+ ADD COLUMN IF NOT EXISTS mismatch_since timestamptz,
  ADD COLUMN IF NOT EXISTS initial_create_rejected boolean NOT NULL DEFAULT false;
 ALTER TABLE default_workspace DROP CONSTRAINT IF EXISTS default_workspace_pkey;
 CREATE UNIQUE INDEX IF NOT EXISTS default_workspace_current_member ON default_workspace(member_id) WHERE NOT archived;
@@ -123,6 +124,7 @@ type record struct {
 	environment.Allocation
 	operationID, closeKind, closeOperationID string
 	reopenOperationID                        string
+	reopened                                 bool
 	initialCreateRejected                    bool
 	closing, released, destructionLocked     bool
 	volume, instance, version, target        sql.NullString
@@ -136,7 +138,8 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
  EXISTS (SELECT 1 FROM workspace_destruction_operation d WHERE d.workspace_id = w.workspace_id),
  COALESCE(latest.kind, ''), COALESCE(latest.operation_id, ''),
  COALESCE((SELECT r.operation_id FROM workspace_reopen_operation r
- WHERE r.workspace_id = w.workspace_id AND r.status = 'pending_confirmation'), '')
+ WHERE r.workspace_id = w.workspace_id AND r.status = 'pending_confirmation'), ''),
+ EXISTS (SELECT 1 FROM workspace_reopen_operation r WHERE r.workspace_id=w.workspace_id AND r.status='succeeded')
  FROM default_workspace w
  LEFT JOIN LATERAL (
    SELECT c.kind, c.operation_id FROM workspace_close_operation c WHERE c.workspace_id = w.workspace_id
@@ -144,7 +147,7 @@ func (s Service) load(ctx context.Context, member string) (r record, err error) 
    ORDER BY c.created_at DESC LIMIT 1
  ) latest ON true
  WHERE member_id = $1 AND NOT archived`, member).
-		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.initialCreateRejected, &r.bindingMismatchAt, &r.destructionLocked, &r.closeKind, &r.closeOperationID, &r.reopenOperationID)
+		Scan(&r.WorkspaceID, &r.operationID, &r.Key, &r.Template, &r.volume, &r.instance, &r.version, &r.target, &r.closing, &r.released, &r.initialCreateRejected, &r.bindingMismatchAt, &r.destructionLocked, &r.closeKind, &r.closeOperationID, &r.reopenOperationID, &r.reopened)
 	return
 }
 
@@ -177,6 +180,11 @@ func (s Service) ensureInitial(ctx context.Context, a environment.Allocation) en
 	return stage
 }
 
+// Keep the beginning of an incident separate from the latest observation
+// used by concurrent binding checks. A healthy interval restarts the timer.
+const markMismatch = `mismatch_since = CASE WHEN binding_mismatch_at IS NULL THEN statement_timestamp()
+ ELSE COALESCE(mismatch_since, binding_mismatch_at) END, binding_mismatch_at = clock_timestamp()`
+
 // A mismatch belongs to the exact persisted binding that was inspected.
 func (r record) mismatches(o environment.Observation, err error) bool {
 	return errors.Is(err, environment.ErrBindingMismatch) ||
@@ -205,7 +213,7 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 	}
 	if r.mismatches(o, err) {
 		result, err := s.DB.ExecContext(ctx, `UPDATE default_workspace
- SET binding_mismatch_at = clock_timestamp()
+ SET `+markMismatch+`
  WHERE workspace_id = $1 AND operation_id = $2 AND NOT archived AND NOT closing AND NOT released
  AND (volume, instance, version, target) IS NOT DISTINCT FROM ($3::text, $4::text, $5::text, $6::text)`,
 			r.WorkspaceID, r.operationID, r.volume, r.instance, r.version, r.target)
@@ -231,7 +239,7 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 	}
 	if !r.instance.Valid || pending {
 		_, err = s.DB.ExecContext(ctx, `UPDATE default_workspace
- SET volume=$1, instance=$2, version=$3, target=$4, binding_mismatch_at=NULL
+ SET volume=$1, instance=$2, version=$3, target=$4, binding_mismatch_at=NULL, mismatch_since=NULL
  WHERE workspace_id=$5 AND operation_id=$6 AND NOT closing AND NOT released AND NOT archived
  AND (instance IS NULL OR (volume, instance, version, target) = ($1, $2, $3, $4))
  AND binding_mismatch_at IS NOT DISTINCT FROM $7::timestamptz`,
@@ -294,13 +302,13 @@ func (s Service) refreshRoute(ctx context.Context, k environment.Kubernetes, r r
 	current, err := k.ConfirmRoute(ctx, r.Allocation)
 	if err != nil || current != o {
 		if r.mismatches(current, err) {
-			if _, err = tx.ExecContext(ctx, `UPDATE default_workspace SET binding_mismatch_at=clock_timestamp() WHERE workspace_id=$1`, r.WorkspaceID); err == nil && tx.Commit() == nil && s.CloseWorkspace != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE default_workspace SET `+markMismatch+` WHERE workspace_id=$1`, r.WorkspaceID); err == nil && tx.Commit() == nil && s.CloseWorkspace != nil {
 				s.CloseWorkspace(r.WorkspaceID)
 			}
 		}
 		return false
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET target=$2,binding_mismatch_at=NULL WHERE workspace_id=$1`, r.WorkspaceID, o.Target)
+	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET target=$2,binding_mismatch_at=NULL, mismatch_since=NULL WHERE workspace_id=$1`, r.WorkspaceID, o.Target)
 	if err != nil {
 		return false
 	}

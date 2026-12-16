@@ -29,6 +29,7 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/gateway"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/web"
 )
 
@@ -148,7 +149,7 @@ func TestDefaultOpenKubernetesCreateUnknown(t *testing.T) {
 		t.Skip("requires an isolated BEN-02-03 K3s cluster")
 	}
 	image := os.Getenv("BENTO_CREATE_TEST_IMAGE")
-	if !strings.HasPrefix(image, "bento-l2-ben0203-") || os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL") == "" {
+	if !strings.HasPrefix(image, testfixture.Name(t, "ben0203")+"-") || os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL") == "" {
 		t.Fatal("explicit test image and dedicated PostgreSQL required")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
@@ -164,7 +165,7 @@ func TestDefaultOpenKubernetesCreateUnknown(t *testing.T) {
 		}
 		return data
 	}
-	if strings.TrimSpace(string(run(ctx, "get", "nodes", "-o", "name"))) != "node/bento-l2-ben0203" {
+	if strings.TrimSpace(string(run(ctx, "get", "nodes", "-o", "name"))) != "node/"+testfixture.Name(t, "ben0203") {
 		t.Fatal("explicit BEN-02-03 single-node cluster required")
 	}
 	run(ctx, "create", "namespace", namespace)

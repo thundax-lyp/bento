@@ -2,15 +2,15 @@
 
 两个请求键只产生一次分配。回执丢失后以实例数和绑定记录判断有无重复创建，不能只看门户响应。相关 PR [#151](https://github.com/thundax-lyp/bento/pull/151)。
 
-## 2026-12-14 A 线正式验收
+## 2026-12-14 正式验收
 
-**BEN-02-02 通过。** 起点 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a`，分支 `codex/a-batch1-f2a8ceb`。受控主机的 l2 双集群运行 `805f4ec730875433438e9089eb7a177d0d53c206`，与起点的 apps 和 deploy 无差异。两个 Server 均 Ready，镜像摘要 `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。K3s v1.34.1-k3s1、Keycloak 26.8.2、PostgreSQL 17.11、DSH 镜像 364cea8、a02-hostpath CSI、1 GiB RWOP。仅核准本子场景。
+**BEN-02-02 通过。** 起点 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a`，分支 `codex/a-batch1-f2a8ceb`。受控主机的双集群运行 `805f4ec730875433438e9089eb7a177d0d53c206`，与起点的 apps 和 deploy 无差异。两个 Server 均 Ready，镜像摘要 `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。K3s v1.34.1-k3s1、Keycloak 26.8.2、PostgreSQL 17.11、DSH 镜像 364cea8、a02-hostpath CSI、1 GiB RWOP。仅核准本子场景。
 
 ### 账号准备与复跑
 
 在 `$RUN_ROOT/acceptance-base-20261214/` 下执行，令 `y=batch1-f2a8ceb`。先前预检没有找到账号管理入口。恢复后确认前次独立验收目录 `route-a-4065c35/independent/private/` 已保留权限 0600 的管理员配置。仅向一次性管理容器只读挂载。未初始化管理员、开放注册或更改常驻用户。
 
-1. `bash "$y/manage.sh" create` 前 realm 有 3 人。以下临时用户名共用前缀 `l2-b1-f2a8-`。Keycloak 创建均为 201。通过原运营账号在 Chromium 正常登录，`bash "$y/run.sh" admit` 按本 realm 的 issuer 与新 subject 调用成员准入，均返回 200。见 `create.log`、`admit-1797223240.log`。首次运行因归档相对导入路径失败，修正后才发起准入。原件保留完整成员 ID，表中列出前缀。
+1. `bash "$y/manage.sh" create` 前 realm 有 3 人。以下临时用户名共用前缀 `b1-f2a8-`。Keycloak 创建均为 201。通过原运营账号在 Chromium 正常登录，`bash "$y/run.sh" admit` 按本 realm 的 issuer 与新 subject 调用成员准入，均返回 200。见 `create.log`、`admit-1797223240.log`。首次运行因归档相对导入路径失败，修正后才发起准入。原件保留完整成员 ID，表中列出前缀。
 
 | 后缀    | Bento 成员      | 目的                         |
 | ------- | --------------- | ---------------------------- |
@@ -19,7 +19,7 @@
 | exit    | member-c620330c | 活跃撤权                     |
 | pending | member-e805d284 | 运营核对                     |
 
-2. `bash "$y/run.sh" open` 经正常 HTTPS 门户 18082 登录，两个标签页同时点击打开。浏览器测试层等待两个不同键就绪，分别收到完整 202 后中断向页面交付。两次 Location 均指向 `65f41eed-9569-484d-a911-859df3063bb5`。刷新后摘要显示同一操作，期间出现 preparation_failed，随后同一 Workspace 就绪。见 `open-1797223274` 的日志和 JSON。
+2. `bash "$y/run.sh" open` 经正常 HTTPS 门户登录，两个标签页同时点击打开。浏览器测试层等待两个不同键就绪，分别收到完整 202 后中断向页面交付。两次 Location 均指向 `65f41eed-9569-484d-a911-859df3063bb5`。刷新后摘要显示同一操作，期间出现 preparation_failed，随后同一 Workspace 就绪。见 `open-1797223274` 的日志和 JSON。
 3. `bash "$y/route.sh"` 创建独立 Nginx 测试 Pod 和 ConfigMap，沿用 TLS，按实时 Pod IP 分别转至 4kctw 和 pwrl2。首次在容器内读取宿主文件失败，改用标准输入。依次执行 `PIN=1 bash "$y/run.sh" retry` 和 `PIN=2 bash "$y/run.sh" retry`。两个副本各续查一次返回 200，各用两个原键重投返回 202，均为同一操作且 succeeded。见 `replicas`、`test.conf` 和 `retry-1797223349`、`retry-1797223354`。首次探索日志 1797223330 未设通过标记。常驻入口未记录首请求命中哪个副本。
 4. 重投前后 `bash "$y/count.sh"` 输出 `start` 与 `endcount` 相同。Workspace `87d1590e-903e-4f6e-a4ce-3c9610543ece` 仅一行、两条打开键、一个分配键 ade6c687、一个 Sandbox fba8662b、一个挂载 Pod 335200ba、一个 PVC 26511c98 和 PV c336e0c3，卷内占用均为 52 KiB。随后 `LABEL=peer bash "$y/run.sh" allocate` 用同一键得到独立 Workspace eae9650b、实例 95c2edc5 和卷 de4f3157/5b9d9d2e。见 `peer-final`、`pvs`。复跑须新建独立目录、更换账号前缀并将验收脚本内本次操作、资源 ID 替换为当次实测值。不得重放常驻环境初始化脚本。
 
@@ -44,7 +44,7 @@
 1. 在专属 PostgreSQL 上配置 `BENTO_WORKSPACE_TEST_DATABASE_URL`。运行 `go -C apps/bento-server test -race -count=12 -run '^TestConcurrentDefaultOpenHTTP$' ./internal/workspace`。测试创建并清理随机数据库 schema。
 2. 按[测试前置校验](../../../apps/bento-server/internal/workspace/open_kubernetes_test.go)配置专用节点名，将节点名传入 `TEST_NODE`，在该独占节点上准备 K3s v1.34.1、Agent Sandbox v1.0.10 和 CSI HostPath v1.17.1。创建 StorageClass `bento-open-rwop`，使用 `hostpath.csi.k8s.io`、`Immediate` 绑定及 `Delete` 回收。先确认 CSI sidecar 就绪，且 `kubectl get csinode "$TEST_NODE" -o jsonpath='{.spec.drivers[*].name}'` 包含该 driver。确认测试 PVC 以 `ReadWriteOncePod` 绑定并实际挂载到测试容器的 `/workspace`。
 3. 如果嵌套 K3s 的 CSI Pod 因 Bidirectional 挂载传播无法启动，可将同版本 HostPath 插件进程直接放在**独占节点容器**的挂载命名空间运行。插件监听 `unix:///var/lib/kubelet/plugins/csi-hostpath/csi.sock`，节点 ID 与隔离节点配置一致。在该节点的 CSI StatefulSet 中保留 attacher、provisioner、node-driver-registrar，去掉原插件及其健康探测容器。重新确认注册及挂载后再执行正式联验。
-4. 通过 `BENTO_OPEN_TEST_KUBECONFIG` 提供核实过的 kubeconfig，context 为 `default`。使用预先加载的 `BENTO_OPEN_TEST_IMAGE`，镜像名以 `bento-l2-ben0202-` 开头。测试镜像需包含 `sh`、`awk`、`cat`，监听 TCP 3080，启动时写入非空测试值到 `/run/bento/launch-token`。实际复跑用 K3s 基础镜像加上提供这两个启动行为的静态测试程序。
+4. 通过 `BENTO_OPEN_TEST_KUBECONFIG` 提供核实过的 kubeconfig，context 为 `default`。使用预先加载的 `BENTO_OPEN_TEST_IMAGE`，镜像前缀和节点名须符合 [Kubernetes 打开测试](../../../apps/bento-server/internal/workspace/open_kubernetes_test.go) 的校验。测试镜像需包含 `sh`、`awk`、`cat`，监听 TCP 3080，启动时写入非空测试值到 `/run/bento/launch-token`。实际复跑用 K3s 基础镜像加上提供这两个启动行为的静态测试程序。
 5. 执行 `go -C apps/bento-server test -v -count=1 -run '^TestConcurrentDefaultOpenKubernetesHTTP$' ./internal/workspace`。测试创建并删除随机命名空间。也可以在仓库中编译 Linux 测试二进制，在隔离节点外运行，通过该节点的 `kubectl` 执行 Provider 命令。
 6. 运行 `node --test scripts/acceptance/ben-02-02-portal.test.mjs`。使用仓库门户脚本检查同页重投继续使用原键，以及刷新后按摘要中的操作 ID 查询并进入原 Workspace。
 

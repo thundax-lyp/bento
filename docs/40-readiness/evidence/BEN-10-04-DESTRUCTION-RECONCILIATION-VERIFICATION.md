@@ -1,10 +1,12 @@
 # BEN-10-04 删除异常与分项对账联合验证
 
+复跑时按[测试入口](../../../apps/bento-server/internal/server/destruction_binding_kubernetes_test.go)的场景名和运行编号设置 `FIXTURE_NAME`，用于匹配专属节点和资源名称。RBD 场景另用 `RBD_FIXTURE_NAME`，取对应测试的节点名。
+
 ## 2026-12-16 应用功能验收
 
 **BEN-10-04 功能通过。** MASTER 复核原件和测试断言，核准本次隔离环境仅用于[删除超时或局部完成](../../10-requirements/BENTO-REQUIREMENTS.md#ben-10-workspace-销毁)的应用断言。按[应用与基础设施的验收边界](../../30-designs/BENTO-DESIGN.md#应用与基础设施的验收边界)，生产 [BEN-P03](../CURRENT-READINESS.md#ben-p03-退出验收) 仍受阻。
 
-C 线在干净提交 `ef664e1656cbe2731028e549d2271370e7dabfdb` 用 Go 1.25.3 启动测试 OIDC、进程内 Bento HTTPS 服务和持久工作器。L4 使用专用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、RWOP 卷及 PostgreSQL 17.11。与 `de1a75d` 对比，服务端、Kubernetes 部署和需求无变化。复跑使用下节 HTTPS 命令及下文 B 线的 Provider、PostgreSQL 命令。三项均执行且无跳过。
+在干净提交 `ef664e1656cbe2731028e549d2271370e7dabfdb` 用 Go 1.25.3 启动测试 OIDC、进程内 Bento HTTPS 服务和持久工作器。使用专用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、RWOP 卷及 PostgreSQL 17.11。与 `de1a75d` 对比，服务端、Kubernetes 部署和需求无变化。复跑使用下节 HTTPS 命令及下文的 Provider、PostgreSQL 命令。三项均执行且无跳过。
 
 - **HTTPS 与运营查询**（`TestDestructionReconciliationKubernetesHTTPS`，102.68 秒）。Workspace `47d4b35a-b8b4-4335-9d15-a9701ec096ca` 的销毁操作为 `9cee31bd-5a9a-4804-a821-6afeabce8748`。首次请求未转发，原卷仍绑定，恢复登录后重开被拒。第二次提交成功但响应丢失，PVC 终止期间仍锁定原对象。两次提交仅有一次受限工作器 DELETE，审计返回 200。成员越权处置和运营查询被拒。
 - **分项确认与重投**（同一 HTTPS 测试）。PVC/PV 消失后观测超时，运营查询与原操作仍显示在线删除待确认。核实原目录移除后才确认在线删除，随后独立确认 CSI 回收。同名重建后开放迟到容量回执，数据库核对原 PV UID 派生键、CSI 回执和在线完成时间，只有一笔逻辑容量入账。重投返回原操作。替换卷与邻居卷的绑定和标记字节均保持不变。
@@ -15,8 +17,8 @@ C 线在干净提交 `ef664e1656cbe2731028e549d2271370e7dabfdb` 用 Go 1.25.3 �
 
 ## 隔离环境与复跑
 
-1. 从 `74f52f1` 的 C 线 checkout 启动本轮专用 Docker K3s v1.34.1+k3s1 和 PostgreSQL 17.11。Kubernetes 节点、容器名和主机名均为 `bento-c-ben1004`，数据库容器为 `bento-c-ben1004-db`。API 和数据库只映射到回环地址。使用新节点和数据库，运行结束后删除本轮专用容器及其存储。
-2. 按 [BEN-10-02 组件安装](BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md#隔离复跑)部署 Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 `Immediate`、`Delete` 的 `bento-c-ben1004` StorageClass。导入 `bento-c-ben1004-fixture:1`，将 Linux 节点观察器复制到 `/tmp/ben1004-fence`。开启 PVC `delete` 和 `deletecollection` 的 Request 审计，输出到节点内的 `/tmp/ben1004-audit.jsonl`。
+1. 从 `74f52f1` 的 checkout 启动本轮专用 Docker K3s v1.34.1+k3s1 和 PostgreSQL 17.11。Kubernetes 节点、容器名和主机名均为 `${FIXTURE_NAME}`，数据库容器为 `${FIXTURE_NAME}-db`。API 和数据库只映射到回环地址。使用新节点和数据库，运行结束后删除本轮专用容器及其存储。
+2. 按 [BEN-10-02 组件安装](BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md#隔离复跑)部署 Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 `Immediate`、`Delete` 的 `${FIXTURE_NAME}` StorageClass。导入 `${FIXTURE_NAME}-fixture:1`，将 Linux 节点观察器复制到 `/tmp/ben1004-fence`。开启 PVC `delete` 和 `deletecollection` 的 Request 审计，输出到节点内的 `/tmp/ben1004-audit.jsonl`。
 3. 将 `BENTO_BEN1004_KUBECONFIG` 指向该节点的可信回环 HTTPS kubeconfig，context 为 `default`。将 `BENTO_BEN1004_DATABASE_URL` 指向临时 PostgreSQL。执行：
 
     ```sh
@@ -28,7 +30,7 @@ C 线在干净提交 `ef664e1656cbe2731028e549d2271370e7dabfdb` 用 Go 1.25.3 �
 
 ## 检查结果
 
-2026-12-11，C 线联合复跑通过，耗时 83.71 秒。Workspace 为 `2a331b3a-a013-4d87-84f1-08d91049cf2d`，原销毁操作为 `60af714a-fbe6-4569-af75-b2f275db6886`。原 PVC UID 为 `5c804a03-76d1-4074-89d9-7a52bf2a5888`，同名替换 PVC UID 为 `d77bd6b3-bfde-41a2-8b42-5d9e32d2339f`。同一隔离集群上的 Provider 回归通过，耗时 44.34 秒。
+2026-12-11，联合复跑通过，耗时 83.71 秒。Workspace 为 `2a331b3a-a013-4d87-84f1-08d91049cf2d`，原销毁操作为 `60af714a-fbe6-4569-af75-b2f275db6886`。原 PVC UID 为 `5c804a03-76d1-4074-89d9-7a52bf2a5888`，同名替换 PVC UID 为 `d77bd6b3-bfde-41a2-8b42-5d9e32d2339f`。同一隔离集群上的 Provider 回归通过，耗时 44.34 秒。
 
 | 时点                           | 实测断言                                                                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -41,9 +43,9 @@ C 线在干净提交 `ef664e1656cbe2731028e549d2271370e7dabfdb` 用 Go 1.25.3 �
 
 [Provider 级回归](../../../apps/bento-server/internal/environment/destruction_integration_test.go)另验证真实 CSI 回执重投的去重键。历史提交 `a1ac4ff` 的测试曾以模拟计量信号验证容量去重键稳定。此次联合验证全程保持容量待确认，仅据此证明未提前确认容量回收。
 
-### 2026-12-12 B 线迟到回执回归
+### 2026-12-12 迟到回执回归
 
-在 `bento-b` 的 `codex/ben-10-04-destruction-reconciliation` 分支，从 `25f2c43` 开始。沿用上述隔离拓扑，在专用 K3s 和 PostgreSQL 实例运行联合入口。销毁工作器在有原操作提交检查点、原 PV 已消失且同名 PVC 已绑定到另一 PV 时继续观察原卷。迟到的容量回执必须与已持久化的 CSI 回执一致，原 PV UID 派生唯一入账键。
+在任务仓库的 `codex/ben-10-04-destruction-reconciliation` 分支，从 `25f2c43` 开始。沿用上述隔离拓扑，在专用 K3s 和 PostgreSQL 实例运行联合入口。销毁工作器在有原操作提交检查点、原 PV 已消失且同名 PVC 已绑定到另一 PV 时继续观察原卷。迟到的容量回执必须与已持久化的 CSI 回执一致，原 PV UID 派生唯一入账键。
 
 - HTTPS 联验沿用 `TestDestructionReconciliationKubernetesHTTPS`。分别打开路径、CSI 和容量三道观测闸门，容量闸门在同名 PVC 重建后打开。从运营处置和原操作入口核对状态，再查数据库验证只入账一次、CSI 回执及在线删除时间保持一致。
 - Provider 回归使用 `BENTO_DESTRUCTION_TEST_KUBECONFIG`、`BENTO_STOP_TEST_NODE`、`BENTO_DESTRUCTION_TEST_NAMESPACE` 和 `bento-destroy-rwop` StorageClass，运行 `go -C apps/bento-server test ./internal/environment -run '^TestKubernetesDestroyWithLocalCSI$' -count=1 -v`。
@@ -59,15 +61,15 @@ BEN-10-04 开发为「已实现」，生产 P03 仍为「受阻」。按原卷�
 
 ### Ceph RBD 复跑
 
-- 准备单节点 Linux K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、Ceph 19.2.3、Ceph CSI v3.15.0、external-provisioner v5.1.0 和 PostgreSQL 17。将节点及测试镜像名分别设为 `bento-b-ben1004-rbd` 和 `bento-b-ben1004-rbd-fixture:1`。测试镜像使用 [隔离 HTTP 沙盒定义](../../../scripts/acceptance/fixtures/ben-a02-provider/Dockerfile)。启用 PVC DELETE 请求审计，输出到 K3s 节点内的 `/tmp/ben1004-audit.jsonl`。
-- 在独立 Ceph 池 `bento` 配置动态 `Retain`、`Immediate`、RWOP 的同名 StorageClass `bento-b-ben1004-rbd`。Ceph CSI provisioner 启用 `HonorPVReclaimPolicy`。在 Linux 节点加载内核 RBD 模块，若 K3s 运行在容器内，向节点容器及 CSI 插件提供实际映射设备。观察端通过 [镜像定义](../../../deploy/images/rbd-destruction/Dockerfile)构建，将发布入口放在测试专用 Ceph 容器 `bento-b-ben1004-rbd-ceph` 的 `/tmp/rbd-destruction`，配置池只读客户端 `bento-observer` 和同版本 `kubectl`。测试按隔离命名空间签发短期 token，运行时绑定到原 PV。
+- 准备单节点 Linux K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、Ceph 19.2.3、Ceph CSI v3.15.0、external-provisioner v5.1.0 和 PostgreSQL 17。将节点及测试镜像名分别设为 `${RBD_FIXTURE_NAME}` 和 `${RBD_FIXTURE_NAME}-fixture:1`。测试镜像使用 [隔离 HTTP 沙盒定义](../../../scripts/acceptance/fixtures/ben-a02-provider/Dockerfile)。启用 PVC DELETE 请求审计，输出到 K3s 节点内的 `/tmp/ben1004-audit.jsonl`。
+- 在独立 Ceph 池 `bento` 配置动态 `Retain`、`Immediate`、RWOP 的同名 StorageClass `${RBD_FIXTURE_NAME}`。Ceph CSI provisioner 启用 `HonorPVReclaimPolicy`。在 Linux 节点加载内核 RBD 模块，若 K3s 运行在容器内，向节点容器及 CSI 插件提供实际映射设备。观察端通过 [镜像定义](../../../deploy/images/rbd-destruction/Dockerfile)构建，将发布入口放在测试专用 Ceph 容器 `${RBD_FIXTURE_NAME}-ceph` 的 `/tmp/rbd-destruction`，配置池只读客户端 `bento-observer` 和同版本 `kubectl`。测试按隔离命名空间签发短期 token，运行时绑定到原 PV。
 - 配置 `BENTO_BEN1004_RBD_KUBECONFIG` 和 `BENTO_BEN1004_RBD_DATABASE_URL`。保持当前 Docker 上下文指向测试栈，运行 `go -C apps/bento-server test ./internal/server -run '^TestDestructionRBDKubernetesHTTPS$' -count=1 -v`。工作器由实际 HTTPS 运营路由受理和驱动，使用可信 Ceph 查询、真实卷和 PostgreSQL。生产部署按下节配置。
 
-### 2026-12-12 A 线容量回执回归
+### 2026-12-12 容量回执回归
 
-提交 `fa195a73165f6fa2e5f1f3cdb9ace053ba467845` 在 A 线真实 PostgreSQL 上通过 `TestDestructionRequestHTTP`。模拟首次提交回执丢失，后续依次观测在线删除、CSI 和迟到的容量回执。同一运营查询按证据推进，确认后工作器不再调用 Provider，原请求重投回读完全相同的结果，备份维持待确认。回执校验拒绝错 CSI 事件、超窗、缺原删除证据及不支持的计量口径。
+提交 `fa195a73165f6fa2e5f1f3cdb9ace053ba467845` 在真实 PostgreSQL 上通过 `TestDestructionRequestHTTP`。模拟首次提交回执丢失，后续依次观测在线删除、CSI 和迟到的容量回执。同一运营查询按证据推进，确认后工作器不再调用 Provider，原请求重投回读完全相同的结果，备份维持待确认。回执校验拒绝错 CSI 事件、超窗、缺原删除证据及不支持的计量口径。
 
-A 线 K3s 和 HostPath 上通过 `TestKubernetesDestroyWithLocalCSI`（43.71 秒）。实际 CSI 删除完成后读取原卷容量回执，重复对账保持相同容量键和事件，未额外提交删除。原卷同名替换后拒绝操作，替换 PVC/PV 仍绑定，对照账号读回原文件。测试专用命名空间 `bento-destruction-test-a-capacity` 使用 `Immediate`、`Delete` 的 `bento-destroy-rwop` 存储类。完整浏览器联验和归档见 [BEN-10-01 A 线证据](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#2026-12-12-a-线原卷容量回收联验)。
+K3s 和 HostPath 上通过 `TestKubernetesDestroyWithLocalCSI`（43.71 秒）。实际 CSI 删除完成后读取原卷容量回执，重复对账保持相同容量键和事件，未额外提交删除。原卷同名替换后拒绝操作，替换 PVC/PV 仍绑定，对照账号读回原文件。测试专用命名空间 `bento-destruction-test-a-capacity` 使用 `Immediate`、`Delete` 的 `bento-destroy-rwop` 存储类。完整浏览器联验和归档见 [BEN-10-01 证据](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#2026-12-12-原卷容量回收联验)。
 
 ### Ceph RBD 部署配置
 
@@ -76,7 +78,7 @@ A 线 K3s 和 HostPath 上通过 `TestKubernetesDestroyWithLocalCSI`（43.71 秒
 - 正常运营入口受理后，按原操作读取 `workspace_destruction_operation.target` 和 Sandbox 上的 `bento.so/destruction-started-at`。Sandbox 名为 `dsh-` 加 `Released.Key` 的 SHA-256 前 16 字节的十六进制。将完整目标和原时间戳传入观察入口，例如 `jq -n --argjson target "$target" --arg started "$started_at" '{Target: $target, StartedAt: $started}' | rbd-destruction`。核对首次分配回执与原操作、PV 名和 UID 后，为 `bento-sandbox:bento-destruction-deleter` 创建仅授权该 PV 名的 `get,patch` ClusterRole 和 ClusterRoleBinding，并用原操作 ID 区分授权记录。
 - 工作器转换原 PV 的回收策略并确认 CSI finalizer 后提交删除。PVC 或 PV 消失后继续按原操作查询，用同一输入复跑观察入口直到活动池及回收站都确认原镜像消失。确认运营查询返回 `rbd_logical_allocation_released` 和 `capacityRecoveredBytes` 后，撤销本次专用 ClusterRoleBinding 和 ClusterRole。缺失证据时保留原操作和证据 ConfigMap，将结果维持在待确认。
 
-### 2026-12-12 B 线 Ceph RBD 实测
+### 2026-12-12 Ceph RBD 实测
 
 独立 Lima 中按单节点开发拓扑复跑。两位成员分别经正常 HTTPS 入口分配并写入真实 RBD 卷，随后原 Workspace 经退出、原写入端释放和销毁受理进入持久工作器。首次读取不到原分配回执时，操作保持待确认且 PV 继续使用 `Retain`。只读 Ceph 观察者取得原镜像证据，已发布原分配且原 PV 仍在时，拒绝发布回收结果。
 
@@ -92,4 +94,4 @@ A 线 K3s 和 HostPath 上通过 `TestKubernetesDestroyWithLocalCSI`（43.71 秒
 
 2026-12-09，基于 `ef319c6` 的 [原卷回收回执测试](../../../apps/bento-server/internal/environment/destruction_integration_test.go)在隔离 K3s v1.34.1 和 CSI HostPath v1.17.1 通过。按原销毁操作的证据起点、PV UID 和 CSI VolumeHandle 核对实际删除事件与成功的 DeleteVolume 响应。缺失、迟到或错卷的回执保持待确认，同一真实回执重投得到相同去重键。在线目录移除与 CSI 资源回收已分别确认。HostPath 的 GetCapacity 提供配置上限或按存储类型汇总的模拟容量，无法测定原卷释放的实际容量，平台容量继续待确认。目标驱动、账务入账和备份待验。[HostPath v1.17.1 实现](https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.17.1/pkg/hostpath/controllerserver.go#L356-L385)
 
-2026-12-11，C 线在实际 Bento Server HTTPS 入口、持久工作器、PostgreSQL 与隔离 K3s／CSI 上完成 BEN-10-04 的删除异常对账联验。未转发、回执丢失和后端观测超时均继续锁定原绑定。在线处置和 CSI 回收分别推进，重投仍指向原操作，同名新卷及邻居数据保留。整行仍缺实际容量入账及备份保留和到期回执，目标 P03 保持受阻。
+2026-12-11，在实际 Bento Server HTTPS 入口、持久工作器、PostgreSQL 与隔离 K3s／CSI 上完成 BEN-10-04 的删除异常对账联验。未转发、回执丢失和后端观测超时均继续锁定原绑定。在线处置和 CSI 回收分别推进，重投仍指向原操作，同名新卷及邻居数据保留。整行仍缺实际容量入账及备份保留和到期回执，目标 P03 保持受阻。

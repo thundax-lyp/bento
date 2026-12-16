@@ -161,6 +161,15 @@ func (m Monitor) collect(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(967876411)"); err != nil {
 		return err
 	}
+	// Legacy capacity alerts lack the original operation. Repair only live
+	// alerts with a matching immutable workspace, before they can resolve.
+	// Never rewrite queued payloads under an existing delivery key.
+	if _, err := tx.ExecContext(ctx, `UPDATE bento_operations_alert a
+ SET operation_id = w.operation_id FROM default_workspace w
+ WHERE a.kind='connection_capacity' AND a.operation_id='' AND a.resolved_at IS NULL
+ AND a.workspace_id=w.workspace_id AND a.scope=w.workspace_id`); err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, reconcile, m.AllocationThreshold, m.ConnectionLimit, m.CapacityPercent)
 	if err != nil {
 		return err

@@ -1,4 +1,4 @@
-// Controlled retention for the isolated B source-loss and C fixtures.
+// Controlled retention for the isolated recovery fixtures.
 // The trusted directory and signing key belong to the isolated fixture operator.
 import { randomUUID } from 'node:crypto';
 import {
@@ -19,14 +19,22 @@ function flush(path) {
     }
 }
 
+// Never open a second inventory or lock alongside a previous layout.
+export function checkEvidenceLayout(evidence) {
+    if (readdirSync(evidence).some(name => /^worker-.+-(retention(\.lock)?|cutover\.json)$/.test(name))) {
+        throw new Error('Legacy recovery records found. Use the archived runner or a fresh evidence directory.');
+    }
+}
+
 export function retentionMedia({
     key, evidence, worker, sign, readSigned, writeSigned, hashFile, assert, literal, mount,
     postgres, sourceDb, fencedDb, targetDb, hasDatabase, authority, verifyAuthority, replayDestruction, externalInventoryAnchor, replicaDisposal,
 }) {
-    const control = join(evidence, 'worker-c-retention');
+    checkEvidenceLayout(evidence);
+    const control = join(evidence, 'retention');
     const inventory = join(control, 'inventory.json');
     const stagedInventory = join(control, 'inventory.next.json');
-    const lock = join(evidence, 'worker-c-retention.lock');
+    const lock = join(evidence, 'retention.lock');
     const liveSource = () => hasDatabase(fencedDb) ? fencedDb : sourceDb;
     const read = path => {
         const stat = exists(path);

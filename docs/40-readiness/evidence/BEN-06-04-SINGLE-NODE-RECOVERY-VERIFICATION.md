@@ -16,7 +16,7 @@ K8S-P04 仍受阻。缺回执时阻止取回与实际销毁、缺卷或错卷时
 
 ## 声明的环境
 
-A 线目标为 MASTER 核准的独立 Linux 演练环境，以 `4d2dfab36d69bbf230f21d5a56b21fb398392d87` 为基线，从 `bento-a` 任务分支执行。四台 Lima 2.2.0 VZ 客体均为 Ubuntu 24.04.4 ARM64、Linux 6.8.0-134、4 vCPU、4 GiB，使用任务专用 user-v2 私网。控制 VM 承载 K3s API、Agent Sandbox 控制器与 PostgreSQL 16.16。三个 worker 分别为原写入端、接替端与仅存储端，每台保存一份 Longhorn V1 副本。只停止对应故障角色的 VM，控制面 `kube-system` UID 始终为 `cdbbe7ea-fc71-4395-a715-45a09ef4e798`。
+目标为 MASTER 核准的独立 Linux 演练环境，以 `4d2dfab36d69bbf230f21d5a56b21fb398392d87` 为基线，从任务分支执行。四台 Lima 2.2.0 VZ 客体均为 Ubuntu 24.04.4 ARM64、Linux 6.8.0-134、4 vCPU、4 GiB，使用任务专用 user-v2 私网。控制 VM 承载 K3s API、Agent Sandbox 控制器与 PostgreSQL 16.16。三个 worker 分别为原写入端、接替端与仅存储端，每台保存一份 Longhorn V1 副本。只停止对应故障角色的 VM，控制面 `kube-system` UID 始终为 `cdbbe7ea-fc71-4395-a715-45a09ef4e798`。
 
 - K3s `v1.34.1+k3s1`、Agent Sandbox `v1.0.10`、Longhorn `v1.13.0`。Longhorn 原始发布清单 SHA-256 为 `d0f99488e7b2789312d45b0127ce7388df71a971e6fca2085e88635303cc0a1f`。启用 `iscsi_tcp` 和 `iscsid`。使用 [验收部署清单](../../../deploy/kubernetes/acceptance/ben-06-04/kustomization.yaml) 中的动态存储类，三副本、ext4、`Retain` 与 `Immediate`，Provider 请求 `ReadWriteOncePod`。
 - DSH `0.2.2-rc.5`，两台沙盒候选节点导入同一个 ARM64 镜像，索引摘要 `sha256:031c006a6cdf634e9939ebe5efcf26b3b201f31e07769abcae06bfc74d06274d`。Go 1.25.3 构建实际 Bento Handler，Playwright 1.66.0 驱动 Chromium 158.0.8127.108，通过签名的隔离 OIDC 身份登录实际门户。Gateway 经控制 VM 到 Provider 解析的确切 Pod IP。浏览器在 DSH 源内调用真实 PDF 导入入口并核对 201 回执，再用原生 `workspaceFiles/readBytes` 计算回读 SHA-256。
@@ -78,7 +78,7 @@ go -C apps/bento-server test -run '^TestNativeDSHSingleNodeRecovery$' -count=1 -
 
 ## 2026-12-12 独立观察器复验
 
-两类单节点故障均通过独立 Lima 部署复验。门槛为故障到门户入口 ≤60 秒、故障到 Workspace 原生文件读回 ≤10 分钟、已确认文件 RPO 0。每轮真实停止一台 Lima guest，保持控制面和另外两台 worker 可达。使用本文所列 K3s、Agent Sandbox、Longhorn、DSH、Chromium 及 Go 版本。OIDC 使用签名测试身份，PostgreSQL 使用本线独立 schema。
+两类单节点故障均通过独立 Lima 部署复验。门槛为故障到门户入口 ≤60 秒、故障到 Workspace 原生文件读回 ≤10 分钟、已确认文件 RPO 0。每轮真实停止一台 Lima guest，保持控制面和另外两台 worker 可达。使用本文所列 K3s、Agent Sandbox、Longhorn、DSH、Chromium 及 Go 版本。OIDC 使用签名测试身份，PostgreSQL 使用本次测试独立 schema。
 
 验证基线为 `25f2c433ba348229b2ae833e84d6b699bd031309`，使用本任务分支的观察器、checkpoint、RBAC 和浏览器改动，验证完成后对应实现提交为 `de25bf8c65830864861fcafbb281a639d428c1aa`。实际 Darwin ARM64 观察器用 Go 1.25.3 从 [命令源码](../../../apps/bento-server/cmd/lima-longhorn-fence/main.go) 构建，二进制 SHA-256 为 `77e79f7e5cac2cc952d352ebed7ecaad64b7bc02a030f5fbd50231ad7002b7bd`。构建和复跑入口见 [观察器部署](#观察器部署) 与 [浏览器入口](../../../scripts/acceptance/ben-06-04-single-node-recovery.mjs)。首轮部署预跑通过了沙盒故障路径。锁定完整原关停目标后，停止了已启动但尚未注入故障的旧构建试跑，清理合成对象，用最终构建从健康基线重新执行两轮。
 
@@ -95,7 +95,7 @@ go -C apps/bento-server test -run '^TestNativeDSHSingleNodeRecovery$' -count=1 -
 
 两轮均验证缺回执时保持 `pending_confirmation`、重开返回 409、错误关停 ID 被观察器拒绝。存储轮在副本降级时从旧实例读回原字节，并验证仍在线的写入 VM 无法通过断电分支。部署后的回执由独立凭据发布，并逐项与关停 checkpoint、原节点、实例和卷匹配。两轮数据库均记录已回收的关停操作及引用它的成功重开，新 Pod 调度到 `ben0604-standby`。两轮读回均来自原路径，故障 VM 在读回时仍停机，已确认文件丢失 0/1。
 
-`npm run check` 与 `kubectl kustomize deploy/kubernetes/acceptance/ben-06-04` 通过。集群权限探测确认 Provider 可读回执、无回执写权限。观察器仅能修改指定的试验写入节点。复验产物名为 `browser-deployed-sandbox-final.log` 和 `browser-deployed-storage-final.log`，原始产物存于 A 线独占环境。
+`npm run check` 与 `kubectl kustomize deploy/kubernetes/acceptance/ben-06-04` 通过。集群权限探测确认 Provider 可读回执、无回执写权限。观察器仅能修改指定的试验写入节点。复验产物名为 `browser-deployed-sandbox-final.log` 和 `browser-deployed-storage-final.log`，原始产物存于独占环境。
 
 复验支持运维触发的 Lima VZ、K3s、独立 Agent Sandbox 与 Longhorn V1 路径。目标生产双集群、真实宿主与存储故障域、带外持续断电隔离和正式凭据生命周期仍待核准和联验。
 
@@ -131,12 +131,12 @@ go -C apps/bento-server test -run '^TestNativeDSHSingleNodeRecovery$' -count=1 -
 
 沙盒轮预演发现死节点上的流式 `kubectl exec` 可超过 API 请求超时，约 57 秒才返回门户摘要，同时门户隐藏了未就绪环境的停止按钮。为启动令牌探测设置本地进程超时，并为已有绑定、未就绪的 Workspace 保留停止和释放入口。绑定待核对仍按现有保护处理。另一次预演完成原卷复挂且 Pod 内读到相同 SHA-256，浏览器在新文档就绪前未完成 RPC。正式复跑等待实际文档和原生文件服务再读回，两轮均通过。
 
-## 2026-12-15 A 线基线校准与复验方案
+## 2026-12-15 基线校准与复验方案
 
-**常驻底座仅做校准，未在该底座注入故障。** 本次授权覆盖 A 线构建部署。常驻底座 RUNBOOK 要求另建故障环境。平台与沙盒各为单节点 K3s v1.34.1+k3s1，沙盒仅有 HostPath 和 local-path。未找到上轮独占 Lima 实例，当前无可核验的正式目标、复制存储故障域及带外隔离授权。不得将上轮成绩转记到本轮。
+**常驻底座仅做校准，未在该底座注入故障。** 本次授权覆盖构建部署。常驻底座 RUNBOOK 要求另建故障环境。平台与沙盒各为单节点 K3s v1.34.1+k3s1，沙盒仅有 HostPath 和 local-path。未找到上轮独占 Lima 实例，当前无可核验的正式目标、复制存储故障域及带外隔离授权。不得将上轮成绩转记到本轮。
 
 - 从干净的 `1f13de72cac9b7022b803347e9dc98b42667a64d` 导出源码，使用底座 Go 1.25.3 离线构建和 Dockerfile.server 打包，导入平台后滚动更新。两个 Ready 副本的 imageID 均为 `sha256:f9084fedb1d043580de68b0c4ff2deb6cb38b6e952e52498f313aab3638759c6`，容器内服务 SHA-256 均为 `7c6a3a9681cb8bb0236bf9963095a63ca7d44d2a8249734d03ae8f56d4db032c`。两副本和 TLS 入口均返回 303，数据库接受连接，两个节点 Ready。更新前后 PVC UID、PV、状态和沙盒 Pod UID、就绪状态一致。
-- A 线受控目录 `acceptance-base-20261214/ben0604-1f13de7` 保留 build.log、hash、image、before、after、final.pods。临时复核目录 `/tmp/bento-a-ben0604-1f13de7` 保存 image.log、roll.log、preflight.log、tests.log、render.yaml 与 samples.json。环境包测试、清单渲染仅作预检。预制样本未导入常驻底座。后续独占演练使用运行器动态生成的独立样本。
+- 受控目录 `acceptance-base-20261214/ben0604-1f13de7` 保留 build.log、hash、image、before、after、final.pods。临时复核目录 `$RUN_ROOT` 保存 image.log、roll.log、preflight.log、tests.log、render.yaml 与 samples.json。环境包测试、清单渲染仅作预检。预制样本未导入常驻底座。后续独占演练使用运行器动态生成的独立样本。
 
 ### 两轮执行与判定
 
@@ -150,7 +150,7 @@ go -C apps/bento-server test -run '^TestNativeDSHSingleNodeRecovery$' -count=1 -
 
 ## 2026-12-15 新建独占集群复验
 
-**两轮独占预验证通过，当时尚待等效复核。** 用户授权重新搭建，MASTER 在本轮窗口确认独占演练范围并负责复核，A 线执行和恢复。下列六项仅适用于本次合成数据。观测缺失、资源压力影响其他任务、归属不明或恢复条件丧失时停止。
+**两轮独占预验证通过，当时尚待等效复核。** 用户授权重新搭建，MASTER 在本轮窗口确认独占演练范围并负责复核，测试方执行和恢复。下列六项仅适用于本次合成数据。观测缺失、资源压力影响其他任务、归属不明或恢复条件丧失时停止。
 
 1. 平台与身份。以 `1f13de72cac9b7022b803347e9dc98b42667a64d` 加本次验收脚本运行原生 Go Handler、签名 OIDC 测试身份、独立 PostgreSQL 17.12 Unix socket 和每轮新 schema。Chromium 160.0.8195.19、Playwright 1.66.0。运行器复用合成主体名，每轮独立签发者与 Workspace。未使用常驻底座的成员和卷。
 2. 节点与容量。Lima 2.2.0 VZ，Ubuntu 24.04.5 ARM64，每台 2 vCPU、2 GiB、18 GiB，独占 user-v2。K3s v1.34.1+k3s1 的 kube-system UID 为 `8a0e6b0d-653b-4eaa-b576-c89b996c6895`。节点名前缀 `ben0604-`。control 为 `bc8ed75f-4f18-42de-a3cd-426092591d4e`，writer 为 `c5a4f80b-bbf6-4f1f-b06c-b9b05108b66c`，standby 为 `896f3d42-c305-40e8-85ce-9bf3686c63c8`，storage 为 `86fea864-e999-4c0c-8f02-6c474f1b6a4c`。四台共用物理宿主。
@@ -178,7 +178,7 @@ go -C apps/bento-server test -run '^TestNativeDSHSingleNodeRecovery$' -count=1 -
 
 首次沙盒试跑在暂停节点代理后，Gateway 返回 `grant_inactive`，网页无法观测旧容器继续写入。试跑失败，恢复原 VM 后核对第一份文件摘要相同，清理后改用独立运行时观测。沙盒复跑后先删除合成 Sandbox，确认解绑并清理卷，再恢复 writer、撤销污点和恢复标签。实例管理器一度停在 starting，日志显示连接失败且退出重试队列。对该对象增加并撤销临时注解触发重新核对。确认四个实例管理器 running、无旧挂载、卷或回执后才启动存储轮。存储轮解绑后恢复 storage，清理原卷及回执，最终四节点 Ready、所有 Pod 就绪、无本轮卷或副本。
 
-A 线受控原件位于 `/tmp/bento-a-ben0604-1f13de7`。查阅 `scope.md`、`uids`、`backup.sha`、`backup.log`、`pre-sandbox.log`、`pre-storage-final.log`，按表中轮次前缀取 `.log`、`.timeline`、`.events`、`.csi`、`.receipt`、`.mount`。失败试跑见 `sandbox1.log` 和 `recovery1.sha`。恢复见 `writer-recovery.log`、`cleanup2.log`、`restore2.log`、`cleanup3.log`、`restore3.log`、`checked.log`、`final-health.log`。
+受控原件位于 `$RUN_ROOT`。查阅 `scope.md`、`uids`、`backup.sha`、`backup.log`、`pre-sandbox.log`、`pre-storage-final.log`，按表中轮次前缀取 `.log`、`.timeline`、`.events`、`.csi`、`.receipt`、`.mount`。失败试跑见 `sandbox1.log` 和 `recovery1.sha`。恢复见 `writer-recovery.log`、`cleanup2.log`、`restore2.log`、`cleanup3.log`、`restore3.log`、`checked.log`、`final-health.log`。
 
 正式目标仍须核准平台等价性、物理故障域、复制存储策略、故障窗口与恢复责任、生产带外隔离及证据范围。暂停代理仅模拟节点管理失联，未实测物理网络分区。旧端停机后以运行时和卷隔离证明不可继续写入，未取得停机后的应用写请求回执。取回与销毁保护、错卷或缺卷、提前成功回执等扩展断言须另行联验。
 

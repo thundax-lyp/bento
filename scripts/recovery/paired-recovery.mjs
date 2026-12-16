@@ -8,7 +8,8 @@ import { dirname, join, resolve } from 'node:path';
 import { captureCommitted, freezeExternalRecord, hasExternalInventoryAnchor, initializeLedger,
     promoteRecoveryPoint, reconcileTransactions } from './external-record.mjs';
 import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
-import { retentionMedia } from './retention.mjs';
+import { recoveryGap } from './recovery-gap.mjs';
+import { checkEvidenceLayout, retentionMedia } from './retention.mjs';
 import { pipeline } from 'node:stream/promises';
 
 const fixtureConfig = recoveryFixture();
@@ -449,7 +450,7 @@ function volumeTree(handle) {
 }
 
 // Preserve the planned-cutover evidence filename used by existing backups.
-const cutoverName = 'worker-b-cutover.json';
+const cutoverName = 'cutover.json';
 
 function seal(directory, key, sealPath) {
     platformOffline();
@@ -653,6 +654,7 @@ async function restore(directory, key, sealPath, media) {
     requireFencedSource();
     const report = {
         worker, recoveryPoint: manifest.start, coverageThrough: sealed.head,
+        potentialDataLoss: recoveryGap(manifest.start, sealed.head, opened.map(({ archive }) => archive.row.workspace_id)),
         events: sealed.events.map(({ position, relation }) => ({ position, relation })),
         blocked: [...blocked], destroyed: [...destroyed],
         eligible: opened.map(({ archive }) => archive.row.workspace_id),
@@ -710,6 +712,7 @@ try {
         action === 'reconcile' ? path : realpathSync(path);
     assert(lstatSync(suppliedKey).isFile(), 'Use a regular trusted key file');
     const keyPath = realpathSync(suppliedKey);
+    checkEvidenceLayout(dirname(keyPath));
     assert(!keyPath.startsWith(directory + '/') && (statSync(keyPath).mode & 0o077) === 0,
         'Use a private trusted key outside the backup');
     const key = readFileSync(keyPath);

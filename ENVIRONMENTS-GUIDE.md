@@ -18,6 +18,18 @@ AI 接手时先读取当前 checkout 的 `ENVIRONMENTS.md`，按任务选择其�
 - `BENTO_DATABASE_URL` 和 `BENTO_OIDC_CLIENT_SECRET` 由 Secret 或 ENV 提供。Kubernetes 可另建 ConfigMap 存放 YAML，以只读文件挂载，并在 `bento-server-config` 中设置 `BENTO_CONFIG_FILE` 为容器内路径。将 YAML 已提供的普通变量从现有 ConfigMap 移除，避免冲突；节点观察器继续单独注入所需配置。同一部署各副本使用同一配置版本。
 - 未设置 `BENTO_CONFIG_FILE` 时，沿用 [ENV-only 示例](.env.example)。[隔离测试 ENV 覆盖示例](test.env.example)可用于 ENV-only 启动。A02 的验收预期值仍由脚本单独读取，与 Server 的运行配置分开注入。
 
+## 测试资源与隔离
+
+在本地环境文件登记实际参数，通过运行器环境变量传入。从 [test.env.example](test.env.example) 选择所需的运行器参数，填入本地 `.env.test` 并在启动前导出。只启用当前场景需要的配置，避免空值覆盖默认值。以下配置只影响测试和演练。使用新建的隔离资源，不把生产或常驻服务改名后用作测试目标。
+
+- [Go](apps/bento-server/internal/testfixture/name.go) 和 [Node.js](scripts/acceptance/fixtures/name.mjs) 使用相同场景名。未设置 `BENTO_TEST_RUN_ID` 时，BEN-05-09 的资源名为 `bento-test-ben0509`。共享主机上每轮指定不同的 1 至 16 位小写字母或数字，例如 `run7` 对应 `bento-test-run7-ben0509`。同一轮的部署、编译后测试进程和浏览器脚本使用同一编号。文中 `FIXTURE_NAME` 取对应场景的生成值，RBD 在场景名后追加 `-rbd`。
+- 原生 DSH 直连测试读取 `BENTO_TEST_DSH_URL`。外部后端参数见[单机运行说明](deploy/local-providers/DEPLOYMENT.md)。文件容量测试的共享磁盘模式需要 macOS 的稀疏磁盘工具，诊断模式使用独占 Docker 资源。
+- 物理容量演练使用 BEN-10-01 资源名加 `-capacity` 的节点，命名空间以 `bento-destruction-test-capacity-` 开头。设置 `BENTO_CAPACITY_TEST_IMAGE` 指向已核实的 DSH 镜像。节点内观察器为 `/tmp/${FIXTURE_NAME}-fence`，此处使用未追加容量后缀的场景名。
+- [恢复演练](scripts/recovery/fixtures.mjs)用 `BENTO_RECOVERY_FIXTURE` 选择计划切换 `planned`、受控介质 `managed`、外部挂载 `retention` 或两组独立的源库丢失演练 `source-loss`、`source-loss-replay`。按场景名生成资源名，沙盒节点追加 `-sandbox`。指定独占的 `BENTO_RECOVERY_SUBNET`（形如 `x.y.z.0/28`）和回环 `BENTO_RECOVERY_PORT`。`BENTO_RECOVERY_DOMAIN` 默认使用资源名加 `.test`。浏览器默认使用 Playwright 配套 Chromium，可用 `BENTO_RECOVERY_BROWSER` 指定可执行文件。
+- 在恢复演练主机将 `BENTO_RECOVERY_DOCKER_CONTEXT` 和 `DOCKER_CONTEXT` 设为同一核准上下文。只运行独立日志冒烟时也需指定两者。容器内的外部介质工具使用挂载的 Docker socket。脚本分发时保留 `scripts/recovery` 与 `scripts/acceptance/fixtures/name.mjs` 的相对位置。
+- 常驻备份使用 `BENTO_BACKUP_SOURCE=bento-test-<编号>-standing` 和 `BENTO_BACKUP_SOURCE_CONTEXT`。用户级定时器模板以私有工作目录的 systemd 转义路径为实例，目录中放置恢复模块和仅所有者可读的 [backup.env](deploy/kubernetes/acceptance/ben-10-01/backup.env.example)，写入这两项。同步端提供相同的源端参数，另设 `BENTO_BACKUP_CONTAINER=bento-test-<编号>-replica` 及与本机 `DOCKER_CONTEXT` 一致的 `BENTO_BACKUP_DOCKER_CONTEXT`。离线副本初始化也需传入容器名。
+- 历史签名清册和切换凭据绑定原环境。用归档版本复核旧证据，当前版本使用全新的证据目录和测试库。不要重命名、覆盖或重新登记历史清册。
+
 ## 打包、运行与测试
 
 1. **确定源码版本。** 记录提交和工作区差异。需要跨机传递源码时，按提交打包，例如 `git archive --format=tar.gz --output=/tmp/bento-source.tar.gz HEAD`，再上传到 `ENVIRONMENTS.md` 指定的任务目录。该命令只包含 `HEAD` 的跟踪文件；有需复现的未提交改动时，另记录并传递对应差异。

@@ -1,4 +1,4 @@
-// B acceptance: a second, independently keyed medium must acknowledge the same deletion.
+// A second, independently keyed medium must acknowledge the same deletion.
 import assert from 'node:assert/strict';
 import { createPublicKey, verify } from 'node:crypto';
 

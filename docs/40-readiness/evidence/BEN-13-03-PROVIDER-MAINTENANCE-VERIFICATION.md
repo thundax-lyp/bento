@@ -1,12 +1,14 @@
 # BEN-13-03 Kubernetes 后端维护
 
-P05 开发联验。以 `2847f2f7bb24` 为基线，在 `/Volumes/storage/workspace/bento-b` 的 `codex/ben-13-03-provider-maintenance` 分支执行。被测实现提交为 `0bf9123e7830`。
+复跑时按[测试入口](../../../apps/bento-server/internal/workspace/allocation_admission_test.go)的场景名和运行编号设置 `FIXTURE_NAME`，用于匹配专属节点和资源名称。
+
+P05 开发联验。以 `2847f2f7bb24` 为基线，在任务仓库的 `codex/ben-13-03-provider-maintenance` 分支执行。被测实现提交为 `0bf9123e7830`。
 
 ## 环境与复跑
 
 1. 准备独占 PostgreSQL 17，将隔离连接 URL 通过 `BENTO_WORKSPACE_TEST_DATABASE_URL` 提供给测试。使用 UTC 会话。测试为每次运行创建并清理随机 schema。
-2. 准备单节点 K3s v1.34.1+k3s1，节点名为 `bento-b-ben1303`，使用 [仓库 Agent Sandbox v1.0.10 装配](../../../deploy/kubernetes/controller/kustomization.yaml)和 HostPath CSI v1.17.1。注册驱动后创建 `bento-maintenance-csi` StorageClass，采用 `Immediate`、`Delete` 和 `hostpath.csi.k8s.io`。本轮在独占节点容器的挂载命名空间运行 CSI 插件，CSI 注册器、provisioner 和 attacher 在集群内运行。参见 [BEN-02-02 的隔离 CSI 布置](BEN-02-02-OPEN-VERIFICATION.md#实验步骤与复跑入口)。
-3. 在独占集群载入以 `bento-b-ben1303-` 开头的测试镜像，包含 `sh`、`awk` 和 `cat`，启动时写入非空测试令牌到 `/run/bento/launch-token` 并监听 TCP 3080。设置 `BENTO_MAINTENANCE_TEST_IMAGE` 和指向该集群的 `BENTO_MAINTENANCE_TEST_KUBECONFIG`。两个 HTTPS 副本使用正常 Workspace API、Gateway 发票接口及该环境的真实 Kubernetes Provider。测试会话及沙盒内应用为夹具。
+2. 准备单节点 K3s v1.34.1+k3s1，节点名为 `${FIXTURE_NAME}`，使用 [仓库 Agent Sandbox v1.0.10 装配](../../../deploy/kubernetes/controller/kustomization.yaml)和 HostPath CSI v1.17.1。注册驱动后创建 `bento-maintenance-csi` StorageClass，采用 `Immediate`、`Delete` 和 `hostpath.csi.k8s.io`。本轮在独占节点容器的挂载命名空间运行 CSI 插件，CSI 注册器、provisioner 和 attacher 在集群内运行。参见 [BEN-02-02 的隔离 CSI 布置](BEN-02-02-OPEN-VERIFICATION.md#实验步骤与复跑入口)。
+3. 在独占集群载入以 `${FIXTURE_NAME}-` 开头的测试镜像，包含 `sh`、`awk` 和 `cat`，启动时写入非空测试令牌到 `/run/bento/launch-token` 并监听 TCP 3080。设置 `BENTO_MAINTENANCE_TEST_IMAGE` 和指向该集群的 `BENTO_MAINTENANCE_TEST_KUBECONFIG`。两个 HTTPS 副本使用正常 Workspace API、Gateway 发票接口及该环境的真实 Kubernetes Provider。测试会话及沙盒内应用为夹具。
 4. 执行下列命令。Kubernetes 用例创建并清理独占集群内的随机命名空间。阶段性的门禁恢复操作在同一个测试 schema 内执行。
 
 ```sh
@@ -39,7 +41,7 @@ BEN-13-03 在隔离双 HTTPS 副本、PostgreSQL 和真实 Kubernetes Provider �
 
 ### 范围与版本
 
-用户于 2026-12-15 经 MASTER 核准 A 线独立双副本 K3s、真实 Kubernetes Provider、Keycloak 和原生 DSH 合成账号演练。依据 [K8S-P09](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p09-滚动升级运营告警与维护) 和[分配维护设计](../../30-designs/BENTO-DESIGN.md#kubernetes-新分配维护控制)，退出服务指取消新分配资格，保留原操作对账、授权访问及取回能力。维护和退出共用同一许可位，以两张工单区分。未停掉存量服务。
+用户于 2026-12-15 经 MASTER 核准独立双副本 K3s、真实 Kubernetes Provider、Keycloak 和原生 DSH 合成账号演练。依据 [K8S-P09](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p09-滚动升级运营告警与维护) 和[分配维护设计](../../30-designs/BENTO-DESIGN.md#kubernetes-新分配维护控制)，退出服务指取消新分配资格，保留原操作对账、授权访问及取回能力。维护和退出共用同一许可位，以两张工单区分。未停掉存量服务。
 
 - 起点 `46e1cb468ad74848729bbb96ecd355fb1468d97a` 预演。首次镜像导入早于 containerd 就绪，等待后重试。为获得真实卸载证据，在节点容器内共享 kubelet 挂载，改用 HostPath CSI v1.17.1。补齐 Keycloak 导入目录，待 OIDC 发现可用、两个副本就绪后才执行。主干更新后重新构建 Server，另用空库和独立命名空间执行以下判定。
 - Server `4a6b331a1c6220abff0b949453af77656c006864`，执行 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server build -o "$OUT/server" .`，以 K3s v1.34.1+k3s1 为基础镜像，标注源码 revision。两端点逐 Pod 核对 CRI imageID `sha256:1191a4c8fdbb0557f2dd7fdaa760ead00ad3bbb939063ef32310ec78e0057763`，进程 SHA-256 均为 `4fb16d9bbdcf6e063b30c8e228633e977abf7848fc78f51ef2499103f65e456a`。起点构建的 [DSH](../../../deploy/images/dsh/Dockerfile) 与被测提交目录一致，镜像 ID `sha256:9281d4b32b29f2aa5b2d3ddd73080cbe2c11e0b8f6f46d95dc69a7febb75eda9`。后续 `1ad8510` 修改 PDF 上传长度检查，本轮未调用 PDF 导入。
@@ -56,6 +58,6 @@ BEN-13-03 在隔离双 HTTPS 副本、PostgreSQL 和真实 Kubernetes Provider �
 
 ### 判定与追溯
 
-BEN-13-03 在核准范围通过。受控运行 A1303-formal，A 线授权人员可复核 `PLAN.md`、`build.log`、`role.log`、`observations.log`、`fence.log`、`state.log`。临时驱动 `BENTO_ROLLOUT_TEST_KUBECONFIG=<独立集群配置路径> node run.mjs`，脚本 SHA-256 `7c11208999e02e2773511d5db33c2cbd3d165f6dae116f003e08ac517ff312fc`。从各请求受理后轮询，打开及原操作恢复上限各 120 秒，退出和取回各 180 秒，均未超限。另执行 `node --test scripts/acceptance/ben-02-02-portal.test.mjs`，16 项通过。
+BEN-13-03 在核准范围通过。受控运行 A1303-formal，授权人员可复核 `PLAN.md`、`build.log`、`role.log`、`observations.log`、`fence.log`、`state.log`。临时驱动 `BENTO_ROLLOUT_TEST_KUBECONFIG=<独立集群配置路径> node run.mjs`，脚本 SHA-256 `7c11208999e02e2773511d5db33c2cbd3d165f6dae116f003e08ac517ff312fc`。从各请求受理后轮询，打开及原操作恢复上限各 120 秒，退出和取回各 180 秒，均未超限。另执行 `node --test scripts/acceptance/ben-02-02-portal.test.mjs`，16 项通过。
 
 生产双集群、负载和连续性指标、真实组织审批与外部交接、告警及审计保留期限仍待生产验收。维护工单表属于演练环境，领取和交接记录来自产品运营 API。其他 Provider 分别准入。

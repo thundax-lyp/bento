@@ -1,5 +1,5 @@
 [Unit]
-Description=Reconcile B acceptance backups after write release
+Description=Reconcile acceptance backups after write release
 
 [Timer]
 OnActiveSec=1s

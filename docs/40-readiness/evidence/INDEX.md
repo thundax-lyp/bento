@@ -4,7 +4,9 @@
 
 文首 PR 链接指向证据变更。复核运行版本时，以各轮部署 SHA、镜像和进程摘要为准。同一轮被多项引用时只算一次实验。单项通过的范围以该项核准条件为限。
 
-受控原件路径中的 `$RUN_ROOT` 指对应轮次所在执行线的归档根目录，`$REPO_ROOT` 指该轮仓库根目录。`addr-NN` 为地址代号，仅用于比对变化。
+受控原件路径中的 `$RUN_ROOT` 指对应轮次的受控运行目录，`$REPO_ROOT` 指该轮仓库根目录。`addr-NN` 为地址代号，仅用于比对变化。
+
+文中的主机、入口和资源名称使用角色或示例别名。按需求编号、运行日期、被测提交和摘要定位原件。`EVIDENCE_ROOT` 指受控归档根目录，`PROVIDER_ROOT` 指测试后端配置根目录。端口、Docker context、SSH 目标和路径从未提交的环境配置取得。复跑前按对应版本的测试入口核对固定名称、镜像前缀、节点、网络及隔离条件，禁止直接将示例别名用于现有资源。
 
 - [BEN-13-04 授权处置与审计复验](BEN-13-04-DISPOSITION-AUDIT-VERIFICATION.md)
 - [BEN-05 与 BEN-12 原生 DSH 文件传输](BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)
@@ -20,7 +22,7 @@
 - [BEN-02-02 并发打开与平台回执丢失](BEN-02-02-OPEN-VERIFICATION.md)
 - [BEN-02-03 后端创建结果未知](BEN-02-03-CREATE-VERIFICATION.md)
 - [BEN-02-04 准备失败](BEN-02-04-PREPARATION-VERIFICATION.md)
-- [BEN-02-05 绑定不一致验收与 A 线原 Pod 换址、真实错绑专项](BEN-02-05-BINDING-VERIFICATION.md)
+- [BEN-02-05 绑定不一致验收与原 Pod 换址、真实错绑专项](BEN-02-05-BINDING-VERIFICATION.md)
 - [BEN-03-01 原生 DSH Web 正常使用](BEN-03-01-NATIVE-DSH-VERIFICATION.md)
 - [BEN-03-02 Gateway 连接中断与恢复](BEN-03-02-RECONNECT-VERIFICATION.md)
 - [BEN-03-03 非法路由或后端不可达](BEN-03-03-GATEWAY-RECOVERY-VERIFICATION.md)
@@ -85,7 +87,7 @@
 ## 生产运行与恢复
 
 - [BEN-11-01 单用户资源耗尽与双成员隔离](BEN-11-01-CONNECTION-QUOTA-VERIFICATION.md)
-- [BEN-11-02 配对恢复、旧权限隔离与 L3 功能验收](BEN-11-02-PAIRED-RECOVERY-VERIFICATION.md#2026-12-16-l3-功能验收)
+- [BEN-11-02 配对恢复、旧权限隔离与功能验收](BEN-11-02-PAIRED-RECOVERY-VERIFICATION.md#2026-12-16-功能验收)
 - [BEN-11-03 滚动升级与中断恢复（双副本功能验收）](BEN-11-03-ROLLING-UPGRADE-VERIFICATION.md#2026-12-15-双副本功能验收)
 - [BEN-11-04 长期待确认双副本功能验收与开发验证](BEN-11-04-CONFIRMATION-CASES-VERIFICATION.md)
 - [BEN-13-01 权限分工及变更（执行受限）](BEN-13-01-SHARED-ROLES-VERIFICATION.md#2026-12-15-正常业务入口与角色审计)

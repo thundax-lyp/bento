@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 )
 
 type openKubeObject struct {
@@ -43,7 +44,7 @@ func TestConcurrentDefaultOpenKubernetesHTTP(t *testing.T) {
 		t.Skip("requires an isolated BEN-02-02 K3s cluster")
 	}
 	image := os.Getenv("BENTO_OPEN_TEST_IMAGE")
-	if !strings.HasPrefix(image, "bento-l2-ben0202-") || os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL") == "" {
+	if !strings.HasPrefix(image, testfixture.Name(t, "ben0202")+"-") || os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL") == "" {
 		t.Fatal("explicit test image and dedicated PostgreSQL required")
 	}
 	namespace := "bento-open-test-" + strings.ToLower(rand.Text())
@@ -58,7 +59,7 @@ func TestConcurrentDefaultOpenKubernetesHTTP(t *testing.T) {
 		return data
 	}
 	ctx := t.Context()
-	if nodes := strings.TrimSpace(string(run(ctx, "get", "nodes", "-o", "name"))); nodes != "node/bento-l2-ben0202" {
+	if nodes := strings.TrimSpace(string(run(ctx, "get", "nodes", "-o", "name"))); nodes != "node/"+testfixture.Name(t, "ben0202") {
 		t.Fatal("the kubeconfig must point to the single-node BEN-02-02 test cluster")
 	}
 	run(ctx, "create", "namespace", namespace)

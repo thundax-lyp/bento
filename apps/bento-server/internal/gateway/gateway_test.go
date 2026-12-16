@@ -312,7 +312,7 @@ func testGateway(t *testing.T, firstStore, secondStore grantStore) {
 }
 
 func TestNativeDSH(t *testing.T) {
-	launch := os.Getenv("BENTO_C_DSH_URL")
+	launch := os.Getenv("BENTO_TEST_DSH_URL")
 	if launch == "" {
 		t.Skip("no local DSH")
 	}

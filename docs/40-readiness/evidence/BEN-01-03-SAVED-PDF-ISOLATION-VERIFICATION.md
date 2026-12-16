@@ -12,7 +12,7 @@
 
 ## 隔离环境与复测
 
-A 线 Linux Docker 主机上使用真实 Bento HTTPS 门户与 Gateway、PostgreSQL 17、签名测试 OIDC、Chrome 和两个原生 DSH `0.2.2-rc.5` 实例。每个账号通过门户正常登录和首次分配。Provider 使用测试绑定，每个 DSH 容器单独挂载临时 `/workspace`。Gateway 代理后方按实例记录文件请求计数。
+Linux Docker 主机上使用真实 Bento HTTPS 门户与 Gateway、PostgreSQL 17、签名测试 OIDC、Chrome 和两个原生 DSH `0.2.2-rc.5` 实例。每个账号通过门户正常登录和首次分配。Provider 使用测试绑定，每个 DSH 容器单独挂载临时 `/workspace`。Gateway 代理后方按实例记录文件请求计数。
 
 在本次任务 checkout 中执行以下命令。入口构建当前仓库 DSH 镜像，启动各自的容器并执行 Go 竞态检测，结束后清理本次容器和镜像标签。
 
@@ -23,7 +23,7 @@ npm run check
 
 ## 实测结果
 
-2026-12-11 在 A 线运行 `TestSavedPDFIsolationBrowser`，Go 竞态检测通过。原始日志保存在 A 线 `evidence/ben0103-ZmEIDU-fixed-bind.log`，含三个验收入口文件的 SHA-256。
+2026-12-11 在运行 `TestSavedPDFIsolationBrowser`，Go 竞态检测通过。原始日志保存在 `evidence/ben0103-ZmEIDU-fixed-bind.log`，含三个验收入口文件的 SHA-256。
 
 - Alice 和 Bob 分别完成签名 OIDC 回调和环境票据兑换，均通过原生界面保存各自 PDF，导入返回 201。
 - 两个账号均可按文件名和完整保存路径查找自己的 PDF，HTTP 200 的路径和大小与导入回执一致。原生 `workspaceFiles/readBytes` 返回的路径、文件长度和 SHA-256 与源文件一致。

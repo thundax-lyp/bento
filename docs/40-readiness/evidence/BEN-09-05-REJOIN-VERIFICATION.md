@@ -15,9 +15,9 @@
 | 销毁待确认时重新加入   | 登录成功，默认 Workspace 打开返回 `409`。保持原销毁锁、原退出及销毁记录。                                                |
 | 确认在线销毁后重新加入 | 首次打开以新的 Workspace ID 和分配键创建新卷。旧操作仍可查询。确认旧文件、DSH 会话历史、附件和配置路径在新卷均为空。     |
 
-## 2026-12-11 server-007 核准 MVP 目标
+## 2026-12-11 核准 MVP 目标
 
-使用 B 线独占 `bento-l3-ben0905` 环境，回环入口为 `127.0.0.1:18083`。Bento Server 从 `80ecf90898f825eac39c418e2e1df612d721037a` 构建，平台 K3s 运行两个 Server 副本，沙盒 K3s 运行 Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和固定原生 DSH 0.2.2-rc.5。平台与沙盒使用两个不同的 `kube-system` UID。Chromium Headless Shell 160.0.8195.19 信任本轮 CA，经 HTTPS 门户和真实 Keycloak 26.8.2 登录。使用 PostgreSQL 17.11 及独立只读审计身份。模型调用使用固定流式夹具。Workspace 使用 1 GiB RWOP、`Immediate`、`Delete`，保留期 1 小时。
+使用符合[重入验收脚本](../../../scripts/acceptance/ben-09-05-kubernetes.mjs)命名校验的独占环境，回环入口为 `127.0.0.1:${PORTAL_PORT}`。Bento Server 从 `80ecf90898f825eac39c418e2e1df612d721037a` 构建，平台 K3s 运行两个 Server 副本，沙盒 K3s 运行 Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和固定原生 DSH 0.2.2-rc.5。平台与沙盒使用两个不同的 `kube-system` UID。Chromium Headless Shell 160.0.8195.19 信任本轮 CA，经 HTTPS 门户和真实 Keycloak 26.8.2 登录。使用 PostgreSQL 17.11 及独立只读审计身份。模型调用使用固定流式夹具。Workspace 使用 1 GiB RWOP、`Immediate`、`Delete`，保留期 1 小时。
 
 保留轮于 17:45:52–17:49:00（北京时间）通过五组检查。
 
@@ -38,7 +38,7 @@
 候选提交的保留轮在 18:00:45–18:03:40（北京时间）于另一全新数据库通过五组检查。开卷使用 Workspace `2ec6388b-d7ea-4409-b372-8de15b4a5880` 和原 PVC/PV UID `d5748d24-cea7-48d2-bee4-36e251ec892b` / `fb0b589e-a837-4023-a40c-a9a0a681ab80`。PostgreSQL 只记录一笔原退出及一笔匹配的重开，旧票据仍被拒绝。DSH WebSocket 建立后曾收到一次文件读回 `502`，同一绑定上重试一次通过并验证摘要，未重投开卷。对照成员保持原绑定、WebSocket 和文件。前一轮同类 `502` 导致读回断言未完成，根因待定位。
 
 - `retained-retry.json` SHA-256 为 `d356fa3bc009714577e2c1794cb5d17ba983dfaf778e16da7167ba1cfd6cb3e6`。
-- 原始证据位于 server-007 的 `~/bento-dev/bento-l3/evidence/ben-09-05-mvp-80ecf90/`，包括候选两轮浏览器 JSON、基线失败记录、现场拓扑、CSI 回执和 PostgreSQL 回归日志。以 `sha256sum -c SHA256SUMS --quiet` 核对。
+- 原始证据位于测试主机的 `${EVIDENCE_ROOT}/ben-09-05-mvp-80ecf90/`，包括候选两轮浏览器 JSON、基线失败记录、现场拓扑、CSI 回执和 PostgreSQL 回归日志。以 `sha256sum -c SHA256SUMS --quiet` 核对。
 
 BEN-09-05 的四个功能场景在核准 MVP 环境通过。P03 的生产组织 OIDC、生产部署、运营批准与恢复策略仍待验。
 
@@ -68,16 +68,16 @@ node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_BEN0905_BROWSER_CO
 ## 2026-12-10 验收记录
 
 - 隔离 PostgreSQL 17.12 上，`go -C apps/bento-server test -race ./...` 和 `npm run check` 通过。从 PR 基线数据库结构启动新版时，原退出 ID、成员 ID、Workspace ID 和撤销生效时间均保持。
-- 提交 `dc711b6` 的真实 Provider 联验在 141.92 秒通过。环境为 隔离 K3s v1.34.1、Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和 PostgreSQL 17.11。CSI 在独立容器中注册，测试卷实际以 RWOP 挂载。旧 Pod 获得可信关闭证据后，原卷在新 Pod 中读回文件。处置待确认时恢复登录资格仍无法打开原 Workspace。在线文件删除和 CSI 回收分别确认后，首次分配获得新 PVC/PV，原文件及三个 DSH 数据路径均为空，原操作可回读，控制成员文件保持。
+- 提交 `dc711b6` 的真实 Provider 联验在 141.92 秒通过。环境为隔离 K3s v1.34.1、Agent Sandbox v1.0.10、CSI HostPath v1.17.1 和 PostgreSQL 17.11。CSI 在独立容器中注册，测试卷实际以 RWOP 挂载。旧 Pod 获得可信关闭证据后，原卷在新 Pod 中读回文件。处置待确认时恢复登录资格仍无法打开原 Workspace。在线文件删除和 CSI 回收分别确认后，首次分配获得新 PVC/PV，原文件及三个 DSH 数据路径均为空，原操作可回读，控制成员文件保持。
 - K3s 运行使用预置测试会话和临时运行时镜像。签名 OIDC 与 Gateway 旧票据另由生产 Server HTTPS 回归验证。Readiness 记录为「已实现 / 受阻」，P03 核准部署上的完整链路仍待取证。
 
 ## 历史验收记录
 
-2026-12-10，BEN-09-05 增加运营显式恢复入口。隔离 PostgreSQL 和签名测试 OIDC 的 HTTPS 回归覆盖原退出操作重投、身份错配和越权拦截、保留期和写入权限制、销毁锁、空 Workspace 首次分配，以及恢复后的旧会话和票据失效。本线隔离 K3s 联验读回原 PVC/PV 的文件，并确认在线销毁后的空卷及原处置审计。P03 核准部署完整链路待验。
+2026-12-10，BEN-09-05 增加运营显式恢复入口。隔离 PostgreSQL 和签名测试 OIDC 的 HTTPS 回归覆盖原退出操作重投、身份错配和越权拦截、保留期和写入权限制、销毁锁、空 Workspace 首次分配，以及恢复后的旧会话和票据失效。本次测试隔离 K3s 联验读回原 PVC/PV 的文件，并确认在线销毁后的空卷及原处置审计。P03 核准部署完整链路待验。
 
-## 2026-12-15 C 线隔离回归
+## 2026-12-15 隔离回归
 
-BEN-09-05 的退出重投、保留期重开、销毁锁定与首次分配状态回归通过。P03 仍受阻。C 线常驻测试底座已更新，仍缺生产组织 OIDC、部署与运营恢复策略核准依据。
+BEN-09-05 的退出重投、保留期重开、销毁锁定与首次分配状态回归通过。P03 仍受阻。常驻测试底座已更新，仍缺生产组织 OIDC、部署与运营恢复策略核准依据。
 
 Bento `87036c69840be5b92a782b84a69cb2b4bf7ab8de`，Go 1.25.3，独占 PostgreSQL 17.12，UTC，私有 Unix socket。Go 测试进程使用 HTTPS 测试服务、合成身份提供方和环境替身。本地回归与下述部署分开执行。首轮 Server 测试通过，Workspace 测试为键值连接串追加 schema 参数后无法连接。改用新库，将 `BENTO_AUTH_TEST_DATABASE_URL` 与 `BENTO_WORKSPACE_TEST_DATABASE_URL` 均设为该库的 PostgreSQL URL 后重跑。
 
@@ -89,21 +89,21 @@ go -C apps/bento-server test -p 1 -race -count=1 -v ./internal/server ./internal
 - [准入测试](../../../apps/bento-server/internal/server/admission_test.go)中，恢复后旧会话返回 401。写入权未确认及预置过期一秒时打开均返回 409。预置匹配释放及剩余一小时后，两次打开均返回 202，响应一致，重开记录关联原关停操作。
 - 销毁待确认时重新登录仍显示 `destruction_locked`，打开返回 409，未新增分配。模拟确认后查询显示 `uninitialized`，查询未分配，旧入口返回 404，首次打开返回 202。
 
-两包均通过，无跳过。未实测组织审批、实际保留窗口、真实写入权回收、原卷文件摘要及新卷空目录。正式复跑沿用上文双集群步骤，并按 BEN-P03 核准保留和备份范围，演练恢复后核对归属、文件完整性及销毁记录。C 线受控运行 `bento-c-ben0905-87036c6` 中的 `attempt1.log`、`run.log` 分别记录首轮与复测，独占库已停止。
+两包均通过，无跳过。未实测组织审批、实际保留窗口、真实写入权回收、原卷文件摘要及新卷空目录。正式复跑沿用上文双集群步骤，并按 BEN-P03 核准保留和备份范围，演练恢复后核对归属、文件完整性及销毁记录。受控运行（BEN-09-05，版本 `87036c6`） 中的 `attempt1.log`、`run.log` 分别记录首轮与复测，独占库已停止。
 
-### C 线常驻底座校准
+### 常驻底座校准
 
-从同一提交用 `git archive --format=tar.gz HEAD` 解包，在归档根目录运行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -o ../../bento-server .`。经 C 线 Worker 运维入口在常驻底座独立升级目录校验源码和二进制，沿用底座 Dockerfile.server 构建并导入平台 K3s，滚动更新 bento-server。原版本为 `999ebad`。
+从同一提交用 `git archive --format=tar.gz HEAD` 解包，在归档根目录运行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -o ../../bento-server .`。经 Worker 运维入口在常驻底座独立升级目录校验源码和二进制，沿用底座 Dockerfile.server 构建并导入平台 K3s，滚动更新 bento-server。原版本为 `999ebad`。
 
-双副本就绪，镜像 ID 均为 `sha256:d260c94dfc1b3001229d6e213fe18e12ef3dfd3fedfb50b8b94da322c373c285`。两个进程的 SHA-256 均与本机构建的 `783c61ec8e4901761054a4b8457a2339f77b8e73f1f997a232671ecae2ff64f9` 一致。两个副本和 HTTPS 门户均返回 303，数据库接受连接，沙盒节点 Ready，PVC/PV 绑定未变。首次误查 bento realm 返回 404，按底座配置复查 bento-l4base discovery 返回 200。原始记录见上述受控运行的 `source.sha`、`rollout.log`、`health.log`。
+双副本就绪，镜像 ID 均为 `sha256:d260c94dfc1b3001229d6e213fe18e12ef3dfd3fedfb50b8b94da322c373c285`。两个进程的 SHA-256 均与本机构建的 `783c61ec8e4901761054a4b8457a2339f77b8e73f1f997a232671ecae2ff64f9` 一致。两个副本和 HTTPS 门户均返回 303，数据库接受连接，沙盒节点 Ready，PVC/PV 绑定未变。首次误查 bento realm 返回 404，按底座配置复查测试身份域 discovery 返回 200。原始记录见上述受控运行的 `source.sha`、`rollout.log`、`health.log`。
 
 常驻底座禁止移除成员和销毁工作区。以下操作仅在独占临时环境执行。
 
 ### 独占双集群业务预验证
 
-2026-12-15，受控运行 `bento-c-ben0905-87036c6`。平台和沙盒分别为单节点 K3s v1.34.1+k3s1，独立网络和卷，两个 Server 副本。PostgreSQL 17.11、Keycloak 26.8.2 新建合成身份、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、1 GiB RWOP、Immediate、Delete、保留期一小时，票据五分钟。原生 DSH 0.2.2-rc.5 从同版归档构建，镜像 ID `sha256:0e0a4ed8cb2ba22b44339c9182e88c282bfe73a0928a8026e1c54a6d172deb0c`。平台和沙盒 CPU 上限由各 3 核调整为 8 和 4 核，第二版复验前沙盒内存上限由 3 调至 5 GiB。见 `resources.log`。不据此判定生产性能。
+2026-12-15，受控运行（BEN-09-05，版本 `87036c6`）。平台和沙盒分别为单节点 K3s v1.34.1+k3s1，独立网络和卷，两个 Server 副本。PostgreSQL 17.11、Keycloak 26.8.2 新建合成身份、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、1 GiB RWOP、Immediate、Delete、保留期一小时，票据五分钟。原生 DSH 0.2.2-rc.5 从同版归档构建，镜像 ID `sha256:0e0a4ed8cb2ba22b44339c9182e88c282bfe73a0928a8026e1c54a6d172deb0c`。平台和沙盒 CPU 上限由各 3 核调整为 8 和 4 核，第二版复验前沙盒内存上限由 3 调至 5 GiB。见 `resources.log`。不据此判定生产性能。
 
-沿用上文核准 MVP 复跑步骤。以两名不同目标、一个对照和一个运营账号通过 Chromium 160.0.8195.19 登录。两轮共用对照卷，各写唯一文件名，PDF 为 374 字节，SHA-256 为 `177b7eea1330050a0dc47e54433ff2117a1635e15a4facc8dc313af8e88716c2`。运行目录下执行 `NODE_EXTRA_CA_CERTS="$PWD/ca.crt" node launch.mjs retain "$OUT"` 和对应的 `destroy` 轮。入口调用仓库 `ben-a01.mjs --operations-exit` 的临时副本，适配回环代理、证书公钥固定、门户重试和独占集群观察。单步观察 180 秒。使用只读审计角色，观察器固定本轮集群 UID 和销毁目标，仅在核对原操作、锁、卷和受阻访问后向执行器授权单个 claim。原始材料限 C 线授权人员复核。
+沿用上文核准 MVP 复跑步骤。以两名不同目标、一个对照和一个运营账号通过 Chromium 160.0.8195.19 登录。两轮共用对照卷，各写唯一文件名，PDF 为 374 字节，SHA-256 为 `177b7eea1330050a0dc47e54433ff2117a1635e15a4facc8dc313af8e88716c2`。运行目录下执行 `NODE_EXTRA_CA_CERTS="$PWD/ca.crt" node launch.mjs retain "$OUT"` 和对应的 `destroy` 轮。入口调用仓库 `ben-a01.mjs --operations-exit` 的临时副本，适配回环代理、证书公钥固定、门户重试和独占集群观察。单步观察 180 秒。使用只读审计角色，观察器固定本轮集群 UID 和销毁目标，仅在核对原操作、锁、卷和受阻访问后向执行器授权单个 claim。原始材料限授权人员复核。
 
 **第一版** `87036c69840be5b92a782b84a69cb2b4bf7ab8de`。与常驻升级使用同一 Server 镜像及进程摘要。初始 Workspace 和 PVC 均为空，删除执行器无通用删除授权。滚动时旧 Pod 消失造成一次读取失败，按稳定副本重查成功。见 `ready.log`、`dsh-ready.log`、`steady.log`。
 

@@ -13,7 +13,8 @@ import (
 // Older opens have no persisted acceptance time. Capture the first possible
 // observation once at migration, independently of the retry schedule. A binding
 // mismatch can keep an existing initial case open, but a previously bound
-// Workspace does not start a new reminder dated to its original allocation.
+// Workspace starts a separate case dated to the first mismatch. Retain the
+// closed case as a source for alert detail even after a later recurrence.
 const confirmationCaseSchema = `
 ALTER TABLE default_workspace ADD COLUMN IF NOT EXISTS open_accepted_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE workspace_reopen_operation ADD COLUMN IF NOT EXISTS accepted_at timestamptz NOT NULL DEFAULT now();
@@ -38,6 +39,20 @@ CREATE OR REPLACE VIEW workspace_confirmation_source AS
  'initial_binding_recorded'::text AS evidence, 'workspace_volume'::text AS residual,
  'check_workspace_access'::text AS next_action, w.instance IS NULL AS may_start_reminder
  FROM default_workspace w
+ UNION ALL
+ SELECT 'binding:' || w.operation_id || ':' || extract(epoch FROM m.since)::text,
+ w.workspace_id, 'binding_check', m.since, true, NULL, 'workspace_volume', 'check_workspace_access', true
+ FROM default_workspace w
+ CROSS JOIN LATERAL (SELECT COALESCE(w.mismatch_since,w.binding_mismatch_at) AS since) m
+ WHERE w.instance IS NOT NULL AND w.binding_mismatch_at IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM workspace_confirmation_case c
+ WHERE c.operation_id=w.operation_id AND c.closed_at IS NULL)
+ UNION ALL
+ SELECT c.operation_id, c.workspace_id, c.kind, c.started_at, false,
+ 'binding_rechecked', 'workspace_volume', 'check_workspace_access', false
+ FROM workspace_confirmation_case c JOIN default_workspace w USING (workspace_id)
+ WHERE c.kind='binding_check' AND (c.closed_at IS NOT NULL OR w.binding_mismatch_at IS NULL
+ OR c.started_at IS DISTINCT FROM COALESCE(w.mismatch_since,w.binding_mismatch_at))
  UNION ALL
  SELECT r.operation_id, r.workspace_id, 'reopen', r.accepted_at, r.status <> 'succeeded',
  'replacement_binding_recorded', 'workspace_volume', 'check_workspace_access', true

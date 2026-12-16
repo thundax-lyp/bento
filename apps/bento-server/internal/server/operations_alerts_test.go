@@ -161,9 +161,13 @@ func TestOperationsAlerts(t *testing.T) {
 			WorkspaceID, OperationID string
 			Operation                *struct{ Kind string }
 		}
+		wantKind := "initial_open"
+		if strings.HasPrefix(record.OperationID, "binding:") {
+			wantKind = "binding_check"
+		}
 		if err := json.Unmarshal([]byte(body), &detail); err != nil || detail.ID != record.ID ||
 			detail.WorkspaceID == "" || detail.WorkspaceID != record.WorkspaceID || detail.OperationID == "" ||
-			detail.OperationID != record.OperationID || detail.Operation == nil || detail.Operation.Kind != "initial_open" {
+			detail.OperationID != record.OperationID || detail.Operation == nil || detail.Operation.Kind != wantKind {
 			t.Fatalf("%s: missing or mismatched original operation", record.Kind)
 		}
 		if !strings.Contains(body, scope) || !strings.Contains(body, state) || strings.Contains(body, privateAlertFixture) ||
@@ -250,10 +254,21 @@ func TestOperationsAlerts(t *testing.T) {
 		streams = append(streams, request("/", "text/event-stream", cookies, 200))
 	}
 	readback(next("connection_capacity", false), space, original)
+	// Simulate an alert opened by the previous release, then let the
+	// collector reconcile it on the same pass as (or before) closure.
+	res, err := db.Exec("UPDATE bento_operations_alert SET operation_id='' WHERE kind='connection_capacity' AND resolved_at IS NULL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("legacy capacity fixture: %d, %v", n, err)
+	}
 	for _, stream := range streams {
 		stream.Body.Close()
 	}
-	readback(next("connection_capacity", true), space, "below_capacity_threshold")
+	closedCapacity := next("connection_capacity", true)
+	readback(closedCapacity, space, "below_capacity_threshold")
+	readback(closedCapacity, space, original)
 
 	provider.pending.Store(true)
 	isolationRequest(t, clients["pending"], first, "POST", open, nil, 202)
@@ -264,6 +279,14 @@ func TestOperationsAlerts(t *testing.T) {
 	provider.pending.Store(false)
 	isolationRequest(t, clients["pending"], first, "GET", summary, nil, 200)
 	readback(next("confirmation_overdue", true), "confirmation_case_closed", "initial_binding_recorded")
+
+	// A previously successful allocation develops a separate incident.
+	if _, err := db.Exec("UPDATE default_workspace SET binding_mismatch_at=now()-interval '16 minutes' WHERE workspace_id=$1", space); err != nil {
+		t.Fatal(err)
+	}
+	readback(next("confirmation_overdue", false), "binding:"+original+":", `"pending":true`)
+	isolationRequest(t, clients["member"], first, "GET", summary, nil, 200)
+	readback(next("confirmation_overdue", true), "binding:"+original+":", "binding_rechecked")
 
 	if _, err := db.Exec("UPDATE bento_member_roles SET role = 'member' WHERE member_id = 'maintainer'"); err != nil {
 		t.Fatal(err)

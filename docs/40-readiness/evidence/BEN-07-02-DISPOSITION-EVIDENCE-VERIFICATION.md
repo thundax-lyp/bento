@@ -2,7 +2,7 @@
 
 分别核对无权限时的 403 和证据不足时保留的待确认记录。后者仍需补足证据才能继续处置。相关 PR [#151](https://github.com/thundax-lyp/bento/pull/151)。
 
-## 2026-12-14 A 线正式验收
+## 2026-12-14 正式验收
 
 **BEN-07-02 通过。** 版本、临时账号、原件目录和清理见[本批记录](BEN-02-02-OPEN-VERIFICATION.md#账号准备与复跑)。使用常驻 Keycloak、运营角色、真实 PostgreSQL、Sandbox 和 CSI，未修改常驻成员绑定。
 
@@ -16,7 +16,7 @@
 
 ## 执行范围
 
-2026-12-11 在 C 线 checkout 执行，起始提交为 `1e06602c3b89d551cdf86af59c550133075e5e13`，任务分支为 `codex/ben-07-02`。本次验证 A04 的 BEN-07-02 开发阶段。使用专属临时 PostgreSQL 17.12 进程及 Unix socket，各场景使用独立 PostgreSQL schema。Bento 生产路由、门户 JavaScript、Bento 会话、退出受理和关停 Worker 实际运行。测试 OIDC 使用签名令牌。Chromium 158.0.8127.18 通过回环 HTTPS 访问 Bento 测试服务器，测试上下文接受本地证书。
+2026-12-11 在 checkout 执行，起始提交为 `1e06602c3b89d551cdf86af59c550133075e5e13`，任务分支为 `codex/ben-07-02`。本次验证 A04 的 BEN-07-02 开发阶段。使用专属临时 PostgreSQL 17.12 进程及 Unix socket，各场景使用独立 PostgreSQL schema。Bento 生产路由、门户 JavaScript、Bento 会话、退出受理和关停 Worker 实际运行。测试 OIDC 使用签名令牌。Chromium 158.0.8127.18 通过回环 HTTPS 访问 Bento 测试服务器，测试上下文接受本地证书。
 
 Provider 替身记录 Ensure、Inspect 和 Stop，按场景给出缺记录、替换实例、写入权未确认和恢复证据。覆盖 Bento 按返回证据进行的读写决策。真实 Kubernetes、运行时和 CSI 证据留待核准目标联验。销毁受理、卷绑定工程和 DSH PDF 导入归其他交付线。
 
@@ -25,14 +25,14 @@ Provider 替身记录 Ensure、Inspect 和 Stop，按场景给出缺记录、替
 在仓库根目录执行。数据库连接需允许创建和删除测试 schema。
 
 ```sh
-export BENTO_AUTH_TEST_DATABASE_URL='<C 线独占 PostgreSQL URL，连接参数 timezone=UTC>'
+export BENTO_AUTH_TEST_DATABASE_URL='<独占 PostgreSQL URL，连接参数 timezone=UTC>'
 export BENTO_TEST_PLAYWRIGHT_MODULE='<playwright-core 1.61.1 的绝对 index.mjs 路径>'
 export BENTO_TEST_CHROMIUM='<Chromium 可执行文件绝对路径>'
 go -C apps/bento-server test -count=1 -v -run '^(TestDispositionEvidenceBrowser|TestPortalBindingMismatch)$' ./internal/server
 npm run check
 ```
 
-[Go 验收入口](../../../apps/bento-server/internal/server/disposition_browser_test.go) 启动测试环境和关停 Worker。[浏览器步骤](../../../scripts/acceptance/ben-07-02-browser.mjs) 驱动真实页面，输出 Workspace、原退出操作和关停操作 ID。测试退出清理浏览器、HTTPS 监听器、Worker 和独立测试 schema。临时 PostgreSQL 进程由本线收尾。
+[Go 验收入口](../../../apps/bento-server/internal/server/disposition_browser_test.go) 启动测试环境和关停 Worker。[浏览器步骤](../../../scripts/acceptance/ben-07-02-browser.mjs) 驱动真实页面，输出 Workspace、原退出操作和关停操作 ID。测试退出清理浏览器、HTTPS 监听器、Worker 和独立测试 schema。临时 PostgreSQL 进程由本次测试收尾。
 
 ## 结果
 

@@ -1,6 +1,6 @@
 # BEN-12-01 PDF 找回与浏览器下载
 
-当前核准范围见[双集群功能验收](#2026-12-15-c-线核准功能验收)。
+当前核准范围见[双集群功能验收](#2026-12-15-核准功能验收)。
 
 ## 范围
 
@@ -8,7 +8,7 @@ BEN-12-01 属于 P05。本轮覆盖当前 PDF 导入配置下的后续会话找�
 
 ## 环境与复跑
 
-2026-12-11 在 A 线、基线 `91d4145890e5ad0c185cb16d1e72cc4db7e5d602` 上，使用隔离 PostgreSQL 17、签名测试 OIDC、Bento Server 的实际 HTTPS 门户与 Gateway、Chromium 160.0.8195.19 和两个独立的容器 Workspace 卷。测试 Provider 把每位成员绑定到各自的原生 DSH 容器。
+2026-12-11 在基线 `91d4145890e5ad0c185cb16d1e72cc4db7e5d602` 上，使用隔离 PostgreSQL 17、签名测试 OIDC、Bento Server 的实际 HTTPS 门户与 Gateway、Chromium 160.0.8195.19 和两个独立的容器 Workspace 卷。测试 Provider 把每位成员绑定到各自的原生 DSH 容器。
 
 ```sh
 node scripts/acceptance/ben-01-03.mjs /path/to/playwright-core/index.mjs /path/to/chromium
@@ -38,7 +38,7 @@ BEN-A02 已在隔离双集群证明停止和释放后原 PVC/PV、原路径与�
 
 BEN-12-01 的当前 PDF 路径复用原生 DSH 下载。隔离用例覆盖后续会话的按名与原路径找回、浏览器保存、原始字节读回和双账号隔离。生产类型与大小、目标 CSI 及关停后重开的联合结果待核准验证。
 
-## 2026-12-15 C 线三档 PDF 隔离复验
+## 2026-12-15 三档 PDF 隔离复验
 
 本次隔离复验时 BEN-12-01 仍受阻。隔离环境已验证单成员逐件导入、后续会话按名称和原路径找回、原生下载与 DSH 读取。100 MiB 在修复前可保存和定位，但无法整件读回或下载。
 
@@ -67,20 +67,20 @@ Chromium 160.0.8195.19、Go 1.25.3 测试进程内 HTTPS 门户和 Gateway、Pos
 
 仍需产品和运维核准目标部署或等效环境、文件档位、下载入口、负载与指标。在目标上联验关停重开、原卷绑定和并发下的内存及性能，并单独复核拒绝响应头。未沿用其他任务的模拟核准。[K8S-P06](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p06-文件能力配额与并发竞争)
 
-## 2026-12-15 C 线核准功能验收
+## 2026-12-15 核准功能验收
 
 **BEN-12-01 三档 PDF 功能通过。** 生产负载及实际 CSI 另验。
 
 ### 范围和部署
 
-用户经 MASTER 明确核准 C 线独立双 K3s、HostPath、PDF 与原生 DSH 下载作为 BEN-12-01 功能环境，三档按 1/10/100 MiB 分别记录 3/10/60 秒目标，生产另验。核准前的测试 Provider 及双集群成员 Alice 仅为预验证。核准后新建 Bob 的 Workspace 和样本，逐件上传、停止后重开、按名与原路径查找、下载、整读，分别核对原卷绑定和四处字节摘要。生产实际 CSI、并发与持续负载的成功率和 P95 保留在 P05 / K8S-P06。
+用户经 MASTER 明确核准独立双 K3s、HostPath、PDF 与原生 DSH 下载作为 BEN-12-01 功能环境，三档按 1/10/100 MiB 分别记录 3/10/60 秒目标，生产另验。核准前的测试 Provider 及双集群成员 Alice 仅为预验证。核准后新建 Bob 的 Workspace 和样本，逐件上传、停止后重开、按名与原路径查找、下载、整读，分别核对原卷绑定和四处字节摘要。生产实际 CSI、并发与持续负载的成功率和 P95 保留在 P05 / K8S-P06。
 
-Server 源码 `af7b5daf518ae26c12de9048cb2d95649b073203`，以 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server build -trimpath -o <产物> .` 构建。双副本进程 SHA-256 均为 `20165636f183e9780241825c17066503b1e60b214e7ad85758fc9d8fd9d75afc`，镜像 ID `sha256:47d939a60c4f97193d0791ddf14f8a9dd43cf788e73a025e79e3d5d2b9d3e0a1`。C 线常驻 Server 完成同版本滚动，两个存量 PVC/PV 绑定未变，原沙盒未替换。功能验收另建两个 K3s v1.34.1+k3s1 集群，平台 Server 2/2、PostgreSQL 17.11、Keycloak 26.8.2、NGINX 1.27（请求体 101 MiB）、Agent Sandbox 1.0.10 与 CSI HostPath 1.17.1，门户 303、发现入口 200。使用独立测试身份、HTTPS 和 Chromium 160.0.8195.19。新沙盒运行上述修复镜像，单文件 100 MiB、导入额度 10 GiB、单在途。测试 PVC 请求 1 GiB，只覆盖三件合计 111 MiB，不证明 10 GiB 容量。
+Server 源码 `af7b5daf518ae26c12de9048cb2d95649b073203`，以 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server build -trimpath -o <产物> .` 构建。双副本进程 SHA-256 均为 `20165636f183e9780241825c17066503b1e60b214e7ad85758fc9d8fd9d75afc`，镜像 ID `sha256:47d939a60c4f97193d0791ddf14f8a9dd43cf788e73a025e79e3d5d2b9d3e0a1`。常驻 Server 完成同版本滚动，两个存量 PVC/PV 绑定未变，原沙盒未替换。功能验收另建两个 K3s v1.34.1+k3s1 集群，平台 Server 2/2、PostgreSQL 17.11、Keycloak 26.8.2、NGINX 1.27（请求体 101 MiB）、Agent Sandbox 1.0.10 与 CSI HostPath 1.17.1，门户 303、发现入口 200。使用独立测试身份、HTTPS 和 Chromium 160.0.8195.19。新沙盒运行上述修复镜像，单文件 100 MiB、导入额度 10 GiB、单在途。测试 PVC 请求 1 GiB，只覆盖三件合计 111 MiB，不证明 10 GiB 容量。
 
 ### 操作与复核
 
 1. 从门户登录，打开新 Workspace。首次打开返回 preparation_failed，等待 Pod Ready 后从同一门户重新打开成功。模型目录请求另有一次 502。按上一节样本生成、计时与核对方法，用浏览器“导入 PDF”逐件提交，均返回 201。记录原路径并在挂载卷上执行 sha256sum。
-2. 在另一门户页点击“停止 Workspace”并确认，收到 202，停止操作 `9b9973de-7724-4662-beb4-b45af9f7229d`。使用 [HostPath 观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go) 提交隔离集群写入权释放回执，查询 default_workspace.released 为真，旧 Pod 已消失，原卷仍绑定。观察器使用 C 线已有二进制，SHA-256 为 `d9589479d85cb58d71789e3b8a7e2c05b4ee3310de3eacfd15c1a193f68885ce`，未单独追溯该辅助工具的源码版本。
+2. 在另一门户页点击“停止 Workspace”并确认，收到 202，停止操作 `9b9973de-7724-4662-beb4-b45af9f7229d`。使用 [HostPath 观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go) 提交隔离集群写入权释放回执，查询 default_workspace.released 为真，旧 Pod 已消失，原卷仍绑定。观察器使用已有二进制，SHA-256 为 `d9589479d85cb58d71789e3b8a7e2c05b4ee3310de3eacfd15c1a193f68885ce`，未单独追溯该辅助工具的源码版本。
 3. 重新登录并打开，重开操作 `f5e670ba-afca-4dfd-89e6-6ea4fbf96a15` 成功。Workspace `67e6fc11-e6a8-48df-b34d-a71a46d78103` 未变，Pod UID 从 `132fe82a-3d64-46fc-b5eb-d84487b68264` 变为 `f5f3a495-e89e-4cad-9b52-cb7c6b6e9869`。停止前、释放后和重开的 PVC UID 均为 `6882a3bc-793f-4c47-ad36-0f996b2ec383`，PV UID 均为 `af105afe-2d88-4402-ac8d-cc1555905f9f`。新旧 Pod 的镜像 ID 相同。核对库中卷记录、集群 PV 的 claimRef.uid、Pod UID、卷内摘要和浏览器结果。
 
 ### 首次失败与环境调整

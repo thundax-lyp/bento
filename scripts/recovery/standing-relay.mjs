@@ -1,4 +1,4 @@
-// Run on the B acceptance workstation. The recovery container itself has no network.
+// Run on the acceptance workstation. The recovery container itself has no network.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -6,8 +6,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 const { BENTO_BACKUP_SSH_HOST: host, BENTO_BACKUP_SSH_CONFIG: config,
     BENTO_BACKUP_SOURCE_DIR: directory, BENTO_BACKUP_CONTAINER: container } = process.env;
 assert.match(host, /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/);
-assert.match(container, /^bento-b-[a-z0-9-]+$/);
+assert.match(container, /^bento-test-[a-z0-9]{1,16}-replica$/);
+const context = process.env.BENTO_BACKUP_DOCKER_CONTEXT;
+assert.match(context, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/);
+assert.equal(context, process.env.DOCKER_CONTEXT, 'Unexpected backup Docker context');
 assert.match(directory, /^[a-zA-Z0-9_/-]+$/);
+const source = process.env.BENTO_BACKUP_SOURCE;
+const sourceContext = process.env.BENTO_BACKUP_SOURCE_CONTEXT;
+assert.match(source, /^bento-test-[a-z0-9]{1,16}-standing$/);
+assert.match(sourceContext, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/);
 const now = () => new Date().toISOString();
 function invoke(cmd, args, data) {
     const result = spawnSync(cmd, args, {
@@ -19,11 +26,12 @@ function invoke(cmd, args, data) {
 function exchange(name, data) {
     if (name !== 'list') assert.match(name, /^[a-f0-9-]{36}$/);
     return invoke('ssh', [...(config ? ['-F', config] : []), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
-        host, 'cd ' + directory + ' && node standing-backup.mjs exchange ' + name], data);
+        host, 'cd ' + directory + ' && BENTO_BACKUP_SOURCE=' + source + ' BENTO_BACKUP_SOURCE_CONTEXT=' + sourceContext +
+        ' node standing-backup.mjs exchange ' + name], data);
 }
 function local(name, data) {
-    return invoke('docker', ['--context', 'desktop-linux', 'exec', '-i', '-u', 'postgres', '-w', '/dual',
-        '-e', 'BENTO_BACKUP_REPLICA=true', container, 'node', 'standing-backup.mjs', 'replica', name], data);
+    return invoke('docker', ['--context', context, 'exec', '-i', '-u', 'postgres', '-w', '/dual',
+        '-e', 'BENTO_BACKUP_REPLICA=true', '-e', 'BENTO_BACKUP_CONTAINER=' + container, container, 'node', 'standing-backup.mjs', 'replica', name], data);
 }
 
 async function cycle() {

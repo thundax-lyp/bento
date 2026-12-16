@@ -38,7 +38,7 @@ Chromium 从已准入且无 Workspace 的成员开始。点击收到 `202` 后�
 
 ```sh
 BENTO_OPEN_TEST_KUBECONFIG='<本次实验临时集群 kubeconfig>' \
-BENTO_OPEN_TEST_IMAGE='<本次实验验收镜像，bento-l2-ben0202- 前缀>' \
+BENTO_OPEN_TEST_IMAGE='<本次实验验收镜像，前缀见 open_kubernetes_test.go>' \
 BENTO_WORKSPACE_TEST_DATABASE_URL='<专属测试库 DSN，timezone=UTC>' \
   go -C apps/bento-server test -v -count=1 -run '^TestConcurrentDefaultOpenKubernetesHTTP$' ./internal/workspace
 ```

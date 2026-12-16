@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { recoveryGap } from './recovery-gap.mjs';
 import { retentionMedia } from './retention.mjs';
 import { receiptBody, verifyReceipt } from './replica-receipt.mjs';
 
@@ -64,6 +65,11 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
         literal: value => "'" + value + "'", postgres, sourceDb: 'source',
         hasDatabase: () => false, authority: () => ({}), verifyAuthority: () => {}, replayDestruction: () => {},
     };
+    const prior = join(evidence, 'worker-legacy-retention.lock');
+    writeFileSync(prior, 'held');
+    assert.throws(() => retentionMedia(config), /Legacy recovery records/);
+    assert.equal(readFileSync(prior, 'utf8'), 'held');
+    unlinkSync(prior);
     const media = retentionMedia(config);
     await assert.rejects(retentionMedia({ ...config, mount: root }).capture(join(root, 'out-of-range'),
         300_000_000_000, () => assert.fail('Out-of-range backup must not start')), /valid retention duration/);
@@ -87,8 +93,8 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     }, handle), /interrupted dump/);
     const recovered = await media.recoverStanding(root);
     assert.equal(Object.hasOwn(recovered.versions, 'expired'), false);
-    const partial = readdirSync(join(evidence, 'worker-c-retention')).find(name => name.startsWith('partial-' + handle));
-    assert.equal(readFileSync(join(evidence, 'worker-c-retention', partial, 'platform.dump'), 'utf8'), 'partial');
+    const partial = readdirSync(join(evidence, 'retention')).find(name => name.startsWith('partial-' + handle));
+    assert.equal(readFileSync(join(evidence, 'retention', partial, 'platform.dump'), 'utf8'), 'partial');
     assert.deepEqual(recovered.interrupted[handle], [partial]);
     destroyed = handle;
     await assert.rejects(media.reconcile(root, 'operation'), /Interrupted Workspace archive/);
@@ -115,7 +121,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     await media.reconcile(root, 'operation');
     assert.equal(readFileSync(retained, 'utf8'), 'volume');
     assert.match(projection, /2026-12-12T00:01:00.000Z/);
-    const receipt = join(evidence, 'worker-c-retention', 'expired.' + handle + '.disposed.json');
+    const receipt = join(evidence, 'retention', 'expired.' + handle + '.disposed.json');
     const originalReceipt = readFileSync(receipt);
     const disposed = await media.verifyRestore(expiredDirectory, manifest);
     assert.equal(disposed.get(handle).operation, 'operation');
@@ -140,7 +146,7 @@ test('retry purges a recorded disposal and rejects an unexplained missing archiv
     assert.equal(existsSync(retained), false);
     const finalProjection = projection;
     assert.ok(finalProjection.includes(`VALUES ('operation', NULL, NULL, '${now}'::timestamptz)`));
-    const lastReceipt = join(evidence, 'worker-c-retention', 'retained.' + handle + '.disposed.json');
+    const lastReceipt = join(evidence, 'retention', 'retained.' + handle + '.disposed.json');
     const bytes = readFileSync(lastReceipt);
     now = '2026-12-12T00:01:02.000Z';
     await media.reconcile(root, 'operation');
@@ -198,4 +204,16 @@ test('replica disposal requires a timely signature for the exact source, operati
     }
     assert.throws(() => verifyReceipt(peer, binding, 'other', valid, now));
     assert.throws(() => verifyReceipt({ ...peer, source: 'other' }, binding, 'op', valid, now));
+});
+
+test('report the potential data gap even without a journal change', () => {
+    const start = {id: 'ledger', time: '2026-12-16T07:24:47.874595Z', position: '0'};
+    const end = {...start, time: '2026-12-16T07:25:47Z'};
+    const gap = recoveryGap(start, end, ['restored']);
+    assert.equal(gap.afterRecoveryPoint, start.time);
+    assert.equal(gap.throughFence, end.time);
+    assert.equal(gap.exactChanges, 'unknown');
+    assert.deepEqual(gap.workspaces, ['restored']);
+    assert.throws(() => recoveryGap(end, start, []));
+    assert.throws(() => recoveryGap(start, {...end, id: 'other'}, []));
 });

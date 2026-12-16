@@ -2,11 +2,11 @@
 
 三种创建结果均在真实 Provider 上复验通过。分别核对后端资源、平台操作和接手结果。早期预执行保留作对照。相关 PR [#158](https://github.com/thundax-lyp/bento/pull/158)。
 
-## 2026-12-14 C 线双集群正式复验
+## 2026-12-14 双集群正式复验
 
 ### 核准依据与运行版本
 
-2026-12-14 用户在 MASTER 主聊天回复「核准上述三项等效环境及故障范围」。C 线仅核准独占双 K3s 上的三种创建结果及跨副本接手。依[验收判定](../../00-governance/VERIFICATION-RULES.md#验收判定与证据沿用)采用本次独立实测。核准前的本地替身测试和历史 K3s 记录不计入正式结果。
+2026-12-14 用户在 MASTER 主聊天回复「核准上述三项等效环境及故障范围」。测试方仅核准独占双 K3s 上的三种创建结果及跨副本接手。依[验收判定](../../00-governance/VERIFICATION-RULES.md#验收判定与证据沿用)采用本次独立实测。核准前的本地替身测试和历史 K3s 记录不计入正式结果。
 
 本轮部署源码为 `765bf2a`，镜像与二进制摘要见[预执行版本与条件](#版本与条件)。源码归档、二进制、离线包分别经清单核对。独占平台和沙盒集群 UID 前缀为 `0d7bd1fd`、`a7911e42`。对照常驻配置，两个 Server 副本、K3s v1.34.1+k3s1、Keycloak 26.8.2、PostgreSQL 17.11、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、原生 DSH 0.2.2-rc.5、1 GiB RWOP、Immediate 绑定与首次准备上限 140 秒一致。DSH 使用常驻镜像的独立标签，imageID 为 `sha256:b8ab22aee435e1f407966fc9b5fffad54679e8fd97829f2529e1ceb31b3ffb31`。
 
@@ -38,7 +38,7 @@
 
 ### 复核与清理
 
-受控 C 线归档 `evidence/ben-02-03-765bf2a`，需该线运行产物读取权限。清单 SHA-256 为 `551b87e0e63cea64f498a9b1c10f5e5b045fa15c3eaa1e4fac8dc40672d6fcf2`。执行 `sha256sum -c SHA256SUMS` 和 `node verify.mjs`，核对 `provider.log`、`absent.log`、`lost.log`、`unknown.log`、`repeat.log`、`compare.txt`、`live-binary.txt` 和 `results.txt`。按 `replay.md` 在新独占资源复跑，入口为 `node create.mjs <临时成员> <absent|lost|unknown>`。
+受控归档 `evidence/ben-02-03-765bf2a`，需该线运行产物读取权限。清单 SHA-256 为 `551b87e0e63cea64f498a9b1c10f5e5b045fa15c3eaa1e4fac8dc40672d6fcf2`。执行 `sha256sum -c SHA256SUMS` 和 `node verify.mjs`，核对 `provider.log`、`absent.log`、`lost.log`、`unknown.log`、`repeat.log`、`compare.txt`、`live-binary.txt` 和 `results.txt`。按 `replay.md` 在新独占资源复跑，入口为 `node create.mjs <临时成员> <absent|lost|unknown>`。
 
 已核对集群 UID 和网络成员后清理临时容器、卷、网络、镜像标签、临时身份材料与转发。常驻 HTTPS 根路径仍返回 303，两个 Server 均就绪，原两个 Sandbox Ready、原两卷 Bound。同步主干 `eeb21d0` 仅涉及 Readiness 文档，运行版本不变。
 
@@ -53,7 +53,7 @@
 ### 隔离复跑
 
 1. 按[测试前置校验](../../../apps/bento-server/internal/workspace/open_create_fault_test.go)配置节点名，在独占节点准备 K3s v1.34.1、Agent Sandbox v1.0.10、CSI HostPath v1.17.1，并核对 CSI 已注册。创建 `bento-open-rwop` StorageClass，使用 `hostpath.csi.k8s.io`、`Immediate` 绑定和 `Delete` 回收。嵌套 K3s 的挂载传播受限时，在独占节点的挂载命名空间运行 CSI 插件，保留 attacher、provisioner、node-driver-registrar。
-2. 用 [验收应用](../../../scripts/acceptance/fixtures/ben-02-03/main.go)构建适合节点架构的静态 `fixture`，与 [Dockerfile](../../../scripts/acceptance/fixtures/ben-02-03/Dockerfile)一同放在临时构建目录，构建并导入名称以 `bento-l2-ben0203-` 开头的镜像。
+2. 用 [验收应用](../../../scripts/acceptance/fixtures/ben-02-03/main.go)构建适合节点架构的静态 `fixture`，与 [Dockerfile](../../../scripts/acceptance/fixtures/ben-02-03/Dockerfile)一同放在临时构建目录，构建并导入符合[创建故障测试](../../../apps/bento-server/internal/workspace/open_create_fault_test.go)中镜像前缀与节点名要求的镜像。
 3. 通过受保护的本次实验配置提供 `BENTO_CREATE_TEST_KUBECONFIG`（`default` context）、`BENTO_CREATE_TEST_IMAGE` 和独立 `BENTO_WORKSPACE_TEST_DATABASE_URL`（`timezone=UTC`）。运行 `go -C apps/bento-server test -v -count=1 -run '^TestDefaultOpenKubernetesCreateUnknown$' ./internal/workspace`。测试创建临时命名空间、数据库 schema、HTTPS 故障代理和仅回环可达的 Pod 端口转发。
 4. 运行 `node --test scripts/acceptance/ben-02-02-portal.test.mjs`，核对原平台回执丢失行为、刷新续查及后端长期待确认后继续查询。测试结束后核对临时命名空间、schema、测试容器、镜像与网络已清理。
 
@@ -74,13 +74,13 @@
 
 BEN-02-03 在隔离 K3s 验证了创建请求未到达、资源已创建且回执丢失，以及持续无法观测。原操作持续可查询，绑定读回后使用同一个 PVC、Sandbox 和写入端进入环境。核准目标部署待验收。
 
-### 2026-12-14 C 线预执行
+### 2026-12-14 预执行
 
 **预执行时正式验收未完成。** [BEN-02-03](../../10-requirements/BENTO-REQUIREMENTS.md) 的三种创建结果均须在核准的真实 Provider 上取证。底座运行记录只覆盖部署与可用性。当时尚未取得本项等效范围核准。复核原需求后确认本项没有独立恢复预算。
 
 #### 版本与条件
 
-Bento 源码 `24492ad503bcceb0bfdd0a4cafe033d8e2e3e535`，与部署源码 `765bf2a7715c45982cd59846b14322cd886f6c87` 仅三份 Readiness 文档不同。双 K3s v1.34.1+k3s1，双副本实际 imageID 均为 `sha256:e8e2f602cb177cb12be4c86e690a370a6d05764b729363b212c8e83ab7f04280`。构建目录 Server SHA-256 为 `b692505243e6e12e921ff0f99e708880ff4548fee4ef3127c38c6e6fa609333d`。受控构建记录见 C 线底座 `upgrade-765bf2a/UPDATE.md`、`source.sha` 和 `build.log`。本机 Go 1.25.3，独立 Unix socket PostgreSQL 17.12，HTTP 测试使用替身 Provider 和临时成员。
+Bento 源码 `24492ad503bcceb0bfdd0a4cafe033d8e2e3e535`，与部署源码 `765bf2a7715c45982cd59846b14322cd886f6c87` 仅三份 Readiness 文档不同。双 K3s v1.34.1+k3s1，双副本实际 imageID 均为 `sha256:e8e2f602cb177cb12be4c86e690a370a6d05764b729363b212c8e83ab7f04280`。构建目录 Server SHA-256 为 `b692505243e6e12e921ff0f99e708880ff4548fee4ef3127c38c6e6fa609333d`。受控构建记录见底座 `upgrade-765bf2a/UPDATE.md`、`source.sha` 和 `build.log`。本机 Go 1.25.3，独立 Unix socket PostgreSQL 17.12，HTTP 测试使用替身 Provider 和临时成员。
 
 #### 步骤与结果
 

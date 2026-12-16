@@ -64,7 +64,7 @@ func TestPendingConfirmationCases(t *testing.T) {
  ('eve','exit-work','exit-open','eve-key','v1','vol','pod','version','target',true,false),
  ('frank','destroy-work','destroy-open','frank-key','v1','original','pod','version','target',true,false),
  ('gina','bound-work','bound-open','gina-key','v1','vol','pod','version','target',false,false)`)
-	exec(`UPDATE default_workspace SET open_accepted_at = $1, binding_mismatch_at = now() WHERE member_id = 'gina'`, start)
+	exec(`UPDATE default_workspace SET open_accepted_at = $1, binding_mismatch_at = $1::timestamptz + interval '30 seconds' WHERE member_id = 'gina'`, start)
 	exec(`INSERT INTO workspace_close_operation
  (operation_id, workspace_id, idempotency_key, kind, status, created_at, member_id, allocation_key, template, instance, binding_version, volume)
  SELECT CASE workspace_id WHEN 'exit-work' THEN 'exit-stop' ELSE workspace_id || '-close' END, workspace_id,
@@ -285,5 +285,27 @@ func TestPendingConfirmationCases(t *testing.T) {
 	reconcile(second, 66*time.Second)
 	if cases := read(opsPath+"?workspaceId="+alice.WorkspaceID, "operator", 200); len(cases) != 1 || cases[0].Status != "closed" || cases[0].ClosedBy != nil {
 		t.Fatalf("legacy closure gained an executor: %+v", cases)
+	}
+	exec("UPDATE default_workspace SET " + markMismatch + " WHERE member_id='gina'")
+	reconcile(first, 89*time.Second)
+	if list := read(memberPath, "gina", 200); len(list) != 0 {
+		t.Fatal("old allocation caused premature reminder")
+	}
+	reconcile(second, 90*time.Second)
+	reconcile(first, 91*time.Second)
+	list := read(memberPath, "gina", 200)
+	if len(list) != 1 || list[0].Kind != "binding_check" || list[0].Status != "protected" {
+		t.Fatalf("missing binding reminder: %+v", list)
+	}
+	exec("UPDATE default_workspace SET binding_mismatch_at=NULL, mismatch_since=NULL WHERE member_id='gina'")
+	reconcile(second, 92*time.Second)
+	list = read(memberPath, "gina", 200)
+	if len(list) != 1 || list[0].Status != "closed" {
+		t.Fatalf("binding case did not close: %+v", list)
+	}
+	exec("UPDATE default_workspace SET binding_mismatch_at=$1 WHERE member_id='gina'", start.Add(93*time.Second))
+	reconcile(first, 153*time.Second)
+	if list = read(memberPath, "gina", 200); len(list) != 2 || list[0].Status != "protected" || list[0].OperationID == list[1].OperationID {
+		t.Fatalf("binding recurrence lost: %+v", list)
 	}
 }

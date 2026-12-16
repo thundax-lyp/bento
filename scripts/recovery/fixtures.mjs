@@ -1,41 +1,32 @@
 import assert from 'node:assert/strict';
+import { isIPv4 } from 'node:net';
+import { fixtureName } from '../acceptance/fixtures/name.mjs';
 
-const fixtures = {
-    'a-retention': {
-        name: 'bento-a-ben1005', domain: 'bento-a-ben1005.test', port: 18209,
-        subnet: '198.19.253', sandboxNode: 'a-sandbox',
-        managedMedia: true, sourceLoss: false, externalMount: true,
-    },
-    b: {
-        name: 'bento-b-test', domain: 'bento-b.test', port: 18187,
-        subnet: '198.19.248', sandboxNode: 'b-sandbox',
-        managedMedia: false, sourceLoss: false,
-    },
-    c: {
-        name: 'bento-c-test', domain: 'bento-c.test', port: 18188,
-        subnet: '198.19.249', sandboxNode: 'c-sandbox',
-        managedMedia: true, sourceLoss: false,
-    },
-    'c-loss': {
-        name: 'bento-c-p08-test', domain: 'bento-c-p08.test', port: 18208,
-        subnet: '198.19.252', sandboxNode: 'c-p08-sandbox',
-        managedMedia: true, sourceLoss: true,
-    },
-    'b-loss': {
-        name: 'bento-b-p08-test', domain: 'bento-b-p08.test', port: 18207,
-        subnet: '198.19.251', sandboxNode: 'b-p08-sandbox',
-        managedMedia: true, sourceLoss: true,
-    },
+const profiles = {
+    planned: { managedMedia: false, sourceLoss: false },
+    managed: { managedMedia: true, sourceLoss: false },
+    retention: { managedMedia: true, sourceLoss: false, externalMount: true },
+    'source-loss': { managedMedia: true, sourceLoss: true },
+    'source-loss-replay': { managedMedia: true, sourceLoss: true },
 };
 
-export function recoveryFixture(name = process.env.BENTO_RECOVERY_FIXTURE ?? 'b') {
-    assert(Object.hasOwn(fixtures, name), 'Unknown recovery fixture');
-    return Object.freeze(fixtures[name]);
+export function recoveryFixture(profile = process.env.BENTO_RECOVERY_FIXTURE) {
+    assert(Object.hasOwn(profiles, profile), 'Set BENTO_RECOVERY_FIXTURE to an isolated recovery profile');
+    const name = fixtureName(profile);
+    const port = Number(process.env.BENTO_RECOVERY_PORT);
+    assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid BENTO_RECOVERY_PORT');
+    const cidr = process.env.BENTO_RECOVERY_SUBNET ?? '';
+    const subnet = cidr.slice(0, -5);
+    assert(cidr.endsWith('.0/28') && isIPv4(subnet + '.0'), 'Set BENTO_RECOVERY_SUBNET to an isolated x.y.z.0/28');
+    const domain = process.env.BENTO_RECOVERY_DOMAIN ?? name + '.test';
+    assert.match(domain, /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+test$/);
+    return Object.freeze({ ...profiles[profile], name, domain, port, subnet, sandboxNode: name + '-sandbox' });
 }
 
-export function recoveryDockerContext(fixture, context = process.env.BENTO_RECOVERY_DOCKER_CONTEXT ?? 'desktop-linux') {
-    assert(context === 'desktop-linux' || (fixture.externalMount && ['default', fixture.name + '-lima'].includes(context)) ||
-        (fixture.sourceLoss && context === fixture.name.replace(/-test$/, '-lima')),
-        'Unexpected Docker context for recovery fixture');
+export function recoveryDockerContext(fixture, context = process.env.BENTO_RECOVERY_DOCKER_CONTEXT) {
+    assert.match(context, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Set BENTO_RECOVERY_DOCKER_CONTEXT explicitly');
+    const selected = process.env.DOCKER_CONTEXT;
+    const expected = selected ?? (fixture?.externalMount ? 'default' : fixture && fixture.name + '-lima');
+    assert.equal(context, expected, 'Unexpected Docker context for recovery fixture');
     return context;
 }

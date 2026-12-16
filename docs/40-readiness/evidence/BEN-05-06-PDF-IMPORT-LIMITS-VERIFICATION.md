@@ -4,7 +4,7 @@
 
 ## 2026-12-14 双集群默认限额与确认覆盖
 
-运行编号 `BEN-05-06-B-20261214`。用户通过 MASTER 核准本线独占双 K3s 等效环境，范围仅为已公布限额与重名覆盖。核准后用两个新成员分别执行基线和修复版。独立网络、回环 HTTPS 入口、临时域名与证书、独立身份库和业务库、独立 CSI 数据目录与常驻隔离。双副本同节点，真实 Kubernetes Provider，原生 DSH 0.2.2-rc.5，K3s v1.34.1-k3s1、Keycloak 26.8.2、PostgreSQL 17、HostPath CSI 1.17.1，1 GiB RWOP。仅认定该入口与卷上默认限额的行为，不外推生产额度、生产存储或跨节点可用性。
+运行编号 `BEN-05-06-B-20261214`。用户通过 MASTER 核准本次测试独占双 K3s 等效环境，范围仅为已公布限额与重名覆盖。核准后用两个新成员分别执行基线和修复版。独立网络、回环 HTTPS 入口、临时域名与证书、独立身份库和业务库、独立 CSI 数据目录与常驻隔离。双副本同节点，真实 Kubernetes Provider，原生 DSH 0.2.2-rc.5，K3s v1.34.1-k3s1、Keycloak 26.8.2、PostgreSQL 17、HostPath CSI 1.17.1，1 GiB RWOP。仅认定该入口与卷上默认限额的行为，不外推生产额度、生产存储或跨节点可用性。
 
 - 起点 `24492ad503bcceb0bfdd0a4cafe033d8e2e3e535` 相对 Server 构建 `765bf2a7715c45982cd59846b14322cd886f6c87` 只改文档。两副本镜像 ID `sha256:3931978d2ba13631655b8fe420c975e6deb3eafc1f8aea1e4e26ee27dac71a3d`，进程二进制 SHA-256 均为 `ddc9585115339f30a86dd3449ce21cf161ab51fafb3698b167b8d232d4eff1d4`。入口复用常驻 Nginx 模板，仅替换地址、端口与域名，运行配置中请求和响应缓冲均关闭。
 - 基线 DSH 镜像 ID `sha256:c8be2864497633a8e96f56f1da4200bfffd2698652c0c8726e095bef0bdf8f6d`。浏览器经门户登录后原生上传，262144 字节成功，超 1 字节客户端拒绝、接口 413。同名不同内容 409，旧文件保留，改名成功。四份 262144 字节文件写满后再传 4096 字节返回 507。界面只提示改名，未提供覆盖确认。
@@ -26,13 +26,13 @@
 
 A、B、C 的 SHA-256 依次为 `1e6f2afbb6b5ba77418a6c23d41428ea32ed78263bab7bdacd5c782a46862527`、`4ef351246e5dbe45d7123ca6560f2a36542a5fda62f571b3554e9d28d5e005ab`、`1040f67d1ae56c438d273be52e66a310f2c0e64de235fa85895a0a46647673e9`。补充回归运行 `node --test deploy/images/dsh/pdf-import/host.test.mjs`，16 项通过，含确认过期、目标消失、替换后超额 1 字节和同版本重试。
 
-受控运行产物 `BEN-05-06-B-20261214.tgz` 仅本线授权人员可读，SHA-256 `7b6b73e39c17d2968a8ed55b952f9f0ff62c11826547c0a62178d681e21ff052`。其中 base.log、fixed.log 为浏览器与卷盘点记录，ready.audit、routes 为运行身份与入口记录。在解包后的 proof 目录执行 `node verify.mjs` 可复核 14 份文件清单、摘要和用量。
+受控运行产物 `BEN-05-06-B-20261214.tgz` 仅本次测试授权人员可读，SHA-256 `7b6b73e39c17d2968a8ed55b952f9f0ff62c11826547c0a62178d681e21ff052`。其中 base.log、fixed.log 为浏览器与卷盘点记录，ready.audit、routes 为运行身份与入口记录。在解包后的 proof 目录执行 `node verify.mjs` 可复核 14 份文件清单、摘要和用量。
 
 验后按资源身份释放临时双集群、身份库、业务库、卷、网络、测试镜像和凭据。常驻两副本与两个 DSH 仍就绪，原两块 PVC 身份未变。
 
 ## 早期验证与复跑记录
 
-2026-12-11，Bento A 在独立 Docker Desktop 容器和回环 HTTPS 入口用 Chromium 158.0.8127.18 登录原生 DSH Web。DSH 版本为 `0.2.2-rc.5`，镜像运行环境为 Linux arm64、Node.js 24.19.0。浏览器与认证接口使用同一个 DSH 会话和同一 Workspace。测试使用空白绑定目录，DSH Home 独立于 Workspace。
+2026-12-11，测试人员在独立 Docker Desktop 容器和回环 HTTPS 入口用 Chromium 158.0.8127.18 登录原生 DSH Web。DSH 版本为 `0.2.2-rc.5`，镜像运行环境为 Linux arm64、Node.js 24.19.0。浏览器与认证接口使用同一个 DSH 会话和同一 Workspace。测试使用空白绑定目录，DSH Home 独立于 Workspace。
 
 ### 被测构建
 
@@ -65,17 +65,17 @@ A、B、C 的 SHA-256 依次为 `1e6f2afbb6b5ba77418a6c23d41428ea32ed78263bab7bd
 
 ### 复跑
 
-1. 使用本线空白 Workspace 和独立 DSH Home。由 Dockerfile 构建 DSH 镜像，设置容器自身的具体 IP 为 `BENTO_DSH_HOST`，将原生端口经独立 HTTPS 入口暴露给浏览器。记录镜像索引、清单、运行配置以及实际容器内扩展文件的 SHA-256。
+1. 使用本轮空白 Workspace 和独立 DSH Home。由 Dockerfile 构建 DSH 镜像，设置容器自身的具体 IP 为 `BENTO_DSH_HOST`，将原生端口经独立 HTTPS 入口暴露给浏览器。记录镜像索引、清单、运行配置以及实际容器内扩展文件的 SHA-256。
 2. 从容器内的 `/run/bento/launch-token` 读取本轮启动令牌，经 `BENTO_A02_DSH_URL` 注入原生 HTTPS 启动地址。自建测试证书经 `NODE_EXTRA_CA_CERTS` 和 `BENTO_A02_CHROMIUM_SPKI` 分别提供给 Node 和 Chromium，避免在证据中记录令牌。
 3. 执行 `node scripts/acceptance/ben-a02-limits.mjs <workspace-mount> <new-evidence.json> <playwright-module>`。浏览器在实际 DSH 页面向文件控件注入选中的 PDF，检查界面文本和网络响应。第二次选择使用相同字节和新的文件名，模拟本地改名后重新选择。脚本从独立挂载读回数据并比较请求前后的文件清单。可用 `BENTO_A02_CHROMIUM_PATH` 指定浏览器。省略 Playwright 模块时运行认证接口模式。两次运行各使用干净 Workspace。 [取证脚本](../../../scripts/acceptance/ben-a02-limits.mjs)
-4. 验证 HTTPS 单在途时，使用与目标调用一致的入口，并确认测试路由逐段转发请求体。脚本会停住首笔请求体并通过同一入口查询 `inFlight`，再提交第二笔。使用卷挂载复核拒绝前后目录、文件大小和摘要，并确认在途归零。 [受控主机 现场证据](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-隔离预跑与复跑)
+4. 验证 HTTPS 单在途时，使用与目标调用一致的入口，并确认测试路由逐段转发请求体。脚本会停住首笔请求体并通过同一入口查询 `inFlight`，再提交第二笔。使用卷挂载复核拒绝前后目录、文件大小和摘要，并确认在途归零。 [受控主机现场证据](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-隔离预跑与复跑)
 5. 执行 `node --test deploy/images/dsh/pdf-import/host.test.mjs` 和 `npm run check`。前者覆盖发布、重名保护、大小限额、在途状态与失败清理。 [扩展回归](../../../deploy/images/dsh/pdf-import/host.test.mjs)
 
 2026-12-09 的首次验证覆盖相同大小、容量、在途和重名限制。该次缺少可核对的扩展构建提交和镜像摘要。上面的新验证保留完整的构建和浏览器证据。目标 CSI、核准部署及生产配额配置仍待联合验收。
 
 ### 主干非默认档位复验
 
-2026-12-11，Bento C 在 `53c8c5b8ca40a28fcebd0796e093f380c82da62e` 上用独立 Docker 网络、空白绑定目录、独立 DSH Home 和回环 HTTPS 入口复验。测试值为单文件 **524288 字节**、Workspace **2097152 字节**、同时 **1 个**。运行原生 DSH `0.2.2-rc.5`、Linux arm64 Node.js `24.19.0`、Chromium `160.0.8195.19`、Playwright Core `1.61.1`。镜像 OCI 索引为 `sha256:64a8a852d303113eb71fc9b1212286ba11ed01846a8eb66e67afc56818c5b277`，arm64 清单为 `sha256:56463de45ddb31c287d7e56d6007cfbe5c3b54a529d170383b04ea5f14c4ae6d`。
+2026-12-11，测试人员在 `53c8c5b8ca40a28fcebd0796e093f380c82da62e` 上用独立 Docker 网络、空白绑定目录、独立 DSH Home 和回环 HTTPS 入口复验。测试值为单文件 **524288 字节**、Workspace **2097152 字节**、同时 **1 个**。运行原生 DSH `0.2.2-rc.5`、Linux arm64 Node.js `24.19.0`、Chromium `160.0.8195.19`、Playwright Core `1.61.1`。镜像 OCI 索引为 `sha256:64a8a852d303113eb71fc9b1212286ba11ed01846a8eb66e67afc56818c5b277`，arm64 清单为 `sha256:56463de45ddb31c287d7e56d6007cfbe5c3b54a529d170383b04ea5f14c4ae6d`。
 
 #### 配置与执行路径
 
@@ -105,18 +105,18 @@ npm run check
 
 ### 隔离 Kubernetes 非默认档位联验
 
-2026-12-11，C 线基于 `9256e9416fce5bbd3901b4715dad2a75e94680af` 在受控主机上通过此隔离子场景。实际 Server 以 `BENTO_CONFIG_FILE` 加载 YAML，使用生产 Kubernetes Provider 创建 Sandbox 和新的 DSH Pod。门户经签名 OIDC fixture 完成登录，浏览器点击「打开 Workspace」并兑换 Gateway 入口，再使用原生 DSH 导入控件。HTTPS 由 C 线回环 TLS 代理提供，Chromium 经 SSH 隧道访问。浏览器对隔离入口的测试证书启用例外。
+2026-12-11，基于 `9256e9416fce5bbd3901b4715dad2a75e94680af` 在受控主机上通过此隔离子场景。实际 Server 以 `BENTO_CONFIG_FILE` 加载 YAML，使用生产 Kubernetes Provider 创建 Sandbox 和新的 DSH Pod。门户经签名 OIDC fixture 完成登录，浏览器点击「打开 Workspace」并兑换 Gateway 入口，再使用原生 DSH 导入控件。HTTPS 由回环 TLS 代理提供，Chromium 经 SSH 隧道访问。浏览器对隔离入口的测试证书启用例外。
 
-| 组件          | 被测版本或镜像                                                                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Kubernetes    | `rancher/k3s:v1.34.1-k3s1`，linux/amd64，镜像 ID `sha256:7a78342ef2af99cb40e3339b22dbd04a43d1be4dac5939204313c1f1711e3d2e`                              |
-| Sandbox       | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10`                                                                                        |
-| Workspace CSI | `registry.k8s.io/sig-storage/hostpathplugin:v1.17.1`，registrar v2.13.0、attacher v4.8.0、provisioner v5.2.0，1 GiB RWOP PVC                            |
-| 数据库        | `postgres:17`，实际 PostgreSQL 17.11，镜像 ID `sha256:82903352d6faf8f8a318bc4353d1cb1db67d4a5ff968d2799b2718e2cb00afa2`                                 |
-| DSH           | `bento-l4-a02-dsh:9256e94`，DSH 0.2.2-rc.5，Node.js 24.19.0，linux/amd64 清单 `sha256:5d22260108bba9ac0edeea129e104bf90494f7a593dfdd76a00dff7a933edca4` |
-| 浏览器        | Chromium Headless Shell 160.0.8195.19，Playwright Core 1.61.1                                                                                           |
+| 组件          | 被测版本或镜像                                                                                                                                            |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kubernetes    | `rancher/k3s:v1.34.1-k3s1`，linux/amd64，镜像 ID `sha256:7a78342ef2af99cb40e3339b22dbd04a43d1be4dac5939204313c1f1711e3d2e`                                |
+| Sandbox       | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10`                                                                                          |
+| Workspace CSI | `registry.k8s.io/sig-storage/hostpathplugin:v1.17.1`，registrar v2.13.0、attacher v4.8.0、provisioner v5.2.0，1 GiB RWOP PVC                              |
+| 数据库        | `postgres:17`，实际 PostgreSQL 17.11，镜像 ID `sha256:82903352d6faf8f8a318bc4353d1cb1db67d4a5ff968d2799b2718e2cb00afa2`                                   |
+| DSH           | `bento-test-a02-dsh:9256e94`，DSH 0.2.2-rc.5，Node.js 24.19.0，linux/amd64 清单 `sha256:5d22260108bba9ac0edeea129e104bf90494f7a593dfdd76a00dff7a933edca4` |
+| 浏览器        | Chromium Headless Shell 160.0.8195.19，Playwright Core 1.61.1                                                                                             |
 
-C 线使用独立 Docker 网络、K3s 实例、PostgreSQL 和专用合成成员 `a02-member`。Provider 使用 `bento-provider` 身份申请资源。绑定观察器使用 `ben-a01-observer` 读取 Pod、PVC 和 PV，`pods/exec` 权限探测被拒。单独的 `a02-inventory` 身份在测试命名空间执行 Pod 环境和挂载文件盘点，Secret 列举权限探测被拒。三者的 kubeconfig 独立，浏览器只持门户和环境会话。盘点忽略 DSH Home，符合导入配额的计量边界，并检查有无暂存。
+使用独立 Docker 网络、K3s 实例、PostgreSQL 和专用合成成员 `a02-member`。Provider 使用 `bento-provider` 身份申请资源。绑定观察器使用 `ben-a01-observer` 读取 Pod、PVC 和 PV，`pods/exec` 权限探测被拒。单独的 `a02-inventory` 身份在测试命名空间执行 Pod 环境和挂载文件盘点，Secret 列举权限探测被拒。三者的 kubeconfig 独立，浏览器只持门户和环境会话。盘点忽略 DSH Home，符合导入配额的计量边界，并检查有无暂存。
 
 | 检查               | 实测结果                                                                                                                                                                                                               |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -131,9 +131,9 @@ C 线使用独立 Docker 网络、K3s 实例、PostgreSQL 和专用合成成员 
 #### 隔离联验复跑
 
 1. 创建专用 K3s 和 PostgreSQL，预载上述镜像。运行 Agent Sandbox 控制器及单节点 CSI HostPath，保留 registrar、attacher 和 provisioner。嵌套 K3s 中为 `/var/lib/kubelet/pods` 和 `/var/lib/kubelet/plugins` 分别提供 shared mount，并建立 `volumeBindingMode: Immediate` 的 HostPath StorageClass。使用[沙盒访问清单](../../../deploy/kubernetes/sandbox/access.yaml)和[绑定只读清单](../../../deploy/kubernetes/acceptance/binding-reader.yaml)。另在沙盒命名空间给盘点身份授权 `get pods` 和 `get/create pods/exec`。
-2. 从仓库的 [DSH Dockerfile](../../../deploy/images/dsh/Dockerfile) 构建同一源码版本的镜像。以[测试 YAML](../../../config/bento.test.example.yaml)为起点，设置监听 `127.0.0.1:18080`、门户 `https://portal.a02.test:18443`、环境域 `apps.a02.test`、签名测试 OIDC `http://127.0.0.1:18900`、OIDC Client ID `bento` 和合成成员 `a02-member`。设置 Provider kubeconfig、CSI StorageClass、DSH 镜像、`access_mode: ReadWriteOncePod`、`pdf_max_bytes: 524288` 和 `pdf_workspace_quota_bytes: 2097152`。每次复跑使用新的专用数据库，让门户真实分配新 Workspace。
-3. 用 `go -C apps/bento-server test -c -o <binary> ./internal/server` 为能直达 Pod IP 的 Linux 环境构建[入口夹具](../../../apps/bento-server/internal/server/workspace_file_limits_kubernetes_browser_test.go)。在该隔离网络中设置 `BENTO_A02_SERVE_FIXTURE=1`、`BENTO_CONFIG_FILE`、专用 PostgreSQL DSN 与测试 OIDC secret，运行 `<binary> -test.run '^TestServeA02PDFLimits$' -test.v -test.timeout=45m`。夹具启动生产 Server 入口，并监听 TLS 18443 和签名 OIDC 18900。仅把两端口转发至浏览器主机回环地址的同端口。
-4. 在浏览器主机创建 JSON 配置，填写 `portal` 为 `https://portal.a02.test:18443`，并设置 `kubeconfig`、`inventoryKubeconfig`、`context`、`namespace`。两个 kubeconfig 经联验专用 API 转发访问实际沙盒集群。需要时以 `BENTO_A02_CHROMIUM_PATH` 指定 Chromium 可执行文件。用不存在的证据文件路径运行下列命令。结束后清理该次运行的容器、网络、卷、转发和凭据。
+2. 从仓库的 [DSH Dockerfile](../../../deploy/images/dsh/Dockerfile) 构建同一源码版本的镜像。以[测试 YAML](../../../config/bento.test.example.yaml)为起点，设置监听 `127.0.0.1:<服务端口>`、门户 `https://portal.a02.test:<门户端口>`、环境域 `apps.a02.test`、签名测试 OIDC `http://127.0.0.1:<身份端口>`、OIDC Client ID `bento` 和合成成员 `a02-member`。设置 Provider kubeconfig、CSI StorageClass、DSH 镜像、`access_mode: ReadWriteOncePod`、`pdf_max_bytes: 524288` 和 `pdf_workspace_quota_bytes: 2097152`。每次复跑使用新的专用数据库，让门户真实分配新 Workspace。
+3. 用 `go -C apps/bento-server test -c -o <binary> ./internal/server` 为能直达 Pod IP 的 Linux 环境构建[入口夹具](../../../apps/bento-server/internal/server/workspace_file_limits_kubernetes_browser_test.go)。在该隔离网络中设置 `BENTO_A02_SERVE_FIXTURE=1`、`BENTO_CONFIG_FILE`、专用 PostgreSQL DSN 与测试 OIDC secret，运行 `<binary> -test.run '^TestServeA02PDFLimits$' -test.v -test.timeout=45m`。夹具启动生产 Server 入口，并从 Server 配置读取 TLS 和签名 OIDC 端口。三者使用不同的空闲高端口。仅把两端口转发至浏览器主机回环地址的同端口。
+4. 在浏览器主机创建 JSON 配置，填写与 Server 相同的 `portal` 和 `issuer` 完整地址，并设置 `kubeconfig`、`inventoryKubeconfig`、`context`、`namespace`。两个 kubeconfig 经联验专用 API 转发访问实际沙盒集群。需要时以 `BENTO_A02_CHROMIUM_PATH` 指定 Chromium 可执行文件。用不存在的证据文件路径运行下列命令。结束后清理该次运行的容器、网络、卷、转发和凭据。
 
 ```sh
 node scripts/acceptance/ben-a02-limits.mjs --kubernetes <observer-config.json> <new-evidence.json> <playwright-module>
@@ -145,7 +145,7 @@ npm run check
 
 ### BEN-A02 核准 MVP 限额
 
-2026-12-11 17:10（北京时间），Bento A 在受控主机的 `bento-l2-a02-c80e403` 双 K3s 上通过限额复跑。Server 为 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1`。Chromium `160.0.8195.19` 从 HTTPS 门户经 Keycloak `26.8.2` 登录专用配额账号，经实际 Gateway 进入原生 DSH `0.2.2-rc.5`。环境变量在 Server、Pod 定义和 DSH 容器中一致，单文件 262144 字节，Workspace 1048576 字节，同时 1 笔。Workspace 的 RWOP PVC 为 1 GiB。 [部署与生命周期](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-核准-mvp-验收)
+2026-12-11 17:10（北京时间），测试人员在受控主机的 `bento-test-a02-c80e403` 双 K3s 上通过限额复跑。Server 为 `c80e40301d4f1c04d3cf2b472a4a5f1bcf2a5ef1`。Chromium `160.0.8195.19` 从 HTTPS 门户经 Keycloak `26.8.2` 登录专用配额账号，经实际 Gateway 进入原生 DSH `0.2.2-rc.5`。环境变量在 Server、Pod 定义和 DSH 容器中一致，单文件 262144 字节，Workspace 1048576 字节，同时 1 笔。Workspace 的 RWOP PVC 为 1 GiB。 [部署与生命周期](BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md#ben-a02-核准-mvp-验收)
 
 | 检查             | 核对结果                                                                                                                                                                                                                                                                                                   |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -156,11 +156,11 @@ npm run check
 
 只读盘点 Pod 按实际 PV 的 CSI 卷句柄挂载同一 HostPath 目录。配额 Workspace 为 `3af23614-dc7b-42db-a562-9f5b548c0f15`，PVC UID `6a721e2f-f19c-4945-8eb0-a71fa4d5f78b`，PV UID `84cf95fd-0f95-493c-b0cd-01143213713c`，Pod UID `5e154253-9f7b-4149-b7cf-66fbcbbbe71d`。首轮浏览器完成边界上传，直接 POST 缺少环境 Origin 被 Gateway 拒绝。按已核对的名称与摘要清除该次写入的测试文件后，复跑先确认空白卷，在认证会话的直接 POST 中带上实际同源 Origin，再执行全套边界检查。
 
-本轮用 [限额脚本](../../../scripts/acceptance/ben-a02-limits.mjs) 的仓库外适配版，将 Kubernetes 登录接入本线 Keycloak 与实际 HTTPS 入口，从浏览器取得同一环境会话，并通过卷只读挂载取证。复跑入口为归档中的 `run-quota.sh`，结果为 `quota-20261211-171015.json`。生产入口、容量档位、覆盖确认、中断与安全重试继续按生产验收执行。
+本轮用 [限额脚本](../../../scripts/acceptance/ben-a02-limits.mjs) 的仓库外适配版，将 Kubernetes 登录接入本次测试 Keycloak 与实际 HTTPS 入口，从浏览器取得同一环境会话，并通过卷只读挂载取证。复跑入口为归档中的 `run-quota.sh`，结果为 `quota-20261211-171015.json`。生产入口、容量档位、覆盖确认、中断与安全重试继续按生产验收执行。
 
 ### 本机双 K3s 上传中断与安全重试
 
-2026-12-12，B 线在 Bento `9f684b3bc237789a915022e40901db8ddb9e5046` 的本机独立双 K3s 上通过传输中断与重试联验。Chromium 158.0.8127.108 通过回环 HTTPS 门户和 Keycloak 26.8.2 登录，经 NGINX 和实际 Bento Gateway 进入原生 DSH 0.2.2-rc.5（Node.js 24.19.0）。实际运行的 Server 镜像 ID 为 `sha256:ac60a3f399d1d9eb6b5bf1f61cedf6e1f0731b724cb3c70c97c2ebd71c2678cf`，DSH 镜像 ID 为 `sha256:190ed1fcfcded52895877dc01024d9cc9c30a247946e0b74bac0354b5b2a29ec`。
+2026-12-12，在 Bento `9f684b3bc237789a915022e40901db8ddb9e5046` 的本机独立双 K3s 上通过传输中断与重试联验。Chromium 158.0.8127.108 通过回环 HTTPS 门户和 Keycloak 26.8.2 登录，经 NGINX 和实际 Bento Gateway 进入原生 DSH 0.2.2-rc.5（Node.js 24.19.0）。实际运行的 Server 镜像 ID 为 `sha256:ac60a3f399d1d9eb6b5bf1f61cedf6e1f0731b724cb3c70c97c2ebd71c2678cf`，DSH 镜像 ID 为 `sha256:190ed1fcfcded52895877dc01024d9cc9c30a247946e0b74bac0354b5b2a29ec`。
 
 单文件上限为 262144 字节，Workspace 导入额度为 1048576 字节，同时允许 1 笔。测试使用保留旧 PDF 的独立 HostPath CSI 1.17.1、1 GiB RWOP 卷。Workspace ID 为 `7ad00f18-db67-4e27-bfe0-372fe49fb952`，Pod UID 为 `e833e237-0dbe-4496-8eb4-98d20b999d6f`，PVC UID 为 `8bf7d765-379b-4703-bba7-ec6b89b828dc`，PV UID 为 `e857ec53-0443-40f5-a2a9-25cdb7919f3f`。盘点通过实际写入 Pod 的挂载执行只读操作，逐项比对目录、文件大小、inode 和 SHA-256，按扩展的逻辑配额口径排除 DSH Home 并单独检查导入暂存。
 
@@ -171,8 +171,8 @@ npm run check
 | 核对与重试 | `inFlight` 恢复为 `false`。原生「核对 PDF 版本」对所选版本返回 404 并提示未找到。用「导入 PDF」重选同名同内容的文件，返回 201 并显示路径。卷上只新增一个 337 字节文件，用量恰达 1048576 字节。                                                                                                                                                       |
 | 再次核对   | 同名同内容再次导入返回 200，保存路径、inode、用量和摘要保持一致。同名异内容的版本核对返回 409 `version_mismatch`，原内容核对返回 200。旧 PDF 与新 PDF 的 SHA-256 均为 `64ba9509d8359fbe4f68bdf31fa46fc3ad9ff4e685de51f85e7313efdc7abfc2`（测试使用相同字节、不同文件名）。旧 PDF 的 inode 和大小贯穿测试保持一致。终态 `inFlight: false`，暂存为 0。 |
 
-本机证据保存在 B 线运行目录的 `evidence/ben-05-06-retry.json`，复跑脚本为同目录上一级的 `ben-05-06-retry.mjs`，复用仓库 [原生上传夹具](../../../scripts/acceptance/ben-a02-lifecycle.mjs)。首轮客户端因环境 URL 的默认 443 端口无法直达测试入口而失败。复跑保留环境 Host、Origin 和 SNI，将连接指向 B 线回环端口 18187。扩展单测 14 项通过，包含写入者终止和成功回执丢失的回归。后两项故障与覆盖确认仍需在核准目标入口、CSI 及配额档位上联合验证。生产环境也需复跑传输中断。本轮为主干实现的本机复验，仅补充证据。
+归档证据保存在运行目录的 `evidence/ben-05-06-retry.json`，复跑脚本为同目录上一级的 `ben-05-06-retry.mjs`，复用仓库 [原生上传夹具](../../../scripts/acceptance/ben-a02-lifecycle.mjs)。首轮客户端因环境 URL 的默认 443 端口无法直达测试入口而失败。复跑保留环境 Host、Origin 和 SNI，将连接指向回环端口 18187。扩展单测 14 项通过，包含写入者终止和成功回执丢失的回归。后两项故障与覆盖确认仍需在核准目标入口、CSI 及配额档位上联合验证。生产环境也需复跑传输中断。本轮为主干实现的本机复验，仅补充证据。
 
 ### 历史验收记录
 
-- **BEN-A02 小规模导入边界**。核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。 隔离 HTTPS 验证大小、重名改名和额度拒绝，受控主机 经原 HTTPS 入口复核暂停首笔时第二笔被拒，终态以文件盘点为准。核准目标的入口流式转发、CSI 与配额配置仍待验。
+- **BEN-A02 小规模导入边界**。核准配置下验证文件大小边界及超出 1 字节、空间不足、第二个在途导入和重名保护。隔离 HTTPS 验证大小、重名改名和额度拒绝，受控主机经原 HTTPS 入口复核暂停首笔时第二笔被拒，终态以文件盘点为准。核准目标的入口流式转发、CSI 与配额配置仍待验。

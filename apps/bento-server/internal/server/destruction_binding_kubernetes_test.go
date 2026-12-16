@@ -66,7 +66,7 @@ func TestDestructionBindingKubernetesHTTPS(t *testing.T) {
 	}
 	for _, stage := range []string{"before-admission", "after-pin"} {
 		t.Run(stage, func(t *testing.T) {
-			testDestructionKubernetesHTTPS(t, configPath, "bento-l3-ben1002", os.Getenv("BENTO_BEN1002_DATABASE_URL"), "ben1002", stage)
+			testDestructionKubernetesHTTPS(t, configPath, testfixture.Name(t, "ben1002"), os.Getenv("BENTO_BEN1002_DATABASE_URL"), "ben1002", stage)
 		})
 	}
 }
@@ -76,7 +76,7 @@ func TestDestructionWriteReleaseKubernetesHTTPS(t *testing.T) {
 	if kubeconfig == "" {
 		t.Skip("set BENTO_BEN1003_KUBECONFIG for the disposable BEN-10-03 stack")
 	}
-	testDestructionKubernetesHTTPS(t, kubeconfig, "bento-a-ben1003", os.Getenv("BENTO_BEN1003_DATABASE_URL"), "ben1003", "write-release")
+	testDestructionKubernetesHTTPS(t, kubeconfig, testfixture.Name(t, "ben1003"), os.Getenv("BENTO_BEN1003_DATABASE_URL"), "ben1003", "write-release")
 }
 
 func TestDestructionReconciliationKubernetesHTTPS(t *testing.T) {
@@ -84,7 +84,7 @@ func TestDestructionReconciliationKubernetesHTTPS(t *testing.T) {
 	if kubeconfig == "" {
 		t.Skip("set BENTO_BEN1004_KUBECONFIG for the disposable BEN-10-04 stack")
 	}
-	testDestructionKubernetesHTTPS(t, kubeconfig, "bento-c-ben1004", os.Getenv("BENTO_BEN1004_DATABASE_URL"), "ben1004", "reconciliation")
+	testDestructionKubernetesHTTPS(t, kubeconfig, testfixture.Name(t, "ben1004"), os.Getenv("BENTO_BEN1004_DATABASE_URL"), "ben1004", "reconciliation")
 }
 
 func TestDestructionRBDKubernetesHTTPS(t *testing.T) {
@@ -92,7 +92,7 @@ func TestDestructionRBDKubernetesHTTPS(t *testing.T) {
 	if kubeconfig == "" {
 		t.Skip("set BENTO_BEN1004_RBD_KUBECONFIG for the disposable RBD stack")
 	}
-	testDestructionKubernetesHTTPS(t, kubeconfig, "bento-b-ben1004-rbd", os.Getenv("BENTO_BEN1004_RBD_DATABASE_URL"), "ben1004", "rbd")
+	testDestructionKubernetesHTTPS(t, kubeconfig, testfixture.Name(t, "ben1004-rbd"), os.Getenv("BENTO_BEN1004_RBD_DATABASE_URL"), "ben1004", "rbd")
 }
 
 func testDestructionKubernetesHTTPS(t *testing.T, kubeconfig, node, dsn, fixture, stage string) {

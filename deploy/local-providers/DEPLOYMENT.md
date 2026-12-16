@@ -18,11 +18,11 @@ export BENTO_DSH_PORT=3000
 
 ## E2B Embed
 
-复用同机 Docker 中的 Embed。API 和应用代理分别监听回环端口 3000 和 3002。在 Worker C，`../e2b-workspace` 是归档的数据根目录。归档容器与桥接进程共用同一个宿主机数据目录。
+复用同机 Docker 中的 Embed。API 和应用代理分别监听回环端口 3000 和 3002。将 `DOCKER_CONTEXT` 设为核准的 Docker 上下文，`EMBED_ROOT` 设为仓库外的私有绝对路径，预先创建其 `data` 子目录。归档容器与桥接进程共用同一个宿主机数据目录。
 
 ```sh
-export BENTO_LOCAL_WORKSPACE_DATA="$(cd ../e2b-workspace/data && pwd)"
-docker --context desktop-linux compose -f deploy/local-providers/compose.yaml up -d
+export BENTO_LOCAL_WORKSPACE_DATA="${EMBED_ROOT:?}/data"
+docker --context "${DOCKER_CONTEXT:?}" compose -f deploy/local-providers/compose.yaml up -d
 export BENTO_E2B_WORKSPACE_DIR="$BENTO_LOCAL_WORKSPACE_DATA"
 export BENTO_SANDBOX_TEMPLATE=base
 ```
@@ -30,11 +30,11 @@ export BENTO_SANDBOX_TEMPLATE=base
 用已构建的本地 ARM64 DSH 镜像准备 DSH 运行时：
 
 ```sh
-docker --context desktop-linux run --rm --pull=never --network none --entrypoint tar "$BENTO_DSH_IMAGE" \
+docker --context "${DOCKER_CONTEXT:?}" run --rm --pull=never --network none --entrypoint tar "$BENTO_DSH_IMAGE" \
   -czf - -C / usr/local/bin/node usr/local/bin/dsh usr/local/lib/node_modules/@deepseek-ai/dsh opt/bento \
-  > ../e2b-workspace/runtime.tar.gz.part &&
-mv ../e2b-workspace/runtime.tar.gz.part ../e2b-workspace/runtime.tar.gz
-export BENTO_E2B_RUNTIME_ARCHIVE="$(cd ../e2b-workspace && pwd)/runtime.tar.gz"
+  > "${EMBED_ROOT:?}/runtime.tar.gz.part" &&
+mv "$EMBED_ROOT/runtime.tar.gz.part" "$EMBED_ROOT/runtime.tar.gz"
+export BENTO_E2B_RUNTIME_ARCHIVE="$EMBED_ROOT/runtime.tar.gz"
 ```
 
 `BENTO_E2B_SDK_MODULE` 指向本机已安装的 E2B SDK 2.67.1 模块绝对路径。`E2B_API_KEY` 由本地 Embed 安装生成，通过私有环境注入。启动：
@@ -47,14 +47,15 @@ node scripts/providers/e2b-embed.mjs
 
 ## OpenShell
 
-复用 Worker C 回环 Gateway 0.1.6。从本地 DSH 镜像构建 OpenShell 镜像：
+使用监听回环地址的 Gateway 0.1.6。按实际部署设置 `DOCKER_CONTEXT` 和 `GATEWAY_PORT`。从本地 DSH 镜像构建 OpenShell 镜像：
 
 ```sh
-docker --context desktop-linux build --pull=false --build-arg DSH_IMAGE="$BENTO_DSH_IMAGE" \
-  -f deploy/images/dsh-openshell/Dockerfile -t bento-c-dsh-openshell:ben08 scripts/deploy
+docker --context "${DOCKER_CONTEXT:?}" build --pull=false --build-arg DSH_IMAGE="$BENTO_DSH_IMAGE" \
+  -f deploy/images/dsh-openshell/Dockerfile -t bento-test-dsh-openshell:ben08 scripts/deploy
 export BENTO_SANDBOX_TEMPLATE=openshell-local-dsh
-export BENTO_OPENSHELL_ENDPOINT=http://127.0.0.1:18226
-export BENTO_OPENSHELL_IMAGE=bento-c-dsh-openshell:ben08
+export BENTO_OPENSHELL_ENDPOINT="http://127.0.0.1:${GATEWAY_PORT:?}"
+export BENTO_TEST_OPENSHELL_GATEWAY_PORT="$GATEWAY_PORT"
+export BENTO_OPENSHELL_IMAGE=bento-test-dsh-openshell:ben08
 export BENTO_OPENSHELL_POLICY="$PWD/deploy/images/dsh-openshell/policy.yaml"
 node scripts/providers/openshell.mjs
 ```
@@ -72,17 +73,17 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 
 两条命令均通过 DSH 0.2.2-rc.5 原生会话上传文本附件，核对回执和摘要。释放前与重开后分别创建新会话，以 `workspaceFiles/readBytes` 读取同一挂载卷内的 `/workspace/.dsh/attachments/v1/files` 样本，并单独核对原会话标题。此检查覆盖卷内附件持久化，不证明用户另存到卷根的文件已恢复。升级 DSH 时须核对附件布局。
 
-故障注入只切断该次测试桥接进程的转发。运行器结束后核对并清理本次探测的计算资源，保留日志和归档证据。结果用于 BEN-08 开发验证，BEN-P04 的正式准入独立判定。
+故障注入只切断该次测试桥接进程的转发。运行器结束后核对并清理本次探测的计算资源，清理成功后删除本轮临时目录。清理失败时保留绑定记录供核查。日志和归档证据应单独存放。结果用于 BEN-08 开发验证，BEN-P04 的正式准入独立判定。
 
 ### 专用 Embed 与撤权复验
 
-独立 VM 可把 API 和应用代理分别转发到本机回环的两个空闲端口。设置 `BENTO_LOCAL_EMBED_API_PORT`、`BENTO_LOCAL_EMBED_PROXY_PORT`，由测试环境私下注入 `BENTO_TEST_EMBED_KEY`，未注入时仍从 Lima 取开发凭据。可用 `BENTO_TEST_EMBED_TEMPLATE` 指定独立模板，默认 base。运行时包须匹配沙盒架构，生成完成并验证摘要后再运行。专用数据库、归档目录与浏览器配置同上。
+独立 VM 可把 API 和应用代理分别转发到本机回环的两个空闲端口。设置 `BENTO_LOCAL_EMBED_API_PORT`、`BENTO_LOCAL_EMBED_PROXY_PORT`，由测试环境私下注入 `BENTO_TEST_EMBED_KEY`，未注入时设置 `BENTO_TEST_EMBED_VM` 和 `BENTO_TEST_EMBED_WORKDIR`，从指定 Lima 实例的 Compose 项目读取开发凭据。可用 `BENTO_TEST_EMBED_TEMPLATE` 指定独立模板，默认 base。运行时包须匹配沙盒架构，生成完成并验证摘要后再运行。专用数据库、归档目录与浏览器配置同上。
 
 两端均可设置 `BENTO_TEST_PROVIDER_REVOKE=1`，在释放重开且读回原数据后，浏览器经两个独立 Bento Gateway handler 建立活动连接。运维成员调用退出接口，按回执生效时间核对两路断连不超过 30 秒、旧入口 401 和 WebSocket 重连失败。该轮会退出专用成员，只使用一次性测试库。
 
 ### OpenShell 独立切换
 
-每轮新建空私有目录作为 `BENTO_TEST_PROVIDER_CUTOVERS`，设置 `BENTO_TEST_PROVIDER_CUTOVER` 为 gateway 或 database，分别运行。等待目录中出现同名的 `.ready` 文件，表示浏览器已确认原生附件和会话。只在对应专用环境执行一次切换，核对实际接管者与旧端停止证据，完成后创建同名 `.done` 文件。测试在 120 秒内等待信号，再经门户重开入口，比对原绑定、标题和文件。保留独立的故障时间、接管状态和运行器输出，不能单凭信号计为切换成功。
+每轮新建空私有目录作为 `BENTO_TEST_PROVIDER_CUTOVERS`，设置 `BENTO_TEST_PROVIDER_CUTOVER` 为 gateway 或 database，分别运行。等待目录中出现同名的 `.ready` 文件，表示浏览器已确认原生附件和会话。只在对应专用环境执行一次切换，核对实际接管者与旧端停止证据，完成后将本轮 `.ready` 的完整 JSON 原样复制到同目录临时文件，再原子改名为同名 `.done` 文件。运行器核对 runId、target 和 workspaceId，成功后移除两份信号文件。空文件和旧回执均会失败。测试在 120 秒内等待信号，再经门户重开入口，比对原绑定、标题和文件。保留独立的故障时间、接管状态和运行器输出，不能单凭信号计为切换成功。
 
 ### 传输与解析器配置
 
@@ -94,7 +95,7 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 
 另设 `BENTO_TEST_TRANSFER_REOPEN=1` 时改在释放前上传并校验三档，重开后不再上传，直接从原路径读回并比对原摘要。该选项优先于 `BENTO_TEST_TRANSFER`。只用于专用空 Workspace。
 
-可同时将 `BENTO_TEST_WORKSPACE_FIXTURE` 指向本轮新建的私有空目录。出现 workspace.ready 后，在 60 秒内核对文件中的 Workspace UUID、测试成员、Provider 绑定和实例。以沙盒 Workspace 用户在卷根新建 `/workspace/ben-<UUID>.txt`，内容为该 UUID 的 ASCII 字节（无换行），不得覆盖已有文件。成功后在私有目录创建 workspace.done。浏览器在释放前和重开后用新会话分别核对路径、大小和 SHA-256。取证后按本轮绑定清理测试实例。
+可同时将 `BENTO_TEST_WORKSPACE_FIXTURE` 指向本轮新建的私有空目录。出现 workspace.ready 后，在 60 秒内核对 JSON 中的 workspaceId、测试成员、Provider 绑定和实例。以沙盒 Workspace 用户在卷根新建 `/workspace/ben-<UUID>.txt`，内容为该 UUID 的 ASCII 字节（无换行），不得覆盖已有文件。成功后按上述原子复制方式将本轮 workspace.ready 原样回传为 workspace.done。浏览器在释放前和重开后用新会话分别核对路径、大小和 SHA-256。取证后按本轮绑定清理测试实例。
 
 新建 Embed 沙盒的 DSH 启动脚本向 NODE_OPTIONS 追加 `--report-exclude-network`（已验证 Node 24.19.0）。首次文件锁识别 libc 时，Node 诊断报告跳过网络信息，避免同步反向解析阻塞事件循环。应用 DNS 重试、绑定复核和网关超时保持原配置。已有进程不变。回退须恢复旧脚本并使用新实例。历史短 DNS 选项已移除。Embed 压缩归档上限为 128 MiB，便于同时容纳三档样本和 DSH 数据。桥接在内存中处理归档，按并发数预留内存。销毁前检查沙盒归档长度、摘要和落盘副本，恢复时在解包前检查上传摘要。超限时保留实例且操作待确认，DSH 此时已停止，需保留原盘并单独处理。该限制不能作为生产容量承诺。
 

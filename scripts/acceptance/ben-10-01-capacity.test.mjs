@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { capacityProbe, verifyRelease } from './ben-10-01-b-capacity.mjs'
+import { capacityProbe, verifyRelease } from './ben-10-01-capacity.mjs'
 
 const before = { bytes: 16384, ranges: [{ start: 1, end: 4, physical: 80 }] }
 const trimmed = { bytes: 8192, ranges: [{ start: 1, end: 2, physical: 80 }] }
 
-test('B capacity probe requires the full disposable container ID', () => {
-    assert.throws(() => capacityProbe('bento-l3-acceptance-base-sandbox'))
+test('capacity probe requires the full disposable container ID', () => {
+    assert.throws(() => capacityProbe('unrelated-sandbox'))
 })
 
-test('B capacity release requires both target holes and matching host allocation', () => {
+test('capacity release requires both target holes and matching host allocation', () => {
     verifyRelease(before, trimmed, trimmed, [3, 4], 8192)
     const wrong = { ...trimmed, ranges: [{ start: 3, end: 4, physical: 82 }] }
     assert.throws(() => verifyRelease(before, wrong, wrong, [3, 4], 8192))

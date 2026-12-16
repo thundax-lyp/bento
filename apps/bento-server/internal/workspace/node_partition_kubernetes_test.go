@@ -20,6 +20,7 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/gateway"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 )
 
 func TestNodePartitionSingleWriterKubernetesHTTP(t *testing.T) {
@@ -27,11 +28,11 @@ func TestNodePartitionSingleWriterKubernetesHTTP(t *testing.T) {
 	if config == "" {
 		t.Skip("requires the dedicated BEN-05-04 K3s cluster")
 	}
-	const namespace = "bento-a-ben0504"
-	const node = namespace + "-writer"
-	const healthy = namespace + "-healthy"
-	const api = namespace + "-api"
-	const receipts = namespace + "-evidence"
+	namespace := testfixture.Name(t, "ben0504")
+	node := namespace + "-writer"
+	healthy := namespace + "-healthy"
+	api := namespace + "-api"
+	receipts := namespace + "-evidence"
 	const member = "partition-member"
 	const summaryPath = "/api/v1/workspaces/default"
 	const openPath = summaryPath + "/open"

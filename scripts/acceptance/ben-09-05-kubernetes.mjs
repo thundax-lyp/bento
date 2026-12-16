@@ -1,3 +1,4 @@
+import { fixtureName } from "./fixtures/name.mjs";
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,8 @@ const config = JSON.parse(readFileSync(configPath, 'utf8'));
 const namespace = 'bento-sandbox';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const id = (value, prefix = '') => value?.startsWith(prefix) && uuid.test(value.slice(prefix.length));
-assert(/^bento-l3-ben0905-[a-z0-9-]+$/.test(config.sandbox) && id(config.clusterUID));
+const prefix = fixtureName("ben0905") + "-";
+assert(config.sandbox.startsWith(prefix) && /^[a-z0-9-]+$/.test(config.sandbox.slice(prefix.length)) && id(config.clusterUID));
 const run = (program, arguments_, options) => execFileSync(program, arguments_, {
     encoding: 'utf8', timeout: 12_000, maxBuffer: 2 ** 20, ...options,
 });

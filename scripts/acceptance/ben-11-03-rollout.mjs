@@ -1,10 +1,11 @@
+import { fixtureName } from "./fixtures/name.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const prefix = "bento-c-ben1103";
+const prefix = fixtureName("ben1103");
 const namespace = "bento-platform";
 const previous = "2a56731";
 const candidate = "6433f83";

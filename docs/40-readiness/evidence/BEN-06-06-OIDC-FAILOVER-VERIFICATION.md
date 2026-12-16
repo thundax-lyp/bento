@@ -2,7 +2,7 @@
 
 ## 2026-12-16 核准隔离环境复验
 
-Worker A 判定 BEN-06-06 功能通过。按 MASTER 核准范围及 #199，在 `ebf14ac7e60b59cecba45292bd2b2e23e38034f4` 重跑下文命令。Go 用例 `c2dbc90` 相比 `721e2a7` 仅迁移包、配置类型与脚本路径，浏览器脚本仍为 `c036f48`。本次使用 macOS arm64、Go 1.25.3、Node 22.23.2、Playwright Core 1.61.1、Chromium 160.0.8195.19、专属 PostgreSQL 17.12（127.0.0.1 端口 56466，oidc_a，UTC）。三轮均实际执行，无跳过。
+测试人员判定 BEN-06-06 功能通过。按 MASTER 核准范围及 #199，在 `ebf14ac7e60b59cecba45292bd2b2e23e38034f4` 重跑下文命令。Go 用例 `c2dbc90` 相比 `721e2a7` 仅迁移包、配置类型与脚本路径，浏览器脚本仍为 `c036f48`。本次使用 macOS arm64、Go 1.25.3、Node 22.23.2、Playwright Core 1.61.1、Chromium 160.0.8195.19、专属 PostgreSQL 17.12（127.0.0.1 端口 56466，oidc_a，UTC）。三轮均实际执行，无跳过。
 
 | 轮次 | A 兑换时终止（UTC） | 显式切 B | B 重登确认 | 故障回调 / 存量查询 / 重登回调 / 未受邀回调 | 分配次数 |
 | ---- | ------------------- | -------- | ---------- | ------------------------------------------- | -------- |
@@ -14,7 +14,7 @@ Worker A 判定 BEN-06-06 功能通过。按 MASTER 核准范围及 #199，在 `
 
 每轮 A 兑换连接拒绝后提示重试，失败与未受邀上下文均无会话，查询和打开均 401。切 B 前原 cookie 不变，真实门户查询成功并为原 Workspace 签发票据（每轮在连接拒绝与切路由日志间有 `ticket_issued`）。同一失败上下文经 B 重登获新会话。逐轮比对完整绑定、准入和分配，仅 admitted 一条映射、两份会话和原绑定。未受邀 uninvited 无新增授权。环境导航被拦截，覆盖平台已有访问授权，未测 Gateway 兑换或 DSH 文件读回。
 
-原件 `~/.local/state/bento-a/evidence/BEN-06-06/20261216-ebf14ac/test`，SHA-256 `3cb520b753758b8fa76760a67ac60f630868bb90953ffc38035d6cb0c869f8ca`。夹具退出，专属库已停并移除。复跑沿用下文命令和实验步骤。
+原件 `${EVIDENCE_ROOT}/BEN-06-06/20261216-ebf14ac/test`，SHA-256 `3cb520b753758b8fa76760a67ac60f630868bb90953ffc38035d6cb0c869f8ca`。夹具退出，专属库已停并移除。复跑沿用下文命令和实验步骤。
 
 ## 历史候选（当时的判定）
 
@@ -22,7 +22,7 @@ Worker A 判定 BEN-06-06 功能通过。按 MASTER 核准范围及 #199，在 `
 
 ## 版本与验证条件
 
-- 仓库 `thundax-lyp/bento`，checkout `bento-a`，基线 `2a56731f2fb8115b3dcb260bdef25cc46aeb4516`。在该基线加本次测试改动的候选上执行。实测 Go 用例 blob 为 `721e2a713da1104af71f8aa76cefa41c6c25d990`，浏览器脚本 blob 为 `c036f481ded1e4c43442d76fc3829528525333bd`。本次没有发布测试二进制。
+- 仓库 `thundax-lyp/bento`，基线 `2a56731f2fb8115b3dcb260bdef25cc46aeb4516`。在该基线加本次测试改动的候选上执行。实测 Go 用例 blob 为 `721e2a713da1104af71f8aa76cefa41c6c25d990`，浏览器脚本 blob 为 `c036f481ded1e4c43442d76fc3829528525333bd`。本次没有发布测试二进制。
 - macOS arm64，Go 1.25.3、Node.js 22.23.2、Playwright Core 1.61.1、Chromium 149.0.7827.55；独占 PostgreSQL 17.11，连接时区 UTC。PostgreSQL 镜像摘要为 `postgres@sha256:b1699ff5efde205032ba6deda56e180f3570fffc2b9897c86bc08164f99838d1`。
 - Bento 使用真实 HTTPS 门户、回调及 Workspace 授权路由。门户使用测试证书。OIDC A 和 B 有不同进程及监听器。两者通过 loopback HTTP 测试路由暴露同一个 issuer，共用测试 RSA 签名密钥，各自保存授权码和 PKCE 状态。测试路由先固定 A，观察连接失败和存量会话后才显式切至 B。Provider 替身记录分配请求，环境域名为测试值。
 

@@ -2,11 +2,11 @@
 
 ## 2026-12-15 独立功能演练
 
-本轮用户核准 C 线独立双副本 K3s、真实 PostgreSQL、授权合成运营和专用接收端。按最终指示实等 [P05](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p05-生命周期重投冲突与不明确结果) 的 15 分钟。MASTER 确认本轮未接手满 16 分钟升级，两次投递各观察 30 秒。后两项是演练指标。生产值班渠道、人员响应及 P01 高可用专项另验。
+本轮用户核准独立双副本 K3s、真实 PostgreSQL、授权合成运营和专用接收端。按最终指示实等 [P05](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p05-生命周期重投冲突与不明确结果) 的 15 分钟。MASTER 确认本轮未接手满 16 分钟升级，两次投递各观察 30 秒。后两项是演练指标。生产值班渠道、人员响应及 P01 高可用专项另验。
 
 ### 版本与复跑
 
-- 受控运行 `bento-c-ben1104-1b53fdc`，原始记录仅限本线及获授权复核者。Go 1.25.3 从 `1b53fdc7cb430d10080d29566a6e1ebc54708d69` 构建 Linux amd64 Server 与节点观察器。两副本镜像 ID 均为 `sha256:5e338dafb190355f3eb255defeefd67b1f8bf4dc6091a0ac81dc5143b38f75f5`，运行二进制 SHA-256 均为 `0581894a68682d4907687ae38ad51be9462891ffdc9bafb8541f4e26d2443ae0`。平台和沙盒各一套 K3s v1.34.1+k3s1，共用 PostgreSQL 17.11，Keycloak 26.8.2，HostPath CSI，DSH 镜像 ID `sha256:b8ab22aee435e1f407966fc9b5fffad54679e8fd97829f2529e1ceb31b3ffb31`。单节点能复现绑定、写入权和回执，不能证明节点故障切换。
+- 受控运行 `bento-test-ben1104-1b53fdc`，原始记录仅限本次测试及获授权复核者。Go 1.25.3 从 `1b53fdc7cb430d10080d29566a6e1ebc54708d69` 构建 Linux amd64 Server 与节点观察器。两副本镜像 ID 均为 `sha256:5e338dafb190355f3eb255defeefd67b1f8bf4dc6091a0ac81dc5143b38f75f5`，运行二进制 SHA-256 均为 `0581894a68682d4907687ae38ad51be9462891ffdc9bafb8541f4e26d2443ae0`。平台和沙盒各一套 K3s v1.34.1+k3s1，共用 PostgreSQL 17.11，Keycloak 26.8.2，HostPath CSI，DSH 镜像 ID `sha256:b8ab22aee435e1f407966fc9b5fffad54679e8fd97829f2529e1ceb31b3ffb31`。单节点能复现绑定、写入权和回执，不能证明节点故障切换。
 - 按[时序](../../30-designs/TIMEOUT-AND-TIMING.md)设置 `BENTO_WORKSPACE_CONFIRMATION_REMINDER_AFTER=900s`。初始配置曾为 60s，业务操作前替换全部副本，在空库核验。见 `verify.log`、`verify2.log`、`verify3.log`。首批用 HostPath 持续观察器，销毁批使用同版本单次节点观察与实际 CSI 删除回执，关闭独立物理容量测量。
 - Chromium 经 HTTPS/OIDC 登录六个成员和两名运营。保留一名未分配成员，另五名经默认打开取得独立卷，写入各自标记并记 SHA-256，预先停止其中一名供重开。见 `markers.log`、`bindings.log`、`prepare.log`。只中断独立平台到沙盒管理 API 的路由，保持状态库、身份和门户可用。经[正式接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)提交首次打开、停止、释放、重开、成员退出。首批销毁缺少退出前置，409 未受理。第二批在正常连接下重新申请、确认、退出并受理销毁，约两秒后中断，保持不可达超过 15 分钟。以原持久受理时间起算，无推进时钟、回填时间或替换操作。
 - Bento 双副本写入唯一提醒。外部轮询器经第一运营会话读取 `GET /api/v1/ops/confirmation-cases`，将待处理记录 POST 到独立回环工单服务。按操作和阶段去重，首次 201、重投 200。刻意不接手，到 960s 投递升级，第二运营独立会话按 Workspace 查回相同未结操作再登记接手。接手由测试账号自动执行。Bento 原生提供持久提醒和查询，投递、升级与接手回执由演练工具提供。两批之间滚动切换时首个轮询进程因无有效响应退出，第二批重启并记录缺失响应。见 `watch.log`、`watch2.log`、`receipts.jsonl`。
@@ -14,7 +14,7 @@
 
 ### 环境与故障范围
 
-本机运行浏览器、轮询器和接收端。远端同一台共享 Linux 主机承载独立平台和沙盒集群，各一个节点。使用独立网络、数据库、身份域和测试卷，避免操作常驻集群的路由和数据。开测前主机可用内存约 18 GiB，磁盘可用约 8.6 TiB。未申请独占单机，未发压。
+本机运行浏览器、轮询器和接收端。远端同一台共享 Linux 主机承载独立平台和沙盒集群，各一个节点。使用独立网络、数据库、身份域和测试卷，避免操作常驻集群的路由和数据。未申请独占单机，未发压。
 
 | 断言                 | 环境与判据                                                                                                                                            |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -70,3 +70,14 @@
 - 运行 `npm run check`，并在同一隔离库执行 Workspace 与 Server 包测试。工作器以 PostgreSQL 时钟判断阈值，回归使用注入的观测时刻验证边界。
 - 结案只依据现有持久生命周期状态。销毁受理、执行以及删除判断沿用原实现。容量恢复与备份保留仍属独立验收。
 - 本次开发验证未覆盖生产通知渠道、投递／升级时限、运行故障接手和人员处置演练。入口链接见[生产 P05](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p05-生命周期重投冲突与不明确结果)。
+
+## 2026-12-16 绑定错配提醒
+
+基于 `4a3f2f6cff3fcf5b443879a9302eb70414eb1dbd` 的本次增量回归通过。双副本实际等待仅覆盖原六类操作。本轮将阈值设为 60 秒并推进测试时钟。分配后第 30 秒发生错配，第 89 秒无提醒，第 90 秒生成一条。重复观察不重置计时，恢复结案后再次错配会生成独立记录。另将状态时间回拨 16 分钟，验证通知、维护员回查与恢复结案。该结果不计入生产实际等待验证。
+
+使用独占空白 PostgreSQL 17.12 测试库，配置 `BENTO_WORKSPACE_TEST_DATABASE_URL` 和 `BENTO_AUTH_TEST_DATABASE_URL`，确认专项执行且无跳过。
+
+```sh
+go -C apps/bento-server test -race -count=1 -v -run '^(TestPendingConfirmationCases|TestCloseWorkspaceOperations)$' ./internal/workspace
+go -C apps/bento-server test -race -count=1 -v -run '^TestOperationsAlerts$' ./internal/server
+```

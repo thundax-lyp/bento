@@ -90,7 +90,7 @@ func (s Service) advanceClose(ctx context.Context, provider environment.StopProv
 		o, err := inspectCloseBinding(probe, s.Provider, target.Allocation)
 		cancel()
 		if err == nil && o.Instance == target.Instance && o.Version == target.BindingVersion && o.Volume == target.Volume {
-			result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET binding_mismatch_at = NULL
+			result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET binding_mismatch_at = NULL, mismatch_since = NULL
  WHERE workspace_id = $1 AND closing AND NOT released AND binding_mismatch_at = $2
  AND (member_id, allocation_key, template, instance, version, volume) = ($3, $4, $5, $6, $7, $8)`,
 				target.WorkspaceID, mismatchAt, target.MemberID, target.Key, target.Template,
@@ -169,7 +169,7 @@ func bindExitingAllocation(ctx context.Context, tx *sql.Tx, target environment.S
 	if err != nil {
 		return false, nil
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET volume = $1, instance = $2, version = $3, target = $4, binding_mismatch_at = NULL
+	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET volume = $1, instance = $2, version = $3, target = $4, binding_mismatch_at = NULL, mismatch_since = NULL
  WHERE workspace_id = $5 AND (member_id, allocation_key, template) = ($6, $7, $8)
  AND instance IS NULL AND closing AND NOT released`, o.Volume, o.Instance, o.Version, o.Target,
 		target.WorkspaceID, target.MemberID, target.Key, target.Template)

@@ -1,8 +1,0 @@
-[Unit]
-Description=Bento B dedicated exit backup and expiry reconciliation
-
-[Service]
-Type=oneshot
-WorkingDirectory=%h/bento-dev/bento-l3/acceptance-base-20261214/ben1001/backup
-UMask=0077
-ExecStart=/usr/local/bin/node standing-backup.mjs tick 180

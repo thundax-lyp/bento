@@ -4,7 +4,7 @@
 
 ## 2026-12-14 A04 正式验收
 
-**BEN-07-01 通过。** 用户经 MASTER 单项核准独占双 K3s 上的测试运营角色查询异常、授权退出、回读审计及本轮临时样本的处置分项。按[需求](../../10-requirements/BENTO-REQUIREMENTS.md)和[接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)，以状态页、原操作、实际资源与数据库记录一致为判据。缺回执时不能推定成功。此次重新实测，未沿用下方 C 线结果。
+**BEN-07-01 通过。** 用户经 MASTER 单项核准独占双 K3s 上的测试运营角色查询异常、授权退出、回读审计及本轮临时样本的处置分项。按[需求](../../10-requirements/BENTO-REQUIREMENTS.md)和[接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)，以状态页、原操作、实际资源与数据库记录一致为判据。缺回执时不能推定成功。此次重新实测，未沿用下方结果。
 
 ### 版本和复跑
 
@@ -27,7 +27,7 @@
 
 ## 历史范围与环境
 
-C 线从 `a87fc49c73aff436307495c55f812da49f93797f` 开始，任务分支为 `codex/ben-07-01-operations-evidence`。验收范围为 A04 的 BEN-07-01 开发阶段。使用独占 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 PostgreSQL 17.11，实际运行 Bento 服务路由、关停 Worker、Kubernetes Provider 和节点围栏观察器。Chromium 通过回环 HTTPS 与签名测试 OIDC 建立 Bento 会话。
+从 `a87fc49c73aff436307495c55f812da49f93797f` 开始，任务分支为 `codex/ben-07-01-operations-evidence`。验收范围为 A04 的 BEN-07-01 开发阶段。使用独占 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和 PostgreSQL 17.11，实际运行 Bento 服务路由、关停 Worker、Kubernetes Provider 和节点围栏观察器。Chromium 通过回环 HTTPS 与签名测试 OIDC 建立 Bento 会话。
 
 Provider 核对原写入进程和卷卸载后，Worker 在原关停事务写入释放确认时间。只读查询沿当前退出关联定位对应关停，并校验成员、分配键、模板、原实例、版本及卷。已有成功关停记录缺该时间时返回空值。已撤权成员的会话不能查阅运营结果。
 
@@ -93,4 +93,4 @@ BEN-07-01 脚本由 `dispositionAudit` 显式启用。原 `runOperationsExit` �
 
 2026-12-10，运营查询门户接入正常退出。隔离 Chromium 通过实际 HTTPS、签名测试 OIDC 和 PostgreSQL 17 核对 Workspace 与归属成员、输入原因、取消及确认退出。普通成员无门户入口，直接访问页面或退出 API 返回 `403`；运营会话的跨站提交返回 `403`。查询失败可重新查询，提交已持久化但返回 `503` 时以原原因和幂等键重试，取得受理回执后回读同一操作。回读失败可单独重试，数据库审计核对原操作 ID、操作者、成员和原因。[浏览器验收入口](../../../apps/bento-server/internal/server/exit_browser_test.go)
 
-2026-12-11，BEN-07-01 在 C 线独占 HTTPS、签名测试 OIDC、PostgreSQL、K3s 和 HostPath CSI 上完成联验。运营从页面提交授权退出，按原 ID 回读。节点确认原 Pod 停止且原卷卸载后，页面与 HTTP 查询展示后端确认时间和保留结果，审计关联操作者、成员、原关停及原资源。确认前的时间为空。A04 核准目标拓扑、运营角色、在线删除及 CSI 回收、容量和备份留待验收。
+2026-12-11，BEN-07-01 在独占 HTTPS、签名测试 OIDC、PostgreSQL、K3s 和 HostPath CSI 上完成联验。运营从页面提交授权退出，按原 ID 回读。节点确认原 Pod 停止且原卷卸载后，页面与 HTTP 查询展示后端确认时间和保留结果，审计关联操作者、成员、原关停及原资源。确认前的时间为空。A04 核准目标拓扑、运营角色、在线删除及 CSI 回收、容量和备份留待验收。
