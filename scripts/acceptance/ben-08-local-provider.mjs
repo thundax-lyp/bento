@@ -75,16 +75,16 @@ try {
         assert.equal(response.status, 200);
         return JSON.parse(response.body);
     };
-    const post = (page, url) =>
+    const post = (page, url, headers = {}) =>
         page.evaluate(
-            async ({ url, key }) => {
+            async ({ url, key, headers }) => {
                 const response = await fetch(url, {
                     method: "POST",
-                    headers: { "Idempotency-Key": key },
+                    headers: { "Idempotency-Key": key, ...headers },
                 });
                 return { status: response.status, body: await response.text() };
             },
-            { url, key: randomUUID() },
+            { url, key: randomUUID(), headers },
         );
     async function openWorkspace(page = alice) {
         const entry = page.waitForResponse(
@@ -265,12 +265,36 @@ try {
         /不支持停止/,
     );
     const endpoint = portal + "/api/v1/workspaces/" + before.workspaceId;
-    const refused = await post(alice, endpoint + "/stop");
-    assert.equal(refused.status, 409);
+    assert.deepEqual(before.closeCapabilities, { stop: false, release: true });
+    assert.equal(await alice.locator("#release").isEnabled(), true);
+    const limits = await alice.locator("#close-limits").innerText();
+    assert.match(limits, /不支持停止、挂起、原进程恢复/);
     assert.equal(
-        JSON.parse(refused.body).code,
-        "provider_operation_unsupported",
+        await alice.getByRole("button", { name: /停止|挂起|恢复/ }).count(),
+        0,
     );
+    console.log(limits, before.closeCapabilities);
+    for (const action of ["stop", "suspend", "pause", "resume", "restore"]) {
+        const refused = await post(alice, endpoint + "/" + action, {
+            "X-Bento-Test": "unsupported",
+        });
+        console.log(action, refused.status);
+        assert.equal(refused.status, action === "stop" ? 409 : 404);
+        if (action === "stop") {
+            assert.equal(
+                JSON.parse(refused.body).code,
+                "provider_operation_unsupported",
+            );
+        }
+        assert.deepEqual(await summary(), before);
+        const access = await get(alice, origin + "/");
+        assert.equal(access.status, 200);
+        console.log(
+            action,
+            "summary unchanged, original access",
+            access.status,
+        );
+    }
     assert.equal((await post(bob, endpoint + "/release")).status, 404);
     assert.equal((await get(bob, origin + "/")).status, 401);
     assert.deepEqual(await summary(), before);

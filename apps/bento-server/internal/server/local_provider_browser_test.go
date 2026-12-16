@@ -20,15 +20,27 @@ import (
 
 type localProviderWithLostRelease struct {
 	environment.LocalBridge
-	lost atomic.Bool
+	lost      atomic.Bool
+	mutations atomic.Int64
 }
 
 func (p *localProviderWithLostRelease) Stop(ctx context.Context, target environment.StopTarget) (environment.StopState, error) {
+	p.mutations.Add(1)
 	state, err := p.LocalBridge.Stop(ctx, target)
 	if err == nil && state == environment.StopReleased && p.lost.CompareAndSwap(false, true) {
 		return environment.StopPending, environment.ErrBackendUnavailable
 	}
 	return state, err
+}
+
+func (p *localProviderWithLostRelease) Ensure(ctx context.Context, a environment.Allocation) error {
+	p.mutations.Add(1)
+	return p.LocalBridge.Ensure(ctx, a)
+}
+
+func (p *localProviderWithLostRelease) Reopen(ctx context.Context, target environment.ReopenTarget) (environment.Observation, error) {
+	p.mutations.Add(1)
+	return p.LocalBridge.Reopen(ctx, target)
 }
 
 func TestLocalProviderPortalReleaseReopen(t *testing.T) {
@@ -135,6 +147,30 @@ func TestLocalProviderPortalReleaseReopen(t *testing.T) {
 			}
 		}()
 	}
+	next := portal.Config.Handler
+	snapshot := func() string {
+		var row string
+		err := db.QueryRowContext(ctx, `SELECT json_build_array(member_id,workspace_id,allocation_key,instance,volume,version,closing,released,
+ (SELECT count(*) FROM workspace_close_operation),
+ (SELECT count(*) FROM workspace_reopen_operation))::text FROM default_workspace WHERE member_id='local-provider-alice'`).Scan(&row)
+		if err != nil {
+			t.Error(err)
+		}
+		return row
+	}
+	portal.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Bento-Test") != "unsupported" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		before, calls := snapshot(), provider.mutations.Load()
+		next.ServeHTTP(w, r)
+		after, delta := snapshot(), provider.mutations.Load()-calls
+		t.Logf("path=%s before=%s after=%s provider_mutations=%d", r.URL.Path, before, after, delta)
+		if before != after || delta != 0 {
+			t.Error("unsupported request changed workspace or called mutating provider method")
+		}
+	})
 	portal.StartTLS()
 
 	cmd := exec.CommandContext(ctx, "node", "../../../../scripts/acceptance/ben-08-local-provider.mjs",
