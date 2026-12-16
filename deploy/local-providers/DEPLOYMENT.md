@@ -51,7 +51,7 @@ node scripts/providers/e2b-embed.mjs
 
 ```sh
 docker --context desktop-linux build --pull=false --build-arg DSH_IMAGE="$BENTO_DSH_IMAGE" \
-  -t bento-c-dsh-openshell:ben08 deploy/images/dsh-openshell
+  -f deploy/images/dsh-openshell/Dockerfile -t bento-c-dsh-openshell:ben08 scripts/deploy
 export BENTO_SANDBOX_TEMPLATE=openshell-local-dsh
 export BENTO_OPENSHELL_ENDPOINT=http://127.0.0.1:18226
 export BENTO_OPENSHELL_IMAGE=bento-c-dsh-openshell:ben08
@@ -100,7 +100,7 @@ OpenShell 派生镜像仅为固定摘要的 DSH 0.2.2-rc.5 附件库调整目录
 
 ```sh
 docker run --rm -i --network none --entrypoint node "$BENTO_OPENSHELL_IMAGE" \
-  --input-type=module < deploy/images/dsh-openshell/attachment-boundary.test.mjs
+  --input-type=module < scripts/checks/attachment-boundary.test.mjs
 ```
 
 完整用例与未覆盖范围见[原生附件复验](../../docs/40-readiness/evidence/BEN-08-01-NATIVE-ATTACHMENT.md)。
