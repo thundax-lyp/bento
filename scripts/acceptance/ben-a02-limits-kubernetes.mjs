@@ -15,7 +15,15 @@ const observer = fileURLToPath(
 
 export async function kubernetesLimitsConfig(path) {
     const config = JSON.parse(await readFile(path, "utf8"));
-    assert.equal(config.portal, "https://portal.a02.test:18443");
+    const portal = new URL(config.portal);
+    const issuer = new URL(config.issuer);
+    assert(
+        Number(portal.port) > 0 &&
+            Number(issuer.port) > 0 &&
+            portal.port !== issuer.port,
+    );
+    assert.equal(config.portal, "https://portal.a02.test:" + portal.port);
+    assert.equal(config.issuer, "http://127.0.0.1:" + issuer.port);
     assert(
         config.inventoryKubeconfig &&
             config.inventoryKubeconfig !== config.kubeconfig,
@@ -46,13 +54,13 @@ export async function kubernetesLimitsConfig(path) {
     const proxy = createServer();
     proxy.on("connect", (request, client, head) => {
         if (
-            request.url !== "portal.a02.test:18443" &&
+            request.url !== portal.host &&
             !/^[a-z0-9-]+\.apps\.a02\.test:443$/.test(request.url)
         ) {
             client.destroy();
             return;
         }
-        const target = connect(18443, "127.0.0.1", () => {
+        const target = connect(Number(portal.port), "127.0.0.1", () => {
             client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
             if (head.length) target.write(head);
             client.pipe(target).pipe(client);
@@ -76,14 +84,12 @@ export async function kubernetesLimitsConfig(path) {
                 {
                     name: "test_subject",
                     value: "a02-member",
-                    url: "http://127.0.0.1:18900",
+                    url: issuer.origin,
                 },
             ]);
             const oidc = page.waitForResponse(
                 (response) =>
-                    response
-                        .url()
-                        .startsWith("http://127.0.0.1:18900/authorize?") &&
+                    response.url().startsWith(issuer.origin + "/authorize?") &&
                     response.status() === 303,
             );
             await Promise.all([oidc, page.goto(config.portal)]);
