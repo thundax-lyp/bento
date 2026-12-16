@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { captureCommitted, freezeExternalRecord, hasExternalInventoryAnchor, initializeLedger, readAuthenticated,
     promoteRecoveryPoint, reconcileTransactions, verifyExternalRecord } from './external-record.mjs';
-import { recoveryDockerContext, recoveryFixture } from './fixtures.mjs';
+import { recoveryDockerContext } from './fixtures.mjs';
 
 const run = 'bento-recovery-' + randomUUID().slice(0, 8);
 const sourceHost = run + '-source';
 const ledgerHost = run + '-ledger';
 const targetHost = run + '-target';
-const context = recoveryDockerContext(recoveryFixture(process.env.BENTO_RECOVERY_FIXTURE ?? 'b-loss'));
+const context = recoveryDockerContext();
 const directory = mkdtempSync(join(tmpdir(), run));
 const docker = (args, input) => execFileSync('docker', ['--context', context, ...args],
     { input, encoding: 'utf8', timeout: 30_000, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
@@ -26,11 +26,15 @@ const key = randomBytes(32);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const pause = () => new Promise(resolve => setTimeout(resolve, 250));
 
+const containers = new Set();
+let network;
+const errors = [];
 try {
-    docker(['network', 'create', '--internal', run]);
+    network = docker(['network', 'create', '--internal', run]);
     for (const host of [sourceHost, ledgerHost, targetHost]) {
-        docker(['run', '-d', '--pull', 'never', '--name', host, '--network', run, '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
+        const id = docker(['run', '-d', '--pull', 'never', '--name', host, '--network', run, '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
             '-e', 'PGSERVICEFILE=/tmp/recovery-pg-service.conf', 'postgres:17']);
+        containers.add(id);
         for (let attempt = 0; ; attempt++) {
             try {
                 docker(['exec', host, 'pg_isready', '-h', '127.0.0.1']);
@@ -219,14 +223,20 @@ try {
     console.log('Reconciled transaction rollback, reused its position, promoted two recovery points and retried a lost promotion response.');
     console.log('Rejected unarmed stream, unconfirmed commit, rollback ambiguity, frozen admission, gap, wrong manifest and invalid signature.');
 } catch (error) {
-    if (error.stderr) console.error(error.stderr);
-    throw error;
+    errors.push(error);
 } finally {
-    for (const host of [sourceHost, ledgerHost, targetHost]) {
-        try { docker(['rm', '-fv', host]); } catch (error) {
-            if (!String(error.stderr).includes('No such container')) throw error;
-        }
+    function cleanup(action) {
+        try { action(); } catch (error) { errors.push(error); }
     }
-    docker(['network', 'rm', run]);
-    rmSync(directory, { recursive: true, force: true });
+    for (const id of containers) {
+        cleanup(() => {
+            try { docker(['rm', '-fv', id]); } catch (error) {
+                if (!String(error.stderr).includes('No such container')) throw error;
+            }
+        });
+    }
+    if (network) cleanup(() => docker(['network', 'rm', network]));
+    cleanup(() => rmSync(directory, { recursive: true, force: true }));
 }
+if (errors.length === 1) throw errors[0];
+if (errors.length) throw new AggregateError(errors, 'Recovery smoke test or cleanup failed');

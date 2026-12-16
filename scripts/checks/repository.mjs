@@ -28,6 +28,7 @@ if (!process.argv.includes("--go-only")) {
         "--test",
         "deploy/images/dsh/capacity.test.mjs",
         "scripts/recovery/retention.test.mjs",
+        "scripts/recovery/external-record-smoke.test.mjs",
         "scripts/acceptance/fixtures/provider-signal.test.mjs",
         "scripts/acceptance/ben-10-01-capacity.test.mjs",
         "scripts/acceptance/gateway-audit.test.mjs",
