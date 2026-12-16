@@ -2,7 +2,7 @@
 
 ## 2026-12-15 双机写入权回收与原卷恢复
 
-**BEN-10-03 单行通过。** 用户核准功能、独立故障及销毁演练，指定写入权回收须跨机器或节点。MASTER 登记双机窗口，A 停压、C 停止。单节点结果用于拒绝后的原卷可用性等功能判定。跨机回收以此节双机记录为准。生产 BEN-P03 另验，仍受阻。
+**BEN-10-03 单行通过。** 用户核准功能、独立故障及销毁演练，指定写入权回收须跨机器或节点。MASTER 登记双机窗口，暂停并行负载。单节点结果用于拒绝后的原卷可用性等功能判定。跨机回收以此节双机记录为准。生产 BEN-P03 另验，仍受阻。
 
 ### 断言与实测
 
@@ -16,9 +16,9 @@
 
 ### 部署与复跑差异
 
-- 复用 B 线补验节点，kube-system UID 为 `ad5ef724-37b4-4658-89b5-d4517acb7212`，节点 UID 为 `f318e986-f1d7-4bf9-9b1a-a948f864bf76`。按下节配置从 e1c3801 建立新环境，单节点补验在此运行。随后停止该平台、身份、入口和数据库容器。保留专属 K3s、控制器、真实 HostPath CSI、节点侧观察器和 DSH。先前两份保留卷只用于区分样本。
-- 双机平台运行在本机 Docker，8 CPU、7.75 GiB，磁盘可用 251 GiB。以 `fc1ce23002d59cd7537b9e48352ad932ee421e86` 将下节构建命令的 GOARCH 改为 arm64。与 e1c3801 仅文档不同。两个应用副本共享新 PostgreSQL 17 和 Keycloak 26.8.2，专属 TLS 代理按测试请求选择副本，代理日志记录实际路由。浏览器在 server-007 运行，固定新证书公钥，经回环隧道访问本机门户。独立通道连接远端 K3s API 及指定 DSH Pod。仅本轮 Provider 和删除身份供应用使用。两端各自保留时间戳，三次往返采样所见时差绝对值小于 0.2 秒，回收与删除间隔超过 8 秒。
-- server-007 有 64 CPU、62 GiB，双机前可用内存 15 GiB，磁盘可用 8.5 TiB。本轮 K3s 上限 5 GiB。两端仅运行功能请求，未发压。按下节步骤对新样本单独演练，暂停专用控制器，待锁定、审计与对照读回后恢复 1/1。用本机数据库原关闭记录在远端执行单次回收观察，用原持久目标和远端 Sandbox 时间发布删除回执。按 UID 清理本轮环境，远端、本机分别于北京时间 15:57:48、15:57:49 释放。
+- 复用补验节点，kube-system UID 为 `ad5ef724-37b4-4658-89b5-d4517acb7212`，节点 UID 为 `f318e986-f1d7-4bf9-9b1a-a948f864bf76`。按下节配置从 e1c3801 建立新环境，单节点补验在此运行。随后停止该平台、身份、入口和数据库容器。保留专属 K3s、控制器、真实 HostPath CSI、节点侧观察器和 DSH。先前两份保留卷只用于区分样本。
+- 双机部署的平台侧使用独立 Docker 环境。以 `fc1ce23002d59cd7537b9e48352ad932ee421e86` 将下节构建命令的 GOARCH 改为 arm64。与 e1c3801 仅文档不同。两个应用副本共享新 PostgreSQL 17 和 Keycloak 26.8.2，专属 TLS 代理按测试请求选择副本，代理日志记录实际路由。浏览器在测试主机运行，固定新证书公钥，经回环隧道访问本机门户。独立通道连接远端 K3s API 及指定 DSH Pod。仅本轮 Provider 和删除身份供应用使用。两端各自保留时间戳，三次往返采样所见时差绝对值小于 0.2 秒，回收与删除间隔超过 8 秒。
+- 本轮 K3s 上限 5 GiB。两端仅运行功能请求，未发压。按下节步骤对新样本单独演练，暂停专用控制器，待锁定、审计与对照读回后恢复 1/1。用本机数据库原关闭记录在远端执行单次回收观察，用原持久目标和远端 Sandbox 时间发布删除回执。按 UID 清理本轮环境，远端、本机分别于北京时间 15:57:48、15:57:49 释放。
 - 覆盖平台与旧写入端分离、独立控制器停止及回执未确认。两副本同宿主，存储在单个沙盒节点。未验证物理节点失联、跨节点卷接管、自然人审批、生产存储池或负载。虚拟运营人员分别为 linlan 与 zhouheng。
 
 ### 补验脱敏记录
@@ -226,7 +226,7 @@ pvc-a9609ce4-e9a7-4a03-81fb-c1b25b96c8a7   1Gi        RWOP           Delete     
 pvc-b05c88e6-a5f4-4397-a23f-47b2ff745734   1Gi        RWOP           Delete           Bound
 NAME                       READY   UP-TO-DATE   AVAILABLE   AGE
 agent-sandbox-controller   1/1     1            1           9m22s
-bento-l3-ben1003-r3 12.66% 1.884GiB / 5GiB
+bento-test-ben1003-r3 12.66% 1.884GiB / 5GiB
 ```
 
 #### 本机路由、数据库、构建与资源
@@ -255,26 +255,26 @@ c34aae59-857f-49b2-b425-adac34528dd0|3d093dbf-f376-4d9a-9e50-4dec7b92afdf|2026-1
 	build	vcs.time=2026-12-15T07:39:53Z
 	build	vcs.modified=false
 499115e4d13b5446445c58c5dd4bbb4ab32b823f8c5c700c7cc1f41f210885b4  bento-server
-/bento-l3-ben1003-dual-app1 sha256:92f3a2fdcd95f8d7a0accb1f1643766ff0b44e3379d86fc55f1e7d047fb29b71
-/bento-l3-ben1003-dual-app2 sha256:92f3a2fdcd95f8d7a0accb1f1643766ff0b44e3379d86fc55f1e7d047fb29b71
-/bento-l3-ben1003-dual-id sha256:ef020e5d1534b994c19262a85bcf1d507eb217c1d0258e9246109ab010031914
-/bento-l3-ben1003-dual-db sha256:b1699ff5efde205032ba6deda56e180f3570fffc2b9897c86bc08164f99838d1
-/bento-l3-ben1003-dual-web sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
-bento-l3-ben1003-dual-pod 0.00% 13.16MiB / 7.748GiB
-bento-l3-ben1003-dual-app2 0.91% 15.32MiB / 7.748GiB
-bento-l3-ben1003-dual-app1 1.02% 14.87MiB / 7.748GiB
-bento-l3-ben1003-dual-web 0.00% 117.8MiB / 7.748GiB
-bento-l3-ben1003-dual-id 0.47% 989.9MiB / 2GiB
-bento-l3-ben1003-dual-db 84.29% 235.8MiB / 7.748GiB
+/bento-test-ben1003-dual-app1 sha256:92f3a2fdcd95f8d7a0accb1f1643766ff0b44e3379d86fc55f1e7d047fb29b71
+/bento-test-ben1003-dual-app2 sha256:92f3a2fdcd95f8d7a0accb1f1643766ff0b44e3379d86fc55f1e7d047fb29b71
+/bento-test-ben1003-dual-id sha256:ef020e5d1534b994c19262a85bcf1d507eb217c1d0258e9246109ab010031914
+/bento-test-ben1003-dual-db sha256:b1699ff5efde205032ba6deda56e180f3570fffc2b9897c86bc08164f99838d1
+/bento-test-ben1003-dual-web sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+bento-test-ben1003-dual-pod 0.00% 13.16MiB / 7.748GiB
+bento-test-ben1003-dual-app2 0.91% 15.32MiB / 7.748GiB
+bento-test-ben1003-dual-app1 1.02% 14.87MiB / 7.748GiB
+bento-test-ben1003-dual-web 0.00% 117.8MiB / 7.748GiB
+bento-test-ben1003-dual-id 0.47% 989.9MiB / 2GiB
+bento-test-ben1003-dual-db 84.29% 235.8MiB / 7.748GiB
 ```
 
-## B 线独立故障与销毁演练
+## 独立故障与销毁演练
 
-2026-12-15，用户核准 BEN-10-03 功能验收和独立故障、销毁演练。B 线使用独占 K3s、真实 HostPath CSI、Keycloak HTTPS、两名虚拟运营人员及新建合成卷。**本轮功能通过，生产 P03 仍受阻。** 平台负责人需核准物理故障域，运营负责人需提供自然人审批，存储负责人需核准目标池并验证旧写入端隔离及回收。独立控制器暂停只能证明原写入端尚存时的保护。单节点 CRI 停止与 CSI 卸载不能证明跨节点分区时的隔离，虚拟账号仅证明角色分离。
+2026-12-15，用户核准 BEN-10-03 功能验收和独立故障、销毁演练。使用独占 K3s、真实 HostPath CSI、Keycloak HTTPS、两名虚拟运营人员及新建合成卷。**本轮功能通过，生产 P03 仍受阻。** 平台负责人需核准物理故障域，运营负责人需提供自然人审批，存储负责人需核准目标池并验证旧写入端隔离及回收。独立控制器暂停只能证明原写入端尚存时的保护。单节点 CRI 停止与 CSI 卸载不能证明跨节点分区时的隔离，虚拟账号仅证明角色分离。
 
 ### 运行与复跑
 
-1. 从干净的 `e1c38010468f63ea45cfb51e485ccc5539971a84` 执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -trimpath -o bento-server .`，本地与远端二进制 SHA-256 均为 `de5fdacd5d958cb8f79f3ccede905a81f8eac83fbfab9dea4b45c63f76eb5124`。同版构建 hostpath-fence 和 hostpath-destruction。沿用 [B 线启动与复跑](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#b-线启动与复跑)，独立 K3s v1.34.1+k3s1 的 kube-system UID 为 `ec783fa6-0d57-45b8-b539-d6a48e73e72c`。a02-hostpath 使用 Immediate、Delete、1 GiB RWOP。PostgreSQL 17 就绪，Keycloak 26.8.2 新 realm 五账号登录成功，控制器 1/1、CSI 4/4。应用独立网络路由指向该节点，Chrome 固定本轮 HTTPS 证书公钥。开启双运营，确认有效期 15 分钟。
+1. 从干净的 `e1c38010468f63ea45cfb51e485ccc5539971a84` 执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -trimpath -o bento-server .`，本地与远端二进制 SHA-256 均为 `de5fdacd5d958cb8f79f3ccede905a81f8eac83fbfab9dea4b45c63f76eb5124`。同版构建 hostpath-fence 和 hostpath-destruction。沿用 [启动与复跑](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#启动与复跑)，独立 K3s v1.34.1+k3s1 的 kube-system UID 为 `ec783fa6-0d57-45b8-b539-d6a48e73e72c`。a02-hostpath 使用 Immediate、Delete、1 GiB RWOP。PostgreSQL 17 就绪，Keycloak 26.8.2 新 realm 五账号登录成功，控制器 1/1、CSI 4/4。应用独立网络路由指向该节点，Chrome 固定本轮 HTTPS 证书公钥。开启双运营，确认有效期 15 分钟。
 2. 成员开通并申请销毁，越权确认与执行均应返回 403。核对无新增操作、Workspace ready、原生 DSH 保存 PDF 返回 201。linlan 受理退出并确认，按 PVC UID 和原标签双前置条件临时变更所有者，zhouheng 执行应返回 409。查询本 Workspace 销毁操作数为零并读回原文件，立即恢复标签。退出本身限制成员访问，错配期间用原实例持续写入验证卷可用性。恢复成员资格后复用原确认。
 3. 首轮暂缓发布回执，原 Pod 已停。驱动重新登录及路径变量错误中断并发调用，确认未受理后修正，沿原确认续跑。两笔受理 202、重开 409、等待期间无 PVC 删除请求。第二轮使用 beta 全新 Workspace 补测三路并发。初始化短暂出现 preparation_failed，同一操作随后 ready。将本轮独占 Sandbox 控制器从 1 缩到 0，保留原 Pod 每 100 ms 追加文件。错配拒绝前后 active.txt 从 225 增至 465 字节。并发执行销毁、重开和原 DSH 页面保存，分别为 202、409、401。受理及原操作回读均为 `destruction_locked`、`pending_confirmation`、`write_release`，再次重开 409。原 Pod UID 不变，只有原挂载，文件继续从 2235 增至 2280 字节。工作器重试时删除目标为空、PVC Bound，审计仍只有首轮两次删除的四条事件。
 4. 恢复控制器至 1/1。按原关闭记录向独立观察身份运行的 hostpath-fence 单次入口提供目标，核验 Pod、节点、CRI 停止、卷绑定与 CSI 卸载后发布回执。未开启物理计量，自动发现缺少 HostPathTarget。由本轮节点管理员在独立进程将持久删除目标和 Sandbox 的 destruction-started-at 交给 hostpath-destruction，核验 CSI 日志及目录消失。三笔原 PVC、PV 和后端目录均消失，存储回执均已登记。对照卷保留，test.pdf 的 SHA-256 与浏览器保存一致。复跑只清理按集群 UID 和本轮前缀核验过的专用资源。
@@ -321,11 +321,11 @@ UTC，删除列为 Kubernetes 审计的请求到达时刻，三次响应均为 2
 2026-12-15T07:30:05.917Z readback 3fa7e631-f859-11f1-98b7-5e94226795a5 35f7b9658388a705134c1ca74dc2f81bd15e0388f41b578217705582291a9305
 {"name":"beta","wid":"a83b5b8b-01b7-4cb0-9c9b-b91b8de82f0c","volume":"b309b450-6bea-4e3e-9f87-dffdadb7a01d/387af277-26ee-45d5-836b-c295e3b56424","instance":"80ee5638-f252-4639-abca-d14ccc6048c8","claim":"workspace-6269affbf02de36a3c55ffe492d93023","uid":"b309b450-6bea-4e3e-9f87-dffdadb7a01d","pv":"pvc-b309b450-6bea-4e3e-9f87-dffdadb7a01d","pvid":"387af277-26ee-45d5-836b-c295e3b56424","handle":"4b37142e-f859-11f1-98b7-5e94226795a5","owner":"3ee611e6398fb38106efb43f33e383453e5e67ea7783aa4abbf74eea","pod":"dsh-acbb3c2b4ef60bc8964d9bdb62c35e9c","sha":"192562bb2c4e004b80728cbdc698b12468021275037d8840a2ff0bd8e95c83af","bytes":49}
 2026-12-15T07:30:06.931Z readback 4b37142e-f859-11f1-98b7-5e94226795a5 192562bb2c4e004b80728cbdc698b12468021275037d8840a2ff0bd8e95c83af
-/bento-l3-ben1003-e1c3801 sha256:7a78342ef2af99cb40e3339b22dbd04a43d1be4dac5939204313c1f1711e3d2e
-/bento-l3-ben1003-e1c3801-app sha256:d6a69b011da7c9d583cf83e89ef7471e48b23d02311e96afd3001d38f2f172de
-/bento-l3-ben1003-e1c3801-web sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea
-/bento-l3-ben1003-e1c3801-db sha256:82903352d6faf8f8a318bc4353d1cb1db67d4a5ff968d2799b2718e2cb00afa2
-/bento-l3-ben1003-e1c3801-id sha256:909341c6881cbf498410217bfafa3fc70b37a653dc5588befc7737ceb61974a4
+/bento-test-ben1003-e1c3801 sha256:7a78342ef2af99cb40e3339b22dbd04a43d1be4dac5939204313c1f1711e3d2e
+/bento-test-ben1003-e1c3801-app sha256:d6a69b011da7c9d583cf83e89ef7471e48b23d02311e96afd3001d38f2f172de
+/bento-test-ben1003-e1c3801-web sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea
+/bento-test-ben1003-e1c3801-db sha256:82903352d6faf8f8a318bc4353d1cb1db67d4a5ff968d2799b2718e2cb00afa2
+/bento-test-ben1003-e1c3801-id sha256:909341c6881cbf498410217bfafa3fc70b37a653dc5588befc7737ceb61974a4
 
 ```
 
@@ -485,7 +485,7 @@ state.json
 ["2026-12-15T07:38:24.701540Z","workspace-83925dd4f39e9e1277f8790967f27400",null]
 ["2026-12-15T07:38:24.705611Z","workspace-83925dd4f39e9e1277f8790967f27400",200]
 0924f89ef812dedb074c18989a77c72a35896f1f1eff258841a419321d0ce253  /csi-data-dir/35870662-f859-11f1-98b7-5e94226795a5/test.pdf
-docker.io/bento-l3-acceptance-base/dsh:364cea8 sha256:3d33b31609711c625281e945bc9b85b31a4ed98be3e436070c1a8659331a1ca0
+docker.io/bento-test-acceptance-base/dsh:364cea8 sha256:3d33b31609711c625281e945bc9b85b31a4ed98be3e436070c1a8659331a1ca0
 registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10 sha256:a44f5a31ca2c7a861dcb2fbb8686f3adda9d762d68523527048d884105660df7
 registry.k8s.io/sig-storage/hostpathplugin:v1.17.1 sha256:9343e933a8c9917058ede930ec03abbb031e133c3821aa14333d6f759fc30f3a
 
@@ -493,7 +493,7 @@ registry.k8s.io/sig-storage/hostpathplugin:v1.17.1 sha256:9343e933a8c9917058ede9
 
 ## 核准隔离环境功能验收
 
-2026-12-11 在 `server-007` 的 A 线专用 `bento-l2-ben1003-322da37` 联验，运行基线为 `322da37846c9b63907b18b9c53ff3fbdc3441267`。平台与沙盒分别使用独立 K3s v1.34.1+k3s1，集群 UID 分别为 `b2c757e4-ebd8-4697-ad81-a1228ad4294d` 和 `1461bd07-5c0a-40fb-8d40-ad13c62f15b8`。三个合成账号经 Keycloak 26.8.2 的新 realm 登录。门户经受信 HTTPS 及实际 Gateway 连接原生 DSH 0.2.2-rc.5，模型使用固定应答。Agent Sandbox v1.0.10 经 HostPath CSI v1.17.1 分配独立的 1 GiB `ReadWriteOncePod` 卷，绑定策略为 `Immediate`，回收策略为 `Delete`。实际 Server 和持久工作器使用专属 PostgreSQL 17.11。销毁身份仅获准删除目标 PVC。
+2026-12-11 在测试主机的专用 `bento-test-ben1003-322da37` 联验，运行基线为 `322da37846c9b63907b18b9c53ff3fbdc3441267`。平台与沙盒分别使用独立 K3s v1.34.1+k3s1，集群 UID 分别为 `b2c757e4-ebd8-4697-ad81-a1228ad4294d` 和 `1461bd07-5c0a-40fb-8d40-ad13c62f15b8`。三个合成账号经 Keycloak 26.8.2 的新 realm 登录。门户经受信 HTTPS 及实际 Gateway 连接原生 DSH 0.2.2-rc.5，模型使用固定应答。Agent Sandbox v1.0.10 经 HostPath CSI v1.17.1 分配独立的 1 GiB `ReadWriteOncePod` 卷，绑定策略为 `Immediate`，回收策略为 `Delete`。实际 Server 和持久工作器使用专属 PostgreSQL 17.11。销毁身份仅获准删除目标 PVC。
 
 | 阶段               | 核准环境实测                                                                                                                                                                                                                                        |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -504,13 +504,13 @@ registry.k8s.io/sig-storage/hostpathplugin:v1.17.1 sha256:9343e933a8c9917058ede9
 
 持久操作 `e0bf98df-797c-4197-ac84-bc9a57de07e6` 关联原关闭 `79f28b1b-8e83-4068-a35e-b4c0ec3332e6`、原 Pod `2d1d1a51-8651-4d2d-81e9-7629a383f8eb`、原 PVC `c05e99dd-2dfa-41e3-95e4-7e2e429c6e14` 和原 PV `19684b8e-5804-4be7-a0c2-8c38da57ee02`。北京时间 17:54:49 受理，17:54:53 观察端发布可信回执，17:55:00 服务确认写入权释放，17:55:35 持久操作登记在线删除。浏览器驱动在回执发布后因终态轮询变量未初始化中断。续跑以同一操作 ID 和原卷标识回读终态，重新建立对照浏览器会话后复核原 DSH 绑定和文件。两段证据连接同一持久操作。
 
-复跑沿用 [正常销毁的真实入口与隔离部署](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#ben-a03-原生-dsh-在线销毁复验入口)。与正常销毁轮的差异是，在浏览器完成锁冲突和只读审计之前暂缓原退出回执的发布，同时保持销毁工作器运行。控制范围为本轮观察器，原 Pod 可先由 K3s 停止。证据目录为 `server-007:~/bento-dev/bento-l2/evidence/ben1003-322da37/`。
+复跑沿用 [正常销毁的真实入口与隔离部署](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md#ben-a03-原生-dsh-在线销毁复验入口)。与正常销毁轮的差异是，在浏览器完成锁冲突和只读审计之前暂缓原退出回执的发布，同时保持销毁工作器运行。控制范围为本轮观察器，原 Pod 可先由 K3s 停止。证据目录为 `${EVIDENCE_ROOT}/ben1003-322da37/`。
 
 核准环境功能验收通过。生产 P03 全量仍受阻，待真实故障域、组织授权、目标 CSI 和生产证据验收。容量与备份继续待确认。
 
 ## 范围和环境
 
-2026-12-11 开发阶段验证 BEN-10-03，沿用 BEN-A03 的成员申请、运营确认和退出流程。以 `bento-a` 中本证据随附的工作区变更为被测源码，基线为 `229647aebca74f2f9f8c4e3eca0f351e8d887916`，任务分支为 `codex/ben-10-03-destruction-protection`。本轮授权覆盖任务分支、验证、PR 审查和依门禁合并。验收只用本轮独占节点、数据库和用例命名空间。
+2026-12-11 开发阶段验证 BEN-10-03，沿用 BEN-A03 的成员申请、运营确认和退出流程。以本证据随附的工作区变更为被测源码，基线为 `229647aebca74f2f9f8c4e3eca0f351e8d887916`，任务分支为 `codex/ben-10-03-destruction-protection`。本轮授权覆盖任务分支、验证、PR 审查和依门禁合并。验收只用本轮独占节点、数据库和用例命名空间。
 
 实际运行组件的镜像或构建标识如下。
 
@@ -525,8 +525,8 @@ registry.k8s.io/sig-storage/hostpathplugin:v1.17.1 sha256:9343e933a8c9917058ede9
 
 ## 复跑
 
-1. 建立容器名、主机名和节点名均为 `bento-a-ben1003` 的独立 Docker K3s v1.34.1+k3s1 节点，并仅映射本机 API 端口。安装 Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1。按 [容器化 CSI 挂载](BEN-A03-EXIT-VERIFICATION.md#容器化-k3s-的-csi-挂载) 设置共享挂载，在 `default` 部署 `csi-hostpathplugin-0`。保留 hostpath、registrar、attacher、provisioner 及对应 RBAC。裁掉 liveness sidecar 时同步移除 hostpath 的对应探针。创建同名 StorageClass，驱动为 `hostpath.csi.k8s.io`，绑定模式为 `Immediate`，回收策略为 `Delete`。确认 CSINode 登记驱动。
-2. 用 [验收镜像](../../../scripts/acceptance/fixtures/ben-a02-provider/Dockerfile) 构建并导入 `bento-a-ben1003-fixture:1`。按节点架构构建 [关闭观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go)，放入节点容器的 `/tmp/ben1003-fence`。准备独立 PostgreSQL 17 实例及节点专用 kubeconfig，context 为 `default`。
+1. 建立容器名、主机名和节点名均为 `bento-test-ben1003` 的独立 Docker K3s v1.34.1+k3s1 节点，并仅映射本机 API 端口。安装 Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1。按 [容器化 CSI 挂载](BEN-A03-EXIT-VERIFICATION.md#容器化-k3s-的-csi-挂载) 设置共享挂载，在 `default` 部署 `csi-hostpathplugin-0`。保留 hostpath、registrar、attacher、provisioner 及对应 RBAC。裁掉 liveness sidecar 时同步移除 hostpath 的对应探针。创建同名 StorageClass，驱动为 `hostpath.csi.k8s.io`，绑定模式为 `Immediate`，回收策略为 `Delete`。确认 CSINode 登记驱动。
+2. 用 [验收镜像](../../../scripts/acceptance/fixtures/ben-a02-provider/Dockerfile) 构建并导入 `bento-test-ben1003-fixture:1`。按节点架构构建 [关闭观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go)，放入节点容器的 `/tmp/ben1003-fence`。准备独立 PostgreSQL 17 实例及节点专用 kubeconfig，context 为 `default`。
 3. 在 `apps/bento-server` 下用本轮连接地址执行 [HTTPS 集成测试](../../../apps/bento-server/internal/server/destruction_binding_kubernetes_test.go)。用例创建独立命名空间、DB schema 和仅能删除目标 PVC 的身份。完成后清理本轮独立节点、数据库及临时凭据。
 
 ```sh
@@ -555,9 +555,9 @@ HTTP 用例运行实际 Server 路由与 Workspace 工作器，使用签名测�
 
 本节开发阶段使用单节点 HostPath CSI 和测试负载，覆盖销毁锁与实际删除门槛。核准环境结果见上节，生产真实故障域仍待验证。在线处置回执、独立容量计量与备份见 [BEN-10-01 证据](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)。
 
-## B checkout 浏览器回归
+## 独立浏览器回归
 
-2026-12-11，在 `bento-b` 使用独占 PostgreSQL 17.12、Playwright Chromium Headless 160.0.8195.19、签名测试 OIDC、实际 Bento HTTPS 门户和 Gateway。基线 `a9d81a8f7f113c439b462d2ae439260a1313faf5` 在旧销毁断言处失败，实得 `202`，预期 `409`。候选在新数据库执行同一入口通过。
+2026-12-11，在任务仓库使用独占 PostgreSQL 17.12、Playwright Chromium Headless 160.0.8195.19、签名测试 OIDC、实际 Bento HTTPS 门户和 Gateway。基线 `a9d81a8f7f113c439b462d2ae439260a1313faf5` 在旧销毁断言处失败，实得 `202`，预期 `409`。候选在新数据库执行同一入口通过。
 
 ```sh
 BENTO_AUTH_TEST_DATABASE_URL="$test_dsn" \

@@ -4,7 +4,7 @@
 
 本记录覆盖 BEN-A03 中的 BEN-09-03 正常退出。两名成员和一名运营人员使用独立的测试身份，接入隔离 HTTPS、PostgreSQL、Kubernetes Provider 和原生 DSH。
 
-## 2026-12-14 C 线 BEN-09-06 短保留预执行
+## 2026-12-14 BEN-09-06 短保留预执行
 
 本轮仅验证 [BEN-A03 第一组](../../10-requirements/BENTO-REQUIREMENTS.md)的正常单文件取回与超期拒绝。使用隔离测试工单和核验引用，外部交接保持 `unconfirmed`。未获得本轮目标核准、真实工单或组织渠道接收回执，正式验收待验证。未执行第二组销毁。
 
@@ -12,7 +12,7 @@
 
 从 Bento 提交 `84f25caa21ce34576d014eb59f1ffc274a358b32` 的 `git archive` 解包，用 Go 1.25.3 执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server build -o ../../bento-server .`。二进制 SHA-256 为 `5e4edf91377535fef471185a5726db4d60841570eb2dff1870aa56b1d58bcf95`。平台集群两副本回读的镜像 ID 均为 `sha256:43c3ca88d5f9b3ec73f235f51169a43f6e67e24174a3ee1a3704fd16c1135b1b`。
 
-受控主机的 l4 使用两套 K3s v1.34.1+k3s1、Keycloak 26.8.2 独立 realm、PostgreSQL 17.11 专库、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和原生 DSH 0.2.2-rc.5。沿用 C 线历史部署模板，补齐容量 1 GiB 和 PDF 限额，环境域名去掉端口，启用独立取回身份，原卷采用 `Immediate`、`Retain`、`ReadWriteOncePod`。按[取回步骤](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)配置四表只读审计。使用 Chrome 160.0.8195.19，从 `https://portal.expiry.test:18084` 登录退出成员、对照成员和授权运营三个测试账号。
+受控主机使用两套 K3s v1.34.1+k3s1、Keycloak 26.8.2 独立 realm、PostgreSQL 17.11 专库、Agent Sandbox v1.0.10、HostPath CSI v1.17.1 和原生 DSH 0.2.2-rc.5。沿用历史部署模板，补齐容量 1 GiB 和 PDF 限额，环境域名去掉端口，启用独立取回身份，原卷采用 `Immediate`、`Retain`、`ReadWriteOncePod`。按[取回步骤](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)配置四表只读审计。使用 Chrome 160.0.8195.19，从 `https://portal.expiry.test:${PORTAL_PORT}` 登录退出成员、对照成员和授权运营三个测试账号。
 
 按[实验步骤](#实验步骤与复跑入口)设置 `BENTO_WORKSPACE_RETENTION=180s`、`operationsExit.retrieval.verifyExpiry=true` 和 `timeoutMs=220000`，执行 `node scripts/acceptance/ben-a01.mjs --operations-exit "$BENTO_A03_BROWSER_CONFIG" "$BENTO_A03_EVIDENCE"`。首次直连失败，改用仅转发本轮域名的回环代理和测试证书公钥固定。第二次未完成双 WebSocket 建立，门户准备阶段观察到 `dsh_startup_failed`。从门户重试准备，两个原 Pod 就绪后复用原 Workspace 和原库，确认退出与取回均为零，再执行第三次。
 
@@ -30,9 +30,9 @@
 
 原件位于受控主机的 `$RUN_ROOT/evidence/ben-a03-expiry-84f25ca/`。按 `replay.md` 复跑，核对 `run1.json` 至 `run3.json`、遮盖身份的 `redacted.json`、`boundary-*.jsonl`、`requests.txt`、`ready.txt` 和 `after.txt`。取证后拆除本轮隔离环境，`cleanup.log` 记录端口与资源回读。目录内执行 `sha256sum -c SHA256SUMS --quiet`，34 项通过。
 
-## 2026-12-12 C 线独立复验
+## 2026-12-12 独立复验
 
-被测主干为 `4d2dfab36d69bbf230f21d5a56b21fb398392d87`，包含 #129 的容量回收实现。仅调整验收入口，用于固定隔离测试签发方、启用独立 180 秒保留样本以及核对销毁重投和持久入账。测试运行在 C 线专用环境，使用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、DSH 0.2.2-rc.5、PostgreSQL 17.12、Go 1.25.3 和 Chrome 158.0.8127.108。Bento 夹具在沙盒节点网络内运行，通过签名测试 OIDC 登录，使用专用取回、PVC 删除、证据发布身份和独立测试库。原卷的测试 StorageClass 为 `bento-c-a03-delete`，模式为 `Immediate`，回收策略为 `Delete`，申请使用 `ReadWriteOncePod`。
+被测主干为 `4d2dfab36d69bbf230f21d5a56b21fb398392d87`，包含 #129 的容量回收实现。仅调整验收入口，用于固定隔离测试签发方、启用独立 180 秒保留样本以及核对销毁重投和持久入账。测试运行在专用环境，使用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、DSH 0.2.2-rc.5、PostgreSQL 17.12、Go 1.25.3 和 Chrome 158.0.8127.108。Bento 夹具在沙盒节点网络内运行，通过签名测试 OIDC 登录，使用专用取回、PVC 删除、证据发布身份和独立测试库。原卷的测试 StorageClass 为 `bento-test-a03-delete`，模式为 `Immediate`，回收策略为 `Delete`，申请使用 `ReadWriteOncePod`。
 
 ### 主干回归复现与独立证据
 
@@ -66,7 +66,7 @@
 
 ### #134 与 #136 合入后的标准浏览器复验
 
-候选 `a74b573efe6206a387c7abe6b75493d452fe602b` 包含主干 `03d2e653b3c0fdd10b993be1213591ca8556b240`。验证使用新签发方、新数据库和新合成样本，沿用上文 C 线组件版本。标准浏览器入口的「保留中」断言保持原样。16:28:21–16:30:24（北京时间），正常处置样本全部 16 项通过。另运行 [文案浏览器回归](../../../scripts/acceptance/disposition-labels-browser.mjs)，用固定接口应答验证 Workspace 保留与到期，以及备份保留、到期处置和待确认的独立显示。
+候选 `a74b573efe6206a387c7abe6b75493d452fe602b` 包含主干 `03d2e653b3c0fdd10b993be1213591ca8556b240`。验证使用新签发方、新数据库和新合成样本，沿用上文组件版本。标准浏览器入口的「保留中」断言保持原样。16:28:21–16:30:24（北京时间），正常处置样本全部 16 项通过。另运行 [文案浏览器回归](../../../scripts/acceptance/disposition-labels-browser.mjs)，用固定接口应答验证 Workspace 保留与到期，以及备份保留、到期处置和待确认的独立显示。
 
 | 标准断言             | 实测                                                                                                                                                                                                                                                                                                                                                          |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -81,7 +81,7 @@
 
 16:36:12–16:39:45（北京时间），新的 180 秒留存样本通过标准浏览器入口全部 12 项。首次尝试在原生 WebSocket 建立阶段超时，两个 Workspace 均已分配，尚未提交退出。等待原 Pod 就绪后复用本次隔离签发方和原库续跑，保留首次失败证据。续跑使用短留存样本 Workspace `65a49eb2-0327-4700-9854-d0c3909f398a`，退出 `90976fa9-6a21-472f-9acc-619bf0b8294f`。在截止前领取原摘要的 337 字节文件，取回 / 领取为 `10797a5c-9bc1-41e6-9993-9180cafced31` / `571fc7d6-e98d-45f9-bc55-4f116f5f3362`。截止 `2026-12-12T08:39:41.090103Z` 后，同一退出操作与门户显示留存期结束，组织渠道消失，新授权和领取返回 `409`，无附件且没有新增取回操作。审计 `ce7943db-486b-49d1-8d18-ecae20bf1e0e` 为 `eligibility_denied`，无授权时间。对照仍从原绑定读回原摘要。浏览器 JSON SHA-256 为 `b814181496a09040bf1674e574131102168a1bdd8330f6fc040d4cf36e32bd2e`。
 
-C 线两个必测组在隔离环境通过。正式目标联验和真实组织渠道交接仍受阻。运营浏览器的隔离文件传输完成证据保留 `externalHandoff: unconfirmed`。容量确认覆盖 HostPath 原卷分配释放，目标 CSI 的生产容量计量和备份处置使用各自的独立验收。
+两个必测组在隔离环境通过。正式目标联验和真实组织渠道交接仍受阻。运营浏览器的隔离文件传输完成证据保留 `externalHandoff: unconfirmed`。容量确认覆盖 HostPath 原卷分配释放，目标 CSI 的生产容量计量和备份处置使用各自的独立验收。
 
 ## 原卷取回后销毁
 
@@ -153,4 +153,13 @@ HostPath 容器的 `pods` 和 `plugins` 路径需要双向传播。如果 CSI Po
 
 ## 历史验收记录
 
-- **BEN-A03 退出和取回**。撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。 隔离浏览器和 K3s 已联合验证正常退出、原卷保留、运营授权受理和隔离领取。超期拒绝另有隔离证据。目标环境、运营对外交付和相关联合验收仍待完成。
+- **BEN-A03 退出和取回**。撤权、关闭活动连接、回收写入权并进入保留状态；核对授权范围内交付和到期拒绝。隔离浏览器和 K3s 已联合验证正常退出、原卷保留、运营授权受理和隔离领取。超期拒绝另有隔离证据。目标环境、运营对外交付和相关联合验收仍待完成。
+
+## 2026-12-16 MVP 复核
+
+按 [MVP 两组必测项](../../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)复核已核准的分项记录。结论为 A03 功能通过。上文预执行的限制仍适用于当时的运行。
+
+1. [退出记录](BEN-09-03-EXIT-RETRIEVAL-VERIFICATION.md)的 30 天配置覆盖活动连接、旧入口、停写和原卷保留。[取回记录](BEN-09-06-OPERATIONS-RETRIEVAL-VERIFICATION.md)按原操作核对工单、路径、字节、领取及拒绝审计，短期样本只证明超期拒绝。两种期限分开判定。
+2. [销毁记录](BEN-10-01-WORKSPACE-DESTRUCTION-VERIFICATION.md)的核准 MVP 轮覆盖取回完成后锁定、拒绝重开和取回，双运营轮核对成员申请与确认，在线删除后核对 PVC、PV、CSI 目录、DSH 历史、附件和配置。实测回收 163840 字节，备份状态独立记录，旧入口失效，对照卷同路径内容一致。[角色拒绝](BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md)覆盖普通成员不能执行销毁。
+
+归档回查以 #171 的退出记录、BEN-09-06 正常交付及超期拒绝记录、#188 的最终销毁记录为准。早期 #185 的部分结果不足以单独判定通过。各轮版本、数据和操作 ID 见对应记录。按同一退出、原卷和销毁锁契约逐项沿用，不将不同工单拼成一次操作。双账号演练不证明两名独立人员执行，生产存储池、组织交接与实际保留周期仍按 P03 验收。

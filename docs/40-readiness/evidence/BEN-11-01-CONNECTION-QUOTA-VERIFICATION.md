@@ -2,7 +2,7 @@
 
 ## 2026-12-15 双成员功能验收
 
-用户经 MASTER 答复“核准上述功能验收范围”。A 线独立 K3s 双副本、真实 OIDC 和原生 DSH，两名合成成员并发。每人一个可写环境、六条应用长连接，PDF 单件 256 KiB、Workspace 导入总量 1 MiB。只判定这三种限制、对照可用性、数据一致性和实际清理后的复用。生产峰值和容量另验。
+用户经 MASTER 答复“核准上述功能验收范围”。独立 K3s 双副本、真实 OIDC 和原生 DSH，两名合成成员并发。每人一个可写环境、六条应用长连接，PDF 单件 256 KiB、Workspace 导入总量 1 MiB。只判定这三种限制、对照可用性、数据一致性和实际清理后的复用。生产峰值和容量另验。
 
 ### 构建及复跑条件
 
@@ -25,7 +25,7 @@
 
 ### 复跑与偏差
 
-受控原件由 A 线按 `ben1101-596e8e3` 归档。前三轮为静态 HostPath。首轮 `first.mjs` 的存储和文件对照通过，但低估原生页面连接数，到六条后再等待成功握手超时。第二轮 `second.mjs` 追加握手等待 5 秒超时。第三轮 `third.mjs` 在按实际计数补足、延长脚本观察窗后取得另一副本的 429。静态卷无 CSI 回执，Pod 消失后仍为 closing，120 秒未释放，未据此判定复用。见 `one.log`、`two.log`、`three.log` 和 `state.log`。
+受控原件由按 `ben1101-596e8e3` 归档。前三轮为静态 HostPath。首轮 `first.mjs` 的存储和文件对照通过，但低估原生页面连接数，到六条后再等待成功握手超时。第二轮 `second.mjs` 追加握手等待 5 秒超时。第三轮 `third.mjs` 在按实际计数补足、延长脚本观察窗后取得另一副本的 429。静态卷无 CSI 回执，Pod 消失后仍为 closing，120 秒未释放，未据此判定复用。见 `one.log`、`two.log`、`three.log` 和 `state.log`。
 
 最终轮换用新库和命名空间，安装独立 CSI 及 [回执配置](../../../deploy/kubernetes/fence/receipts.yaml)，配置 `BENTO_FENCE_EVIDENCE_NAMESPACE=bento-fence`，节点运行本提交 `cmd/hostpath-fence --watch`。按 `SHA256SUMS` 核对脚本，以独占集群配置运行 `BENTO_ROLLOUT_TEST_KUBECONFIG=k node fourth.mjs`，打开受理后同配置加 `RESUME=1` 运行 `parallel.mjs` 和 `poll.mjs` 查询原操作。CSI 注册前首次供卷失败，重试绑定成功。DSH 启动中查询曾返回 `preparation_failed`，随后两 Pod Ready，同一操作成功。见 `four.log`、`parallel.log`、`poll.log` 和 `ready.log`。
 
@@ -33,7 +33,7 @@ BEN-11-01 在上述核准范围通过。单节点和本地转发不覆盖双集�
 
 ## 开发验收与复跑
 
-本轮在 `/Volumes/storage/workspace/bento-b` 的 `codex/ben-11-01-connection-quota` 上执行，起点为 `74f52f179f30c2ab47ea121c409f61c073bf2c4b`。核对两个独立进程的 Gateway、共享 PostgreSQL 17 和可持续推送的上游 HTTP 夹具。使用两名成员的存量环境绑定形态和数据库中写入的 Gateway 环境会话。覆盖正常 Gateway 代理路径和持久计数，身份签发和原生 DSH Web 由既有验收覆盖。
+本轮在任务仓库的 `codex/ben-11-01-connection-quota` 上执行，起点为 `74f52f179f30c2ab47ea121c409f61c073bf2c4b`。核对两个独立进程的 Gateway、共享 PostgreSQL 17 和可持续推送的上游 HTTP 夹具。使用两名成员的存量环境绑定形态和数据库中写入的 Gateway 环境会话。覆盖正常 Gateway 代理路径和持久计数，身份签发和原生 DSH Web 由既有验收覆盖。
 
 在独占 PostgreSQL 库上执行以下命令。用本次测试数据库的连接地址设置 `BENTO_GATEWAY_TEST_DATABASE_URL`。测试会创建 Gateway 表、写入测试授权、故意终止一个测试 Gateway 进程并按进程归属清理记录。
 

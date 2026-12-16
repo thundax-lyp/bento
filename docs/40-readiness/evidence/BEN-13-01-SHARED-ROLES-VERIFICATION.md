@@ -2,7 +2,7 @@
 
 [需求](../../10-requirements/BENTO-REQUIREMENTS.md#ben-13-生产运营与审计) · [角色及变更流程](../../30-designs/BENTO-DESIGN.md#成员管理角色与变更)
 
-本轮在 `bento-c` 从 `122b61ff8285840f67a4472e21103818cda98ca8` 建立 `codex/ben-13-01`。用例启动两个独立 HTTPS Bento handler 与连接池，接入同一个临时 PostgreSQL 17。签名 OIDC 测试服务提供发现、授权、令牌和 JWKS。请求经过实际登录、Cookie 会话、门户 HTML 和管理路由，Provider 使用进程内测试实现。
+本轮从 `122b61ff8285840f67a4472e21103818cda98ca8` 建立 `codex/ben-13-01`。用例启动两个独立 HTTPS Bento handler 与连接池，接入同一个临时 PostgreSQL 17。签名 OIDC 测试服务提供发现、授权、令牌和 JWKS。请求经过实际登录、Cookie 会话、门户 HTML 和管理路由，Provider 使用进程内测试实现。
 
 | 验证       | 观测                                                                                                                                       |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -30,7 +30,7 @@ BEN-13-01 在隔离双 HTTPS 副本和共享 PostgreSQL 验证已登录成员的
 
 ### 环境与核准范围
 
-运行编号 `bento-c-ben1301-1ad8510`，源码 `1ad85101993882fbd3e93260dba8c7e52244e14a`。归档前同步至 `d5e91b6`，差异限于 Readiness 文档。MASTER 核准本次使用独占双副本、真实 Keycloak、独立 PostgreSQL、合成身份和可追溯工单。平台与沙盒各一套 K3s v1.34.1+k3s1，平台同节点两个 Bento 副本共享 PostgreSQL 17.11，Keycloak 26.8.2 使用开发模式。Chromium 160 经 Nginx TLS 入口登录。两副本前后均为 2/2，门户与发现端点分别返回 303、200。请求经负载均衡，未逐请求指定副本。
+运行编号 `bento-test-ben1301-1ad8510`，源码 `1ad85101993882fbd3e93260dba8c7e52244e14a`。归档前同步至 `d5e91b6`，差异限于 Readiness 文档。MASTER 核准本次使用独占双副本、真实 Keycloak、独立 PostgreSQL、合成身份和可追溯工单。平台与沙盒各一套 K3s v1.34.1+k3s1，平台同节点两个 Bento 副本共享 PostgreSQL 17.11，Keycloak 26.8.2 使用开发模式。Chromium 160 经 Nginx TLS 入口登录。两副本前后均为 2/2，门户与发现端点分别返回 303、200。请求经负载均衡，未逐请求指定副本。
 
 - 两个运行镜像 ID 均为 `sha256:9a30df7ffd78d2c485d31d503bb01cbf83d5b7cc71516f5d80f8375084591290`。两进程执行文件与本地构建 SHA-256 均为 `355857aaafa47ec8697dea91d68895b6ebbcb7e6ef31cab158d17ec0fd406f78`。
 - 事前工单 `orders.md` 的 SHA-256 为 `23efa29e37820d37c3121f74283f97b9058ee5d02b725bda167fbf8e181f8af5`。下文用 M、O、T、N 代指成员、运营、运维和新人，D 代指独立数据库登录身份。按 issuer 与 subject 核对四名合成用户的登记关系。D 通过设计规定的数据库维护入口变更角色，O 负责登记新人，T 查看新分配状态。各身份均由同一执行线操作，环境核准与合成工单只能证明操作可关联，未证明独立人员逐单审批或实际组织分工。

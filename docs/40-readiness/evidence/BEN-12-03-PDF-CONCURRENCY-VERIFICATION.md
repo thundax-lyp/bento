@@ -4,7 +4,7 @@
 
 ### 版本和条件
 
-用户核准 C 线独立双 K3s、HostPath CSI、双账号浏览器原生 DSH，以 1、10、100 MiB PDF 验证单件 100 MiB、每人 110 MiB、单人在途上传 1 个。两套 K3s v1.34.1 分别运行平台和沙盒。Chromium 160.0.8195.19 经专线转发访问 HTTPS 门户、Keycloak 和各自环境域名。nginx 1.27 启用 HTTP/2，正文上限 105m，关闭请求缓冲。平台两副本，PostgreSQL 17.11，两个独立的 1 GiB RWOP PVC，驱动 `hostpath.csi.k8s.io`。使用合成数据，不依赖模型服务。
+用户核准独立双 K3s、HostPath CSI、双账号浏览器原生 DSH，以 1、10、100 MiB PDF 验证单件 100 MiB、每人 110 MiB、单人在途上传 1 个。两套 K3s v1.34.1 分别运行平台和沙盒。Chromium 160.0.8195.19 经专线转发访问 HTTPS 门户、Keycloak 和各自环境域名。nginx 1.27 启用 HTTP/2，正文上限 105m，关闭请求缓冲。平台两副本，PostgreSQL 17.11，两个独立的 1 GiB RWOP PVC，驱动 `hostpath.csi.k8s.io`。使用合成数据，不依赖模型服务。
 
 - 起点 `ae6d68e828744367319c8f5c5b3b09a876a22ba6`。本地 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server build -trimpath -o <产物> .`，远端以 K3s 和 kubectl 1.34.1 构建 Server。镜像 ID `sha256:0bd67b2dfa5b9fb6b119722694242a2d0adb2ed1028854431d4908a7b7c2ee70`，两副本运行进程 SHA-256 均为 `ace3a29c2fc2bf4e5f0e8bcc3a0fcfb357eaadf5cb7327a558b1744195a767b7`。
 - 由对应提交的 `git archive` 构建 `docker build deploy/images/dsh`，DSH 0.2.2-rc.5。起点镜像 ID `sha256:4d720b99d7042dde881c6a60f262255084ebb672af107931a50db9a84397f1c8`。修复提交 `c1902d6c86348dcdade298a390e251ad6c12cc10`，仅变更扩展和测试。停止双账号环境后切换镜像，保留原卷。
@@ -26,11 +26,11 @@
 3. Alice 加 10 MiB 后恰满，05:55:19 至 05:56:08 再传 1 MiB 保持在途。Bob 同名不同内容的 100 MiB 返回 201，摘要 `7431ce198631c82fd7d14d9c2d01f362a23715966edb244a1b99bd128be6a42c`，新旧两件回读均 200。Alice 补完后 05:56:09 返回 507 `workspace_quota_exceeded`，原件回读一致。Bob 两段上传 2/2、摘要查询 3/3 成功。
 4. 逐轮在两个 Pod 递归盘点挂载目录，按常规文件大小求和，排除根目录 .dsh 与暂存，任一暂存目录或非预期文件即失败。另累计所有子项的 stat.blocks × 512，含 .dsh，非底层存储池消耗。Alice 恰满和拒绝后均为逻辑 115343360、分配 115433472 字节。删除 10 MiB 后为 104857600、104947712。原被拒的 1 MiB 于 05:56:20 重试 201，05:56:24 两卷各为 105906176、105996288。两端 .dsh 文件分别为 7685、7687 字节，无暂存，全部用户文件与本地输入摘要一致。
 
-本轮 `node --test deploy/images/dsh/pdf-import/host.test.mjs` 20/20。C 线本地取证目录 `/tmp/bento-c-ben1203-ae6d68e`，临时浏览器驱动 `node fresh.mjs` SHA-256 为 `69a976bff2724486bbd265b9ed76dd1ed8453a7a85fb0880faa21a6e1037e13f`，`retry.log` 为 `322b644a5826ea333185b621155605a53c70e6e9f72059a44f86fb5abc4bb36c`。临时脚本依赖现场环境，以上步骤为复跑清单。核准 PDF 功能范围通过，未外推生产峰值、10 GiB 额度、生产 CSI 或其他文件类型。
+本轮 `node --test deploy/images/dsh/pdf-import/host.test.mjs` 20/20。受控取证目录 `$RUN_ROOT`，临时浏览器驱动 `node fresh.mjs` SHA-256 为 `69a976bff2724486bbd265b9ed76dd1ed8453a7a85fb0880faa21a6e1037e13f`，`retry.log` 为 `322b644a5826ea333185b621155605a53c70e6e9f72059a44f86fb5abc4bb36c`。临时脚本依赖现场环境，以上步骤为复跑清单。核准 PDF 功能范围通过，未外推生产峰值、10 GiB 额度、生产 CSI 或其他文件类型。
 
 ## 历史隔离验证
 
-P05 的本地证据使用 A 线独立 Docker 卷、签名测试 OIDC、隔离 PostgreSQL 和真实 Bento HTTPS 门户及 Gateway。测试 Provider 为两个账号各启动一个原生 DSH `0.2.2-rc.5` 实例。入口启用 HTTP/2，浏览器通过门户取得各自的 DSH 会话。隔离配置为单文件 8 MiB、每 Workspace 32 MiB、同时 1 个导入，分别核对了 DSH 限额接口和界面。此档位比 A02 的 256 KiB 和 1 MiB 分别高 32 倍，用于本地并发和中断取证。 [需求](../../10-requirements/BENTO-REQUIREMENTS.md#ben-12-生产文件管理与传输) · [隔离小档位证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) · [配置接入 PR #97](https://github.com/thundax-lyp/bento/pull/97)
+P05 的本地证据使用独立 Docker 卷、签名测试 OIDC、隔离 PostgreSQL 和真实 Bento HTTPS 门户及 Gateway。测试 Provider 为两个账号各启动一个原生 DSH `0.2.2-rc.5` 实例。入口启用 HTTP/2，浏览器通过门户取得各自的 DSH 会话。隔离配置为单文件 8 MiB、每 Workspace 32 MiB、同时 1 个导入，分别核对了 DSH 限额接口和界面。此档位比 A02 的 256 KiB 和 1 MiB 分别高 32 倍，用于本地并发和中断取证。 [需求](../../10-requirements/BENTO-REQUIREMENTS.md#ben-12-生产文件管理与传输) · [隔离小档位证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md) · [配置接入 PR #97](https://github.com/thundax-lyp/bento/pull/97)
 
 ## 被测构建
 

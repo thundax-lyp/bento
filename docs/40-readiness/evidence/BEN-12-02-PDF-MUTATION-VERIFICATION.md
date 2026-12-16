@@ -1,12 +1,12 @@
 # BEN-12-02 PDF 改名、删除与竞争
 
-当前结论见[核准功能验收](#2026-12-15-c-线核准功能验收)。
+当前结论见[核准功能验收](#2026-12-15-核准功能验收)。
 
 P05 首期竞争范围是 PDF 扩展内同一 Workspace 的导入、改名和删除。DSH 及其他进程直接写卷属于另一写入范围。改名和删除从「管理 PDF」进入，先显示源路径和版本，再提交操作。生产大小和目标 CSI 待核准后联验。 [需求](../../10-requirements/BENTO-REQUIREMENTS.md#ben-12-生产文件管理与传输) · [接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md#dsh-web-导入边界)
 
 ## 隔离环境与复跑
 
-2026-12-11 在 A 线基线 `2847f2f7bb24c7d57adf5802530c07e428691792` 的候选工作区运行。使用实际 Bento HTTPS 门户和 Gateway、签名测试 OIDC、隔离 PostgreSQL 17、Chromium 160.0.8195.19、两个独立 Docker Workspace 卷和原生 DSH `0.2.2-rc.5`。测试 Provider 分配独立容器和卷。浏览器用例在 Go 竞态检测下通过，用时 27.56 秒。候选 DSH 镜像为 `linux/arm64`，摘要为 `sha256:0f14e0798967d68902b97c7ffdad53c5255f704f4529880cf5756062de6b32ce`，浏览器脚本 SHA-256 为 `917da1f9d45588baaa780ab50992d260ce66798b7ce49308be4ad0660b662aff`。
+2026-12-11 在基线 `2847f2f7bb24c7d57adf5802530c07e428691792` 的候选工作区运行。使用实际 Bento HTTPS 门户和 Gateway、签名测试 OIDC、隔离 PostgreSQL 17、Chromium 160.0.8195.19、两个独立 Docker Workspace 卷和原生 DSH `0.2.2-rc.5`。测试 Provider 分配独立容器和卷。浏览器用例在 Go 竞态检测下通过，用时 27.56 秒。候选 DSH 镜像为 `linux/arm64`，摘要为 `sha256:0f14e0798967d68902b97c7ffdad53c5255f704f4529880cf5756062de6b32ce`，浏览器脚本 SHA-256 为 `917da1f9d45588baaa780ab50992d260ce66798b7ce49308be4ad0660b662aff`。
 
 ```sh
 node --test deploy/images/dsh/pdf-import/host.test.mjs
@@ -29,11 +29,11 @@ npm run check
 
 BEN-12-02 首期覆盖 PDF 扩展内的导入、改名和删除竞争。隔离双账号联验已核对同路径冲突、旧版本拒绝、改名和删除回执丢失后的回读、真实文件用量、暂存清理与账号隔离。生产大小和目标 CSI 仍待核准验证。
 
-## 2026-12-15 C 线同源覆盖预验证
+## 2026-12-15 同源覆盖预验证
 
 **BEN-12-02 仍受阻。** MASTER 转达本项核准问答如下。
 
-> 是否核准 C 线在独立双 K3s、HostPath 和正常用户入口，以双账号 PDF 覆盖 BEN-12-02 改名、删除的四类竞争及回执丢失、容量一致性？生产 CSI、负载和其他文件类型另验。
+> 是否核准在独立双 K3s、HostPath 和正常用户入口，以双账号 PDF 覆盖 BEN-12-02 改名、删除的四类竞争及回执丢失、容量一致性？生产 CSI、负载和其他文件类型另验。
 >
 > 核准上述功能验收范围
 
@@ -41,7 +41,7 @@ BEN-12-02 首期覆盖 PDF 扩展内的导入、改名和删除竞争。隔离�
 
 ### 条件和复跑
 
-基线 `d22f849304ea2da5db32703dfd3adb4ca58df5fa`，新增[测试](../../../deploy/images/dsh/pdf-import/host.test.mjs)提交 `dd6812af8a035f53c8272492c83e794663e4e52a`。Node.js 22.23.2 执行 `node --test deploy/images/dsh/pdf-import/host.test.mjs`，19 项通过。另在 C 线受控目录 `$RUN_ROOT` 执行 `node local.mjs`，脚本 SHA-256 为 `909bfd4d3e773693c5f7256baa94ce05ce5cc9d3f297ac0bb849f8a582dcb13f`。原件为 `local.log`、`unit.log`、`SHA256SUMS`。
+基线 `d22f849304ea2da5db32703dfd3adb4ca58df5fa`，新增[测试](../../../deploy/images/dsh/pdf-import/host.test.mjs)提交 `dd6812af8a035f53c8272492c83e794663e4e52a`。Node.js 22.23.2 执行 `node --test deploy/images/dsh/pdf-import/host.test.mjs`，19 项通过。另在受控目录 `$RUN_ROOT` 执行 `node local.mjs`，脚本 SHA-256 为 `909bfd4d3e773693c5f7256baa94ce05ce5cc9d3f297ac0bb849f8a582dcb13f`。原件为 `local.log`、`unit.log`、`SHA256SUMS`。
 
 Chromium 160.0.8195.19 两个窗口共享空临时目录。React 18.3.1 临时挂载真实 client.mjs，回环 HTTP 适配器调用 host.mjs。使用默认单件 256 KiB、总计 1 MiB。每次界面等待上限 6 秒，UTC 日志从 05:03:29.267 到 05:03:30.849，未超时。
 
@@ -53,7 +53,7 @@ Chromium 160.0.8195.19 两个窗口共享空临时目录。React 18.3.1 临时�
 
 本轮未经过门户、Gateway、原生 DSH 和双集群卷。未核验双账号隔离和实际额度边界。生产 CSI、负载和其他文件类型另验。
 
-## 2026-12-15 C 线核准功能验收
+## 2026-12-15 核准功能验收
 
 **BEN-12-02 通过。** 采用上文用户明确核准的独立双 K3s、HostPath、双账号和正常用户入口，覆盖根目录常规 PDF 的导入、确认覆盖、改名和删除。生产 CSI、持续负载及其他文件类型另验。外部进程直接写卷不在本次 PDF 扩展互斥范围。
 
@@ -83,4 +83,4 @@ Chromium 160.0.8195.19 两个窗口共享空临时目录。React 18.3.1 临时�
 
 重名被拒，原件均保留。两次丢回执均先显示结果待确认。改名回读确认原路径空缺，new.pdf 保留 inode 284115533 和摘要前缀 `77d5982d991a`，用量仍为 2097152。删除回读确认 delete.pdf 不存在，用量降到 1048576。普通改名为 final.pdf 后用量不变，普通删除明确提示成功并降到 0。Bob 的 rename.pdf 始终为 371 字节、摘要前缀 `826904f9e819`。未见暂存残留。
 
-受控原件位于 C 线本轮 `$RUN_ROOT`。构建和预检见 dsh-build.log、services2.log、kready.log，绑定见 before.log、bindings.log、after.log。按序保留 open、formal、trial2、trial3、trial4 同名 mjs 和日志，及 after3.log、inventory.sh、formal.sha。trial3.mjs 与 trial4.mjs 的 SHA-256 分别为 `2ec16d14b477ca6b81490bd2cd94050efffa5e532ee64c6b913a819bce602229`、`60b06f63ba57e0ec36e6e292c723ff0657735026782e93cbd6f27555b0f7e19c`。首轮失败和预验证均未计入通过断言。
+受控原件位于本轮 `$RUN_ROOT`。构建和预检见 dsh-build.log、services2.log、kready.log，绑定见 before.log、bindings.log、after.log。按序保留 open、formal、trial2、trial3、trial4 同名 mjs 和日志，及 after3.log、inventory.sh、formal.sha。trial3.mjs 与 trial4.mjs 的 SHA-256 分别为 `2ec16d14b477ca6b81490bd2cd94050efffa5e532ee64c6b913a819bce602229`、`60b06f63ba57e0ec36e6e292c723ff0657735026782e93cbd6f27555b0f7e19c`。首轮失败和预验证均未计入通过断言。

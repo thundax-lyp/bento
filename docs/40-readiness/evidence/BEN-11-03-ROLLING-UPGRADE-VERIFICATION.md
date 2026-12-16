@@ -2,7 +2,7 @@
 
 ## 2026-12-15 双副本功能验收
 
-用户经 MASTER 核准 A 线在独立双副本 K3s、真实 OIDC 和原生 DSH 长连接下，用相邻且程序有差异的两个主干构建完成功能验收，仅在独立资源执行升级和中断恢复，生产版本与负载另验。原答为“核准上述功能验收和独立演练”。运行编号 `ben1103-d22f849`。受控原件由 A 线维护，按运行编号查阅 `normal.log`、`interrupted.log` 和 `delta.log`。
+用户经 MASTER 核准在独立双副本 K3s、真实 OIDC 和原生 DSH 长连接下，用相邻且程序有差异的两个主干构建完成功能验收，仅在独立资源执行升级和中断恢复，生产版本与负载另验。原答为“核准上述功能验收和独立演练”。运行编号 `ben1103-d22f849`。受控原件由维护，按运行编号查阅 `normal.log`、`interrupted.log` 和 `delta.log`。
 
 主干第一父链 `f8cf4738baa154318de537658ef145199ed89ba9` → `fc9cd25a9b48777fdf0e7e6e8e1de539b81399a4`。后者的 Server 树与起点 `d22f849` 一致。#179 新增 HostPath 物理回收配置校验。对同一份缺少销毁配置但开启物理回收的配置执行两版 loadConfig，旧版接受，新版拒绝。演练关闭该可选功能。两版均已含下文历史迁移列，均验证为 timestamp with time zone。
 
@@ -34,26 +34,26 @@
 
 ## 历史演练的范围与版本
 
-BEN-P02 开发阶段，在 C checkout 的 `ce92e202059184e13d4e39fd8d4393ae65b88425` 基线上编写验收入口。运行的是同一仓库中 [PR #82](https://github.com/thundax-lyp/bento/pull/82) 合入前后的两个版本。旧版为 `2a56731f2fb8115b3dcb260bdef25cc46aeb4516`，新版为 `6433f8394451e25f42cf9bb4f0807fdaf1a06fd7`。新版启动时为关停操作增加可空的 `write_release_confirmed_at` 列，并在处置查询中读取它。重新部署旧版时保留该列。验收脚本在升级前确认该列不存在，在混合版本和回退后确认其类型为 `timestamp with time zone`，并核对两版读取原 Workspace 及运营处置结果一致。
+BEN-P02 开发阶段，在任务仓库的 `ce92e202059184e13d4e39fd8d4393ae65b88425` 基线上编写验收入口。运行的是同一仓库中 [PR #82](https://github.com/thundax-lyp/bento/pull/82) 合入前后的两个版本。旧版为 `2a56731f2fb8115b3dcb260bdef25cc46aeb4516`，新版为 `6433f8394451e25f42cf9bb4f0807fdaf1a06fd7`。新版启动时为关停操作增加可空的 `write_release_confirmed_at` 列，并在处置查询中读取它。重新部署旧版时保留该列。验收脚本在升级前确认该列不存在，在混合版本和回退后确认其类型为 `timestamp with time zone`，并核对两版读取原 Workspace 及运营处置结果一致。
 
 演练使用独立单节点 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、PostgreSQL 17.11、静态 HostPath PV 和真实 Kubernetes Provider。两个 Bento Server Pod 经同一个 Kubernetes Service 提供门户，验收另外用 Pod 转发记录指定副本的响应。通过已有的 [流式应用夹具](../../../scripts/acceptance/fixtures/ben-02-03/main.go) 驱动真实 Bento Gateway 的访问签发、票据兑换和重连。登录部分只使用 OIDC discovery 夹具和预置短期测试会话。传输探针使用集群内 HTTP 和回环 Pod 转发。核准目标的多节点、入口 TLS、真实 DSH WebSocket、目标存储与容量、连续性指标仍待验。
 
 ## 复跑与清理
 
-在 C checkout 根目录运行。前置条件为可用的 Docker、kubectl、Node.js、Go，及本轮独有的网络、空数据库和 K3s 节点。先确认以下资源名空闲。
+在仓库根目录运行。前置条件为可用的 Docker、kubectl、Node.js、Go，及本轮独有的网络、空数据库和 K3s 节点。将 `FIXTURE_NAME` 设为[滚动升级脚本](../../../scripts/acceptance/ben-11-03-rollout.mjs)生成的 `prefix`，先确认以下资源名空闲。
 
 ```sh
-docker network create bento-c-ben1103
-docker run -d --name bento-c-ben1103-k3s --hostname bento-c-ben1103 \
-  --network bento-c-ben1103 --privileged -p 127.0.0.1::6443 \
+docker network create ${FIXTURE_NAME:?}
+docker run -d --name ${FIXTURE_NAME:?}-k3s --hostname ${FIXTURE_NAME:?} \
+  --network ${FIXTURE_NAME:?} --privileged -p 127.0.0.1::6443 \
   rancher/k3s:v1.34.1-k3s1 server --disable=traefik --disable=servicelb --tls-san=127.0.0.1
-docker run -d --name bento-c-ben1103-pg --network bento-c-ben1103 \
+docker run -d --name ${FIXTURE_NAME:?}-pg --network ${FIXTURE_NAME:?} \
   -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17
 scratch=$(mktemp -d)
 chmod 700 "$scratch"
-# 等到 docker exec bento-c-ben1103-k3s kubectl get nodes 显示 Ready。
-port=$(docker port bento-c-ben1103-k3s 6443/tcp | cut -d : -f 2)
-docker exec bento-c-ben1103-k3s cat /etc/rancher/k3s/k3s.yaml |
+# 等到 docker exec ${FIXTURE_NAME:?}-k3s kubectl get nodes 显示 Ready。
+port=$(docker port ${FIXTURE_NAME:?}-k3s 6443/tcp | cut -d : -f 2)
+docker exec ${FIXTURE_NAME:?}-k3s cat /etc/rancher/k3s/k3s.yaml |
   sed "s/127.0.0.1:6443/127.0.0.1:$port/" > "$scratch/kubeconfig"
 chmod 600 "$scratch/kubeconfig"
 kubectl --kubeconfig "$scratch/kubeconfig" apply -k deploy/kubernetes/controller
@@ -76,24 +76,24 @@ ENV K3S_DATA_DIR=/tmp/k3s HOME=/tmp
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/bento-server"]
 IMAGE
-  docker build -t "bento-c-ben1103:$ref" "$scratch/$ref"
+  docker build -t "${FIXTURE_NAME:?}:$ref" "$scratch/$ref"
 done
 mkdir "$scratch/fixture"
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$scratch/fixture/fixture" \
   scripts/acceptance/fixtures/ben-02-03/main.go
 chmod 0755 "$scratch/fixture/fixture"
 docker build -f scripts/acceptance/fixtures/ben-02-03/Dockerfile \
-  -t bento-c-ben1103:stream "$scratch/fixture"
+  -t ${FIXTURE_NAME:?}:stream "$scratch/fixture"
 docker pull node:22-alpine
-for image in bento-c-ben1103:2a56731 bento-c-ben1103:6433f83 bento-c-ben1103:stream node:22-alpine; do
-  docker save --platform linux/arm64 "$image" | docker exec -i bento-c-ben1103-k3s ctr images import -
+for image in ${FIXTURE_NAME:?}:2a56731 ${FIXTURE_NAME:?}:6433f83 ${FIXTURE_NAME:?}:stream node:22-alpine; do
+  docker save --platform linux/arm64 "$image" | docker exec -i ${FIXTURE_NAME:?}-k3s ctr images import -
 done
 kubectl --kubeconfig "$scratch/kubeconfig" -n agent-sandbox-system rollout status \
   deployment/agent-sandbox-controller --timeout=120s
 BENTO_ROLLOUT_TEST_KUBECONFIG="$scratch/kubeconfig" node scripts/acceptance/ben-11-03-rollout.mjs
 ```
 
-采集退出码、版本镜像 ID、迁移前后字段类型、Deployment 事件、原卷 UID 和文件 SHA-256。实测 Docker VM 约有 4.7 GiB 可用，默认阈值曾触发 `DiskPressure`。本轮重建独占节点时追加 `--kubelet-arg=eviction-hard=nodefs.available<2%,imagefs.available<2%,memory.available<100Mi`、`--kubelet-arg=image-gc-high-threshold=98` 和 `--kubelet-arg=image-gc-low-threshold=96`，在 Shell 中用引号保护包含 `<` 的参数。一次复验使用一套空环境。记录取证后移除本轮两个专用容器及其卷、本轮网络、三个带 `bento-c-ben1103` 标签的镜像和临时 kubeconfig。工作负载命名空间内的 PV 后端目录随本轮 K3s 容器一同移除。
+采集退出码、版本镜像 ID、迁移前后字段类型、Deployment 事件、原卷 UID 和文件 SHA-256。实测 Docker VM 约有 4.7 GiB 可用，默认阈值曾触发 `DiskPressure`。本轮重建独占节点时追加 `--kubelet-arg=eviction-hard=nodefs.available<2%,imagefs.available<2%,memory.available<100Mi`、`--kubelet-arg=image-gc-high-threshold=98` 和 `--kubelet-arg=image-gc-low-threshold=96`，在 Shell 中用引号保护包含 `<` 的参数。一次复验使用一套空环境。记录取证后移除本轮两个专用容器及其卷、本轮网络、三个带 `${FIXTURE_NAME:?}` 标签的镜像和临时 kubeconfig。工作负载命名空间内的 PV 后端目录随本轮 K3s 容器一同移除。
 
 ## 实测结果
 
@@ -107,4 +107,4 @@ BENTO_ROLLOUT_TEST_KUBECONFIG="$scratch/kubeconfig" node scripts/acceptance/ben-
 
 ## 历史验收记录
 
-2026-12-11，BEN-11-03 在 C 线独立双副本 K3s 与 PostgreSQL 上完成相邻版本滚动升级和中断回退。真实 Provider 共享原绑定与 PVC，旧新副本在迁移后读取同一 Workspace 并同键重放同一未决操作。健康旧副本承接请求，回退恢复流连接，原文件 SHA-256 一致。流式后端与身份部分使用测试夹具，核准部署、入口排空与生产连续性指标仍待验。
+2026-12-11，BEN-11-03 在独立双副本 K3s 与 PostgreSQL 上完成相邻版本滚动升级和中断回退。真实 Provider 共享原绑定与 PVC，旧新副本在迁移后读取同一 Workspace 并同键重放同一未决操作。健康旧副本承接请求，回退恢复流连接，原文件 SHA-256 一致。流式后端与身份部分使用测试夹具，核准部署、入口排空与生产连续性指标仍待验。

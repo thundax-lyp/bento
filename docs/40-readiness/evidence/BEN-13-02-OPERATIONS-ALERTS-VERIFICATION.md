@@ -1,18 +1,18 @@
 # BEN-13-02 异常发现及响应开发联验
 
-## 2026-12-16 L3 应用复验
+## 2026-12-16 应用复验
 
-server-007 交互登录后核实 L3 五容器停止，另起 postgres:17（82903352d6fa，17.11，512 MiB，单核），独立匿名卷、空 public schema、回环 58083。宿主前后可用 24 GiB。按下表同一夹具和断言复跑，MASTER 独立核对 34bfcf2、L3 原件及六组开启和结案记录，确认 BEN-13-02 五类应用功能验收通过。生产 P05、K8S-P09 另验。
+确认依赖无冲突后启动独立 postgres:17（82903352d6fa，17.11，512 MiB，单核），独立匿名卷、空 public schema、仅绑定回环接口。按下表同一夹具和断言复跑，MASTER 独立核对 34bfcf2、原件及六组开启和结案记录，确认 BEN-13-02 五类应用功能验收通过。生产 P05、K8S-P09 另验。
 
 从 34bfcf2 用 Go 1.25.3 在本机执行 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server test -c ./internal/server -o /tmp/server.test`，上传后两端 SHA-256 均为 `a86645092d343197a66fffbbf63dabf0241a30e0d5006a24d90aef1a6fd5aa5e`。在专属目录配置 BENTO_AUTH_TEST_DATABASE_URL 指向独立库，执行 `./server.test -test.run '^TestOperationsAlerts$' -test.count=1 -test.v`，12.27 秒 PASS，无跳过。
 
-逐对核对 6 次开启和 6 次结案，Workspace、原操作、类型和开启时间一致。ID 2 为 rejection_cleared，表示拒绝解除，其余结果与下表相同。下述日志敏感标记零命中。已清理远端目录、容器和匿名卷。项目外复核件 `~/.local/state/bento-b/evidence/BEN-13-02/l3-34bfcf2/run.log` 两端 SHA-256 均为 `3abdf126ba42b2a34be204bcb9719df72f75faa348db8309e4a0d5261949c36d`。
+逐对核对 6 次开启和 6 次结案，Workspace、原操作、类型和开启时间一致。ID 2 为 rejection_cleared，表示拒绝解除，其余结果与下表相同。下述日志敏感标记零命中。已清理远端目录、容器和匿名卷。项目外复核件 `${EVIDENCE_ROOT}/BEN-13-02/34bfcf2/run.log` 两端 SHA-256 均为 `3abdf126ba42b2a34be204bcb9719df72f75faa348db8309e4a0d5261949c36d`。
 
 ## 2026-12-16 本机预验
 
-B 线从 e1a2fbe 到 34bfcf2。本机 macOS arm64、Go 1.25.3、独占 PostgreSQL 17.12，沿用下述双 handler、测试 OIDC、HTTPS、Gateway 与回环接收器。五类应用回归通过，随后在 L3 复验。初次连接时 server-007 别名无法解析，环境文件目标未登录成功，未确认 L3 部署或资源状态。本次临时库已停止并清理。
+从 e1a2fbe 到 34bfcf2。本机 macOS arm64、Go 1.25.3、独占 PostgreSQL 17.12，沿用下述双 handler、测试 OIDC、HTTPS、Gateway 与回环接收器。五类应用回归通过，随后在独立环境复验。初次未能连接测试主机，未确认部署或资源状态。本次临时库已停止并清理。
 
-原件位于本线 `~/.local/state/bento-b/evidence/BEN-13-02/e1a2fbe-b/`。按下文单测命令复跑。before.log 在新断言下报 `connection_capacity: missing or mismatched original operation`。after.log 实跑 12.14 秒通过，SHA-256 为 `9b4032eb01bd8745c5c071ccfa1f2ef1ba85317f14b17cf951d9d36a70ccff6f`。
+原件位于本次测试 `${EVIDENCE_ROOT}/BEN-13-02/e1a2fbe-b/`。按下文单测命令复跑。before.log 在新断言下报 `connection_capacity: missing or mismatched original operation`。after.log 实跑 12.14 秒通过，SHA-256 为 `9b4032eb01bd8745c5c071ccfa1f2ef1ba85317f14b17cf951d9d36a70ccff6f`。
 
 | 告警 ID | 注入与恢复                                                       | 结案结果                                                    |
 | ------- | ---------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -30,7 +30,7 @@ B 线从 e1a2fbe 到 34bfcf2。本机 macOS arm64、Go 1.25.3、独占 PostgreSQ
 
 ## 历史开发联验
 
-Bento B，独占 l3，checkout 为 `/Volumes/storage/workspace/bento-b`。起始主干为 `fa6acc74df15bb50886e032a48587a76d0f565d9`。候选实现、测试和本证据随同一提交交付，复跑时用 `git rev-parse HEAD` 记录候选 SHA。验收对应 BEN-P05 的开发联验。
+使用独占测试环境，起始主干为 `fa6acc74df15bb50886e032a48587a76d0f565d9`。候选实现、测试和本证据随同一提交交付，复跑时用 `git rev-parse HEAD` 记录候选 SHA。验收对应 BEN-P05 的开发联验。
 
 ## 正常入口与投递
 
@@ -69,3 +69,13 @@ npm run check
 生产值班接收端、投递和升级时限、实际 CSI 故障及资源基线、目标私网拓扑、工单联动和留存策略须在 [Kubernetes P09](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p09-滚动升级运营告警与维护) 联验。当前代理与存储告警来自请求观测，容量水位覆盖 Bento Gateway 持久连接配额。
 
 完整 PostgreSQL 回归中，`TestAdmissionHTTP/WorkspaceDisposition` 在旧销毁夹具中失败。用起始 SHA 对本次 Go 改动做只读源文件覆盖后，独立执行 `go test ./internal/server -run '^TestAdmissionHTTP$' -count=1` 复现相同的销毁储存回收状态断言。其余隔离回归用 `-skip '^TestAdmissionHTTP$'` 复跑。
+
+## 2026-12-16 旧版容量告警回查
+
+基于 `4a3f2f6cff3fcf5b443879a9302eb70414eb1dbd` 的本次增量回归通过。四条长连接建立后，将未结告警的操作编号置空以模拟旧版记录。释放连接后，按告警编号查到原操作及结案结果。已结案历史和此前投递的消息未改写。
+
+使用独占空白 PostgreSQL 17.12 测试库，配置 `BENTO_AUTH_TEST_DATABASE_URL`，确认专项执行且无跳过。
+
+```sh
+go -C apps/bento-server test -race -count=1 -v -run '^(TestOperationsAlerts)$' ./internal/server
+```
