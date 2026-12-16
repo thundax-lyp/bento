@@ -1,14 +1,16 @@
 # BEN-05-04 节点失联时的写入权验证
 
+复跑时按[测试入口](../../../apps/bento-server/internal/workspace/node_partition_kubernetes_test.go)的场景名和运行编号设置 `FIXTURE_NAME`，用于匹配专属节点和资源名称。
+
 失联期间两次 409 保留了旧写入端的保护。核对断电和旧卷分离后再判断新节点能否写入。应用数据连续性见 [BEN-05-09](BEN-05-09-DSH-RECONNECT-VERIFICATION.md)。相关 PR [#165](https://github.com/thundax-lyp/bento/pull/165)。
 
-## 2026-12-14 B 线 A04 正式验收
+## 2026-12-14 A04 正式验收
 
 **BEN-05-04 通过。** 用户在主会话核准本项使用独占双 K3s、两个沙盒候选节点、真实 CSI、独立 Fence、双 Server、原生 DSH、Keycloak 和 HTTPS。旧节点失联且仍可写时，两副本均拒绝重开。独立观察器确认原客体断电、原卷解绑后，Server 先提交写入权回收，再接受新代次。接替节点从同一原卷读回已确认文件和失联期写入，并完成新文件写入。判据见[需求](../../10-requirements/BENTO-REQUIREMENTS.md)和 [K8S-P04](../KUBERNETES-PRODUCTION-CHECKLIST.md#k8s-p04-沙盒与存储单节点故障旧写入权回收) 的节点失联步骤。
 
 ### 版本与验证条件
 
-- 四线 main、origin/main 和任务基线均为 `60b8ec9ac23249fb3cb67189379faf845a98abaf`。任务分支 `codex/ben-05-04-a04` 先后同步 #162、#163，至 `2439893906a852fd4951bd5f8b8d6c3a85d6b843`，仅文档变化。两份 Server 均沿用 [#161](https://github.com/thundax-lyp/bento/pull/161) 合入版，Go 1.25.3 在 apps/bento-server 以 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$OUT/bento-server" .` 构建。两 Pod imageID 均为 `sha256:2450f1ef2848487e59bf229603b3975cc86a992b6aaf7eaee87d3e92cdce073b`，`sha256sum /proc/1/exe` 均为 `9ba54c5e498cdf6e3249723735f84c12f44b69520cd86d7a32b41f75db386ff7`。
+- 各仓库的 main、origin/main 和任务基线均为 `60b8ec9ac23249fb3cb67189379faf845a98abaf`。任务分支 `codex/ben-05-04-a04` 先后同步 #162、#163，至 `2439893906a852fd4951bd5f8b8d6c3a85d6b843`，仅文档变化。两份 Server 均沿用 [#161](https://github.com/thundax-lyp/bento/pull/161) 合入版，Go 1.25.3 在 apps/bento-server 以 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$OUT/bento-server" .` 构建。两 Pod imageID 均为 `sha256:2450f1ef2848487e59bf229603b3975cc86a992b6aaf7eaee87d3e92cdce073b`，`sha256sum /proc/1/exe` 均为 `9ba54c5e498cdf6e3249723735f84c12f44b69520cd86d7a32b41f75db386ff7`。
 - 原生 DSH 0.2.2-rc.5，沿用[升级演练](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md)中在 364cea8 镜像上更新 [#159](https://github.com/thundax-lyp/bento/pull/159) 合入版 `29d50360d269224b7d2e6af6174ff0f1235e21f6` 的 host.mjs、client.mjs 后构建的镜像。两候选节点实际导入 imageID `sha256:0b1b21be344f2f7a6d9a15180de105816dabbb318a742546695b5a59f3e592e1`。旧端 Node SHA-256 为 `bc17c508ffeed0ec622934f9b7fa72f8e78da65350e63c3eceb56fa688aa5e12`，两端 start.mjs 均为 `3fb2aea14b9fa59d9419c3ec36e92bc2ca52e96ef231ff6c4b5841be18893f04`。
 - Lima 2.2.0、QEMU 8.2.2/KVM、Ubuntu 24.04.5 amd64、独占 user-v2 网络。四台客体各 3 vCPU、40 GiB，平台 5 GiB，沙盒控制面及两个候选节点各 4 GiB。K3s v1.34.1+k3s1，平台独立 PostgreSQL 17.11、Keycloak 26.8.2 临时 realm、NGINX 1.27、临时 TLS 证书，沙盒 Agent Sandbox v1.0.10。沙盒三节点各承载一份 Longhorn V1 副本。固定 `driver.longhorn.io`、1 GiB、ext4、ReadWriteOncePod、Retain、Immediate。常驻单节点 HostPath 和常驻 DSH 未参与。
 - [部署清单](../../../deploy/kubernetes/acceptance/ben-06-04/kustomization.yaml) 的控制节点和观察器写节点名改为本轮客体名，Longhorn v1.13.0 发布清单 SHA-256 为 `d0f99488e7b2789312d45b0127ce7388df71a971e6fca2085e88635303cc0a1f`。从 `b02b08e5f3219a86432f8c5810e00f4c36c0a150` 执行 `CGO_ENABLED=0 go -C apps/bento-server build -trimpath -o "$PWD/observer" ./cmd/lima-longhorn-fence`，观察器 SHA-256 为 `304c3c5526fef036f273d3e2897bcc539dfc2e5d86c1c691d3c1815d56382123`。独立观察器与控制面读取的 kube-system UID 均为 `25d943e7-7c30-4c8c-a9e9-89a17bb30955`。Provider 对回执 get 为 yes、create 为 no。观察器仅可 patch 指定写节点，不能 patch 接替节点。
@@ -56,7 +58,7 @@
 
 核准范围为 BEN-05-04 的节点失联、单写入端和文件恢复。旧端隔离由独立客体断电及 CSI 解绑共同确认，未验证带电旧端仅靠存储撤权。旧节点停机后卷为 degraded，两个存活副本提供服务。未演练独立物理存储节点故障、三副本重建、整机失效、持续峰值负载或运营取回和销毁请求。K8S-P04 整项及生产准入另验。
 
-受控运行包 `BEN-05-04-B.tgz` 的 SHA-256 为 `07105251bc4d7cb11e1aa2ff4381c60152be4272cdbcf0742990a0c996a79418`。仅限获准访问 B 线验收产物的人员。解包后执行 `sha256sum -c SHA256SUMS.proof`。proof 内有 before、partition、blocked、receipt、fence、reopening、after-mount、final、http、events、浏览器日志和镜像摘要。临时浏览器脚本 browser.mjs 的 SHA-256 为 `51fb3cfd48dea8e698671579725ade6c8d82ec9e3fe31180fcbeba83462a071b`。复跑时将其置于 scripts/acceptance 下，另配独立测试域名、临时成员、证书公钥及空的输入目录，依次执行 initial、release、blocked、recover。另在本地执行 `go -C apps/bento-server test ./internal/environment -run '^TestFence' -count=1 -v` 通过。
+受控运行包 `BEN-05-04-B.tgz` 的 SHA-256 为 `07105251bc4d7cb11e1aa2ff4381c60152be4272cdbcf0742990a0c996a79418`。仅限获准访问验收产物的人员。解包后执行 `sha256sum -c SHA256SUMS.proof`。proof 内有 before、partition、blocked、receipt、fence、reopening、after-mount、final、http、events、浏览器日志和镜像摘要。临时浏览器脚本 browser.mjs 的 SHA-256 为 `51fb3cfd48dea8e698671579725ade6c8d82ec9e3fe31180fcbeba83462a071b`。复跑时将其置于 scripts/acceptance 下，另配独立测试域名、临时成员、证书公钥及空的输入目录，依次执行 initial、release、blocked、recover。另在本地执行 `go -C apps/bento-server test ./internal/environment -run '^TestFence' -count=1 -v` 通过。
 
 ### #164 合入后的影响复验
 
@@ -68,11 +70,11 @@
 
 ## 环境与执行入口
 
-基线为 `8901f51470015d652a0ea4e61f8a794d8085d03a`，执行分支为 `codex/ben-05-04`。使用本机 Docker Desktop Linux arm64 的独占网络 `bento-a-ben0504`，运行 K3s v1.34.1+k3s1 控制面、写入 worker、健康 worker 和独立 PostgreSQL 17.11。会话身份固定为验收成员与运营人员。测试使用实际 Workspace HTTP handler、Gateway access handler、PostgreSQL、Kubernetes Provider、Agent Sandbox 和 CSI，文件内容为合成数据。
+基线为 `8901f51470015d652a0ea4e61f8a794d8085d03a`，执行分支为 `codex/ben-05-04`。使用本机 Docker Desktop Linux arm64 的独占网络 `${FIXTURE_NAME}`，运行 K3s v1.34.1+k3s1 控制面、写入 worker、健康 worker 和独立 PostgreSQL 17.11。会话身份固定为验收成员与运营人员。测试使用实际 Workspace HTTP handler、Gateway access handler、PostgreSQL、Kubernetes Provider、Agent Sandbox 和 CSI，文件内容为合成数据。
 
-1. 启动名为 `bento-a-ben0504-api` 的 K3s server，指定 `--disable-agent` 并将 API 端口发布到宿主回环。两个 K3s agent 的节点名和 Docker 容器名分别为 `bento-a-ben0504-writer`、`bento-a-ben0504-healthy`，都用同一独占 Docker 网络连接该 server。写入节点启用根挂载传播。仅在独占测试节点上根据可用磁盘配置 kubelet 驱逐阈值。
-2. 应用 [Agent Sandbox 控制器](../../../deploy/kubernetes/controller/kustomization.yaml)，将控制器部署到健康 worker。在写入 worker 部署 HostPath CSI v1.17.1。使用上游 `deploy/kubernetes-1.30/hostpath` 内的驱动和 StatefulSet 清单，StatefulSet 保留 HostPath、attacher v4.8.0、provisioner v5.2.0、registrar v2.13.0，取消 HostPath 的独立 liveness sidecar 探针。应用 attacher 与 provisioner 的同版上游 RBAC。创建 `bento-a-ben0504-rwop` StorageClass，使用 `hostpath.csi.k8s.io`、`Immediate` 和 `Retain`。Provider 创建 `ReadWriteOncePod` PVC。
-3. 创建专用 `bento-a-ben0504` 和 `bento-a-ben0504-evidence` 命名空间。将[验收应用](../../../scripts/acceptance/fixtures/ben-02-03/main.go)编译为节点架构，作为 `fixture` 文件提供给[镜像构建](../../../scripts/acceptance/fixtures/ben-02-03/Dockerfile)，以 `bento-a-ben0504-fixture:1` 导入写入节点。将[现有 fence 观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go)编译到写入节点的 `/tmp/ben0504-fence`。该节点的 `/tmp/ben0504-config` 指向 agent 本地的 Kubernetes API 转发器 `https://127.0.0.1:6444`。宿主测试持有独立的管理 kubeconfig。确认 CSI 节点注册及控制器就绪后运行测试。
+1. 启动名为 `${FIXTURE_NAME}-api` 的 K3s server，指定 `--disable-agent` 并将 API 端口发布到宿主回环。两个 K3s agent 的节点名和 Docker 容器名分别为 `${FIXTURE_NAME}-writer`、`${FIXTURE_NAME}-healthy`，都用同一独占 Docker 网络连接该 server。写入节点启用根挂载传播。仅在独占测试节点上根据可用磁盘配置 kubelet 驱逐阈值。
+2. 应用 [Agent Sandbox 控制器](../../../deploy/kubernetes/controller/kustomization.yaml)，将控制器部署到健康 worker。在写入 worker 部署 HostPath CSI v1.17.1。使用上游 `deploy/kubernetes-1.30/hostpath` 内的驱动和 StatefulSet 清单，StatefulSet 保留 HostPath、attacher v4.8.0、provisioner v5.2.0、registrar v2.13.0，取消 HostPath 的独立 liveness sidecar 探针。应用 attacher 与 provisioner 的同版上游 RBAC。创建 `${FIXTURE_NAME}-rwop` StorageClass，使用 `hostpath.csi.k8s.io`、`Immediate` 和 `Retain`。Provider 创建 `ReadWriteOncePod` PVC。
+3. 创建专用 `${FIXTURE_NAME}` 和 `${FIXTURE_NAME}-evidence` 命名空间。将[验收应用](../../../scripts/acceptance/fixtures/ben-02-03/main.go)编译为节点架构，作为 `fixture` 文件提供给[镜像构建](../../../scripts/acceptance/fixtures/ben-02-03/Dockerfile)，以 `${FIXTURE_NAME}-fixture:1` 导入写入节点。将[现有 fence 观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go)编译到写入节点的 `/tmp/ben0504-fence`。该节点的 `/tmp/ben0504-config` 指向 agent 本地的 Kubernetes API 转发器 `https://127.0.0.1:6444`。宿主测试持有独立的管理 kubeconfig。确认 CSI 节点注册及控制器就绪后运行测试。
 4. 使用全新独占集群及 PostgreSQL 实例。测试建立独立数据库 schema。复跑前确保工作负载命名空间无旧 Pod 或 Job，证据命名空间无旧 fence 回执。测试结束后清理本轮 Docker 容器、网络、镜像和临时 kubeconfig。
 
 ```sh

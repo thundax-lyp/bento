@@ -40,14 +40,14 @@ BEN-03-01 已在隔离双副本 HTTPS 门户上从已就绪 Workspace 打开原�
 
 ## 2026-12-12 本机双 K3s 复跑
 
-WORKER C 从 `9f684b3bc237789a915022e40901db8ddb9e5046` 启动独立的 `bento-c-test` 平台和沙盒 K3s `v1.34.1+k3s1`。平台使用 NGINX HTTPS、Keycloak 26.8.2 和 PostgreSQL 17.12。沙盒使用 Agent Sandbox 1.0.10、HostPath CSI 1.17.1 和原生 DSH 0.2.2-rc.5。Chromium 经本线入口访问门户和环境域名，验证两个专用账号的正常会话。
+测试人员从 `9f684b3bc237789a915022e40901db8ddb9e5046` 启动独立的 `bento-fixture` 平台和沙盒 K3s `v1.34.1+k3s1`。平台使用 NGINX HTTPS、Keycloak 26.8.2 和 PostgreSQL 17.12。沙盒使用 Agent Sandbox 1.0.10、HostPath CSI 1.17.1 和原生 DSH 0.2.2-rc.5。Chromium 经本次测试入口访问门户和环境域名，验证两个专用账号的正常会话。
 
 ### 复跑
 
-1. 按 C 线环境说明取得共享时段并启动本线。记录平台和沙盒各自的 `kube-system` UID，确认两个 UID 不同。记录实际 Bento Server、原生 DSH 基础镜像与派生夹具镜像。
-2. 用 [固定 Messages 夹具](../../../scripts/acceptance/fixtures/ben-03-01/model.mjs) 启动仅在隔离网络可达的 HTTP 服务，端口为 `8787`。C 线将服务容器连接到 `bento-c-test` 的 `198.19.249.6`，不发布端口。用 [夹具镜像定义](../../../scripts/acceptance/fixtures/ben-03-01/Dockerfile) 从当前 DSH 镜像派生镜像。构建时指定 `--build-arg DSH_IMAGE=bento-local-dsh:9f684b3` 和 `--build-arg MODEL_URL=http://198.19.249.6:8787`。镜像复用原生 DSH 启动流程，模型使用占位 API key，并从测试网络的固定端点返回两个文本增量及 `message_stop`。
-3. 导入候选镜像到沙盒 K3s。更新本线平台 `bento-server-config` 的 `BENTO_DSH_IMAGE` 后重启 Server 部署。复用已有测试绑定时，为两位账号已经挂起的 Sandbox 同步修改其 Pod 模板镜像。首次分配时由 Provider 创建使用配置镜像的 Sandbox。
-4. 复制 [A01 示例配置](../../../scripts/acceptance/ben-a01.example.json) 到本线运行目录并填入隔离 HTTPS 域名，设置 `isolated: true`。将 `chromiumPath` 指向本线 Chromium 启动包装器，按本机入口脚本传递通配域名映射和该证书的 SPKI 指纹。将 `bindingCommand` 配成 [只读绑定观察器](../../../scripts/acceptance/ben-a02-kubernetes.mjs)。C 线的观察器通过沙盒节点内的 `kubectl` 和本轮续签的 `ben-a01-observer` kubeconfig 读取实际绑定。
+1. 按环境说明取得共享时段并启动本次测试。记录平台和沙盒各自的 `kube-system` UID，确认两个 UID 不同。记录实际 Bento Server、原生 DSH 基础镜像与派生夹具镜像。
+2. 用 [固定 Messages 夹具](../../../scripts/acceptance/fixtures/ben-03-01/model.mjs) 启动仅在隔离网络可达的 HTTP 服务，端口为 `8787`。将服务容器连接到 `bento-fixture` 的 `model.test`，不发布端口。用 [夹具镜像定义](../../../scripts/acceptance/fixtures/ben-03-01/Dockerfile) 从当前 DSH 镜像派生镜像。构建时指定 `--build-arg DSH_IMAGE=bento-local-dsh:9f684b3` 和 `--build-arg MODEL_URL=http://model.test:8787`。镜像复用原生 DSH 启动流程，模型使用占位 API key，并从测试网络的固定端点返回两个文本增量及 `message_stop`。
+3. 导入候选镜像到沙盒 K3s。更新本次测试平台 `bento-server-config` 的 `BENTO_DSH_IMAGE` 后重启 Server 部署。复用已有测试绑定时，为两位账号已经挂起的 Sandbox 同步修改其 Pod 模板镜像。首次分配时由 Provider 创建使用配置镜像的 Sandbox。
+4. 复制 [A01 示例配置](../../../scripts/acceptance/ben-a01.example.json) 到本次测试运行目录并填入隔离 HTTPS 域名，设置 `isolated: true`。将 `chromiumPath` 指向本次测试 Chromium 启动包装器，按本机入口脚本传递通配域名映射和该证书的 SPKI 指纹。将 `bindingCommand` 配成 [只读绑定观察器](../../../scripts/acceptance/ben-a02-kubernetes.mjs)。观察器通过沙盒节点内的 `kubectl` 和本轮续签的 `ben-a01-observer` kubeconfig 读取实际绑定。
 5. 从仓库根运行下列命令。使用新的输出文件路径，保留每次尝试的结果。
 
     ```sh
@@ -56,11 +56,11 @@ WORKER C 从 `9f684b3bc237789a915022e40901db8ddb9e5046` 启动独立的 `bento-c
     ```
 
 6. 核对每位账号经门户进入已就绪 Workspace。检查入口申请 `200`、票据兑换 `303`、原生文档和脚本与样式 `200`、原生 `/api/remote.mux` 升级 `101`。确认本轮发送和接收帧来自同一条升级连接，助手区域显示包含最后一个增量的完整回复并结束生成。前后对比两位账号各自的 Workspace、PVC UID、PV UID 和 Pod UID。以只读 PostgreSQL 查询核对 Gateway 授权、登录会话、Workspace 的成员归属，以及 Workspace 绑定与 Kubernetes 读回。
-7. 正常释放两个测试 Workspace，核对两次释放均完成后恢复平台 ConfigMap 和挂起 Sandbox 的原 DSH 镜像配置。清理本线临时夹具，按 C 线过程正常停机后归还共享时段。
+7. 正常释放两个测试 Workspace，核对两次释放均完成后恢复平台 ConfigMap 和挂起 Sandbox 的原 DSH 镜像配置。清理本次测试临时夹具，按既定流程正常停机后归还共享时段。
 
 ### 实测结果
 
-北京时间 13:41:08–13:41:26，`attempt03.json` 标记为 `scenario: BEN-03-01`、`mode: isolated`、`result: passed`，六项通过。本轮复用 C 线两个测试卷，先恢复各自 Workspace，再通过门户打开已就绪环境。
+北京时间 13:41:08–13:41:26，`attempt03.json` 标记为 `scenario: BEN-03-01`、`mode: isolated`、`result: passed`，六项通过。本轮复用两个测试卷，先恢复各自 Workspace，再通过门户打开已就绪环境。
 
 | 检查       | Alice                                                       | Bob                                                         |
 | ---------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
@@ -74,13 +74,13 @@ WORKER C 从 `9f684b3bc237789a915022e40901db8ddb9e5046` 启动独立的 `bento-c
 
 初次尝试期间，Bento 仍预期原镜像，因此待重开环境一直核对绑定。对齐 Provider 镜像配置后，诊断发现 Playwright 的 Node APIRequestContext 未走隔离 Chromium 的域名映射和证书路径。专用验收入口改由同一浏览器上下文读取门户摘要后通过。
 
-本机原件位于 `$RUN_ROOT/ben-03-01/`。浏览器 JSON 和数据库读回保留状态、计数及测试绑定标识。
+归档原件位于 `$RUN_ROOT/ben-03-01/`。浏览器 JSON 和数据库读回保留状态、计数及测试绑定标识。
 
 | 原件                | SHA-256                                                            |
 | ------------------- | ------------------------------------------------------------------ |
 | `attempt03.json`    | `71a789b7622ff461d1fccbfe4aea2008dfe6d0b480a9360899cb80796fae9435` |
 | `ownership-db.json` | `7fd59af4bb8703580c1ba2e37ac1e5a160582e29b3bf1a4bbf279ba3fcf386cc` |
 
-两次 Workspace 释放均为 `succeeded`，已恢复平台与 Sandbox 的原镜像配置，清理夹具并正常停止 C 线四只测试容器；共享时段已交还。原件为 `release.jsonl` 和 `stack-stop.log`。
+两次 Workspace 释放均为 `succeeded`，已恢复平台与 Sandbox 的原镜像配置，清理夹具并正常停止四只测试容器；共享时段已交还。原件为 `release.jsonl` 和 `stack-stop.log`。
 
 本轮通过本机双 K3s 的 BEN-03-01 路径。受控主机的固定流式夹具结果沿用 [BEN-A01 核准 MVP 记录](BEN-A01-DUAL-CLUSTER-BROWSER-VERIFICATION.md#2026-12-11-核准-mvp-目标)。组织生产 OIDC、入口和私网权限、生产 CSI 以及真实模型端点与推理结果待目标联验。

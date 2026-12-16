@@ -4,15 +4,15 @@
 
 本轮使用旧 PDF 上传扩展与放宽整读上限的镜像。结果只适用于该构建，不推定原生传输的容量。
 
-2026-12-15，B 线独占检测。四个实测档位中，只有 **1536 MiB** 在无 Node 预载的正序和逆序测试中均完成 1、10、100 MiB PDF 往返。建议相同版本、相同串行样本的后续联验先用 2 vCPU、1536 MiB。1024 与 1536 MiB 之间未测，未确定最低安全配额。未修改默认配置。
+2026-12-15，独占检测。四个实测档位中，只有 **1536 MiB** 在无 Node 预载的正序和逆序测试中均完成 1、10、100 MiB PDF 往返。建议相同版本、相同串行样本的后续联验先用 2 vCPU、1536 MiB。1024 与 1536 MiB 之间未测，未确定最低安全配额。未修改默认配置。
 
 本轮从 E2B Client Proxy 直接访问 DSH，绕过了 Bento Gateway。结果用于选择复验配置，不能据此判定 [BEN-08-01](../../10-requirements/BENTO-REQUIREMENTS.md#ben-08-e2b-与-openshell-后端接入) 或 BEN-P04 通过。既有 [BEN-12-03 集群验收](BEN-12-03-PDF-CONCURRENCY-VERIFICATION.md) 仅适用于原核准范围。
 
 ## 条件与复跑
 
-- 用户授权清场后仅启用 B 线。两端起始 Docker 容器为零。服务器物理内存 63975 MiB，初始可用 48193 MiB，已有交换占用 12670 MiB。独立 KVM 停机盘副本，12 vCPU、18 GiB、11 GiB 大页池。客户端在另一台机器，经回环转发访问。未启动 Bento 门户或业务数据库。
+- 在独占窗口内执行，测试前两端均无运行中的容器。独立 KVM 停机盘副本，12 vCPU、18 GiB、11 GiB 大页池。客户端在另一台机器，经回环转发访问。未启动 Bento 门户或业务数据库。
 - 本地仓库基线 `75587bc3b9f2cf5fd9c727ae36964c67b10a483e`。使用 E2B Embed 0.32.0、SDK 2.67.1、DSH 0.2.2-rc.5，amd64 运行包 SHA-256 为 `434f0fd4537d5a6bf2994ab1ac7bb2aa9cd7eef15bf5ff46d9b33c6f8ac233df`。不以 Bento 提交代替外部组件源码版本。缺独立的上游源码构建追溯。
-- 在受控原件目录 `/tmp/bento-b-e2b-memory/` 核对 `PLAN.md`、`build3.log`、`first.sha256`。首次拉取基础镜像失败，随后从同一 ben0801 父模板建四个 2 vCPU 模板，只调整内存。早期 b512 启动检查失败不计入正式样本。按 `run.mjs` 对每档新建沙盒，启动客体采样、部署运行包，登录后空闲 60 秒。先从小到大（c），再从大到小（d）。两组均保留客体采样，未向 Node 注入探针。
+- 在受控原件目录 `$RUN_ROOT` 核对 `PLAN.md`、`build3.log`、`first.sha256`。首次拉取基础镜像失败，随后从同一 ben0801 父模板建四个 2 vCPU 模板，只调整内存。早期 b512 启动检查失败不计入正式样本。按 `run.mjs` 对每档新建沙盒，启动客体采样、部署运行包，登录后空闲 60 秒。先从小到大（c），再从大到小（d）。两组均保留客体采样，未向 Node 注入探针。
 - 用 `client.mjs` 串行提交固定内容 PDF。Bento 插件 `workspace-pdf` 上传预期 201，DSH 原生 `workspaceFiles/readBytes` 下载预期 200，核对字节数和 SHA-256。每档文件删除后观察 60 秒，单请求限 120 秒。失败即终止该沙盒，后续尺寸记为未测。回收后核对 SDK 列表为空。
 - 以 `*.log` 的阶段边界和客体时差关联 `*.guest`。客体占用按 MemTotal 减 MemAvailable 估算，含系统和采样开销。DSH 主进程 RSS 包含共享页，不能与客体占用相加。约 200 毫秒采样可能漏峰，进程被杀以同一沙盒内核事件和 PID 对照为准。
 
@@ -54,7 +54,7 @@
 
 ## 探针定位与验收策略
 
-预载组只用于定位。以 `node-memory.mjs` 记录同 PID、同线程的 Node 内存计数。以下数值单位为 MiB，`arrayBuffers` 包含 Buffer，与 external 有重叠，不能相加，也不能直接当作进程 RSS。
+预载组只用于定位。以 `node-memory.mjs` 记录同 PID、同一环境的程的 Node 内存计数。以下数值单位为 MiB，`arrayBuffers` 包含 Buffer，与 external 有重叠，不能相加，也不能直接当作进程 RSS。
 
 - p512 下载 10 MiB 时，PID 1557 的 concatBegin、concatEnd、blobBegin、blobEnd 依次记录 39.1、49.1、59.1、69.1。同期 JS 堆约 203。整文件拼接、构造 Uint8Array 和 Blob 分别增加约一份文件大小。之后内核终止该进程。
 - p768 上传 100 MiB 时，PID 1589 的拼接前后从 120.2 增到 220.2，随后超时。该现象与[原上传实现](../../../deploy/images/dsh/pdf-import/host.mjs)收集分块后再拼接一致，未证实超时的唯一原因。
@@ -72,4 +72,4 @@ c90aee5ec220871b7f684e0ae8d4bbe8e90d07865fefa7b0a97bfc15e3843902  memory-10.pdf
 59dfac370fe9a10ed29edada17ae7a82adcdedfb84a42f05b6606146b7ad1bcf  memory-100.pdf
 ```
 
-最终清单 `final.sha256` 的 SHA-256 为 `6a0be5736cc2696764fad482fb04c8c3e44ebb02e676349eb27dd276f4a23a9f`，55 项校验一致。复跑条件见同目录 `HANDOFF.md`。关机时独立副本串口记录 nbd25 I/O 错误，随后停止临时 QEMU 并移除副本。北京时间 17:27:42 核实 B 线沙盒和两端 Docker 容器均为零，见 `release.log`。
+最终清单 `final.sha256` 的 SHA-256 为 `6a0be5736cc2696764fad482fb04c8c3e44ebb02e676349eb27dd276f4a23a9f`，55 项校验一致。复跑条件见同目录 `HANDOFF.md`。关机时独立副本串口记录 nbd25 I/O 错误，随后停止临时 QEMU 并移除副本。北京时间 17:27:42 核实沙盒和两端 Docker 容器均为零，见 `release.log`。

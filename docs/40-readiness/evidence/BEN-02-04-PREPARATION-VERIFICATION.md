@@ -2,15 +2,15 @@
 
 后端拒绝、容量不足、挂载失败和原生 DSH 启动失败均完成提示与恢复复验。首次配置无效的样本不计入这四项。相关 PR [#160](https://github.com/thundax-lyp/bento/pull/160)。
 
-## 2026-12-14 C 线双集群正式复验
+## 2026-12-14 双集群正式复验
 
-BEN-02-04（A04）通过。用户本轮单独核准四类故障与恢复。仅操作受控主机的 C 线独立临时集群、成员与卷。常驻入口和绑定未切换，结束时常驻两个 Pod 零重启，两块 PVC 仍绑定原 PV。结论限于首次分配，不外推到其他后端或整个 A04。
+BEN-02-04（A04）通过。用户本轮单独核准四类故障与恢复。仅操作受控主机的独立临时集群、成员与卷。常驻入口和绑定未切换，结束时常驻两个 Pod 零重启，两块 PVC 仍绑定原 PV。结论限于首次分配，不外推到其他后端或整个 A04。
 
 ### 版本和边界
 
 源码 `29d50360d269224b7d2e6af6174ff0f1235e21f6`。与 `765bf2a` 比较，运行变更仅为 #159 PDF 扩展。两份 Server 的 imageID 均为 `sha256:e8e2f602cb177cb12be4c86e690a370a6d05764b729363b212c8e83ab7f04280`，各自进程 SHA-256 均为 `b692505243e6e12e921ff0f99e708880ff4548fee4ef3127c38c6e6fa609333d`。沿用原生 DSH 0.2.2-rc.5 基层，按当前源码重新复制启动文件与扩展。运行 imageID 为 `sha256:f5c3b14f724ef7d1ff1e579a69663b6f3e7bf62244ab497f9c29815da217b462`。容器内 host.mjs、client.mjs 的 SHA-256 分别为 `26933292fd5b4a116512e00c6be983df34fa5dd057b90d97c0f5a5df39ab6f70`、`78e70b894a01c2ded1ec5417aa035fc3c4653e4c0ee4038c9d43e9597cff1e6b`，与源码一致。
 
-双 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、RWOP、PostgreSQL 17、Keycloak 26.8.2。独立网络内 HTTPS 18084，门户与 OIDC 发现链校验通过。Chromium 160.0.8195.19 固定临时叶证书公钥，经门户登录和点击。Provider 角色可列举命名空间 Event。
+双 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、RWOP、PostgreSQL 17、Keycloak 26.8.2。独立网络内 HTTPS 门户端口，门户与 OIDC 发现链校验通过。Chromium 160.0.8195.19 固定临时叶证书公钥，经门户登录和点击。Provider 角色可列举命名空间 Event。
 
 ### 复跑与结果
 
@@ -29,7 +29,7 @@ BEN-02-04（A04）通过。用户本轮单独核准四类故障与恢复。仅�
 
 ### 原始证据
 
-C 线受控目录 `ben0204-29d5036/evidence`，清单 SHA-256 为 `97e25de03be87d1dcfd71797d789aa3b3b2f7360933bbf5b4220b15c51f2ad3f`。执行 `sha256sum -c SHA256SUMS`。核对 preflight.txt、images.txt、live.txt、各阶段浏览器日志、operations.log、events.txt、crash.txt、links.txt、ready.txt、seed.txt、seed5.txt 和 final.txt。浏览器观察脚本为 run.mjs，终态回查为 verify.sh 与 verify.mjs。复跑时更新临时环境地址，使用空的信号目录，在确认故障并修复后创建对应成员的 .go 文件。不得重用常驻成员或卷。
+受控目录 `ben0204-29d5036/evidence`，清单 SHA-256 为 `97e25de03be87d1dcfd71797d789aa3b3b2f7360933bbf5b4220b15c51f2ad3f`。执行 `sha256sum -c SHA256SUMS`。核对 preflight.txt、images.txt、live.txt、各阶段浏览器日志、operations.log、events.txt、crash.txt、links.txt、ready.txt、seed.txt、seed5.txt 和 final.txt。浏览器观察脚本为 run.mjs，终态回查为 verify.sh 与 verify.mjs。复跑时更新临时环境地址，使用空的信号目录，在确认故障并修复后创建对应成员的 .go 文件。不得重用常驻成员或卷。
 
 ## 早期验证与复跑记录
 

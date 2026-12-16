@@ -2,11 +2,11 @@
 
 四种卷异常均阻止进入，恢复后从原路径读回原文件。缺卷用缺失的 PVC 引用验证，未销毁原盘。相关 PR [#161](https://github.com/thundax-lyp/bento/pull/161)。
 
-## 2026-12-14 B 线 A04 原卷异常与恢复
+## 2026-12-14 A04 原卷异常与恢复
 
 ### 结论与范围
 
-BEN-05-02 在核准环境正式复验通过。依据[原卷异常要求](../../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)，每轮分别核对门户、打开操作、写入入口、原绑定、CSI 实际挂载和对照文件。[A 线真实错挂载](BEN-02-05-BINDING-VERIFICATION.md#a-线独立真实错绑补验)验证了在用绑定失配时的保护，错挂时 Pod UID 同时改变。本次从已确认停止的状态重开，单独覆盖发布新绑定前的保护。
+BEN-05-02 在核准环境正式复验通过。依据[原卷异常要求](../../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)，每轮分别核对门户、打开操作、写入入口、原绑定、CSI 实际挂载和对照文件。[真实错挂载](BEN-02-05-BINDING-VERIFICATION.md#独立真实错绑补验)验证了在用绑定失配时的保护，错挂时 Pod UID 同时改变。本次从已确认停止的状态重开，单独覆盖发布新绑定前的保护。
 
 ### 版本和条件
 
@@ -44,14 +44,14 @@ BEN-05-02 在核准环境正式复验通过。依据[原卷异常要求](../../1
 
 ## 历史隔离环境与验收范围
 
-- 起始提交 `9cffe836777695eb0bccd352b487011bedd60ff3`。C 线 `codex/ben-05-02` 使用独占 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11。集群只有一个节点。
+- 起始提交 `9cffe836777695eb0bccd352b487011bedd60ff3`。`codex/ben-05-02` 使用独占 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11。集群只有一个节点。
 - [验收测试](../../../apps/bento-server/internal/workspace/reopen_kubernetes_test.go)挂载 Server 的实际 Workspace HTTP handler、Gateway access handler、PostgreSQL 存储和 Kubernetes Provider。会话身份由测试固定，文件由测试容器内写入和读回。测试按持久化的计划时间调用生产关停与重开 worker 的单次推进方法。
 - A04 目标环境仍需核对实际 CSI、部署身份、原生 DSH 浏览器文件路径以及不删除原卷的故障恢复过程。[A04 验收要求](../../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)
 
 ## 复验
 
-1. 在独占 Docker 节点 `bento-c-ben0502` 中启动 K3s，通过回环发布 API 端口并配置 `default` context。应用[控制器清单](../../../deploy/kubernetes/controller/kustomization.yaml)，创建 `bento-c-ben0502` 和 `bento-c-ben0502-evidence`。本次在独占节点容器内执行 `mount --make-rshared /` 启用挂载传播。使用 HostPath CSI 的 `default/csi-hostpathplugin-0`，保留 HostPath v1.17.1、attacher v4.8.0、provisioner v5.2.0 和 node-driver-registrar v2.13.0，应用 attacher 和 provisioner 同版本上游 RBAC 后确认节点已注册该驱动。创建 `bento-c-ben0502-rwop` StorageClass，选择 `hostpath.csi.k8s.io`、`Immediate` 和 `Retain`。
-2. 用[验收应用 Dockerfile](../../../scripts/acceptance/fixtures/ben-02-03/Dockerfile)构建并导入 `bento-c-ben0502-fixture:1`。编译匹配节点架构的[节点观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go)，放在节点容器的 `/tmp/bento-c-fence`。隔离观察器从节点 kubeconfig 核对原 CRI 与 CSI 卸载并发布回执。
+1. 在独占 Docker 节点 `bento-test-ben0502` 中启动 K3s，通过回环发布 API 端口并配置 `default` context。应用[控制器清单](../../../deploy/kubernetes/controller/kustomization.yaml)，创建 `bento-test-ben0502` 和 `bento-test-ben0502-evidence`。本次在独占节点容器内执行 `mount --make-rshared /` 启用挂载传播。使用 HostPath CSI 的 `default/csi-hostpathplugin-0`，保留 HostPath v1.17.1、attacher v4.8.0、provisioner v5.2.0 和 node-driver-registrar v2.13.0，应用 attacher 和 provisioner 同版本上游 RBAC 后确认节点已注册该驱动。创建 `bento-test-ben0502-rwop` StorageClass，选择 `hostpath.csi.k8s.io`、`Immediate` 和 `Retain`。
+2. 用[验收应用 Dockerfile](../../../scripts/acceptance/fixtures/ben-02-03/Dockerfile)构建并导入 `bento-test-ben0502-fixture:1`。编译匹配节点架构的[节点观察器](../../../apps/bento-server/cmd/hostpath-fence/main.go)，放在节点容器的 `/tmp/${BENTO_REOPEN_TEST_NODE}-fence`。隔离观察器从节点 kubeconfig 核对原 CRI 与 CSI 卸载并发布回执。
 3. 为同一 API 配置另一份 kubeconfig，使用工作负载命名空间内的短期 ServiceAccount token。授权读取 Sandbox，核对 `auth can-i get pvc` 返回 `no`。实际管理员观测持续使用原 kubeconfig。启动专用 PostgreSQL，测试会自行创建并清理独立 schema。
 4. 运行以下命令。每次完整重跑使用全新的独占集群或已清理的测试资源。其他独占节点通过 `BENTO_REOPEN_TEST_NODE` 指定容器名、节点名和工作负载命名空间，并使用同名前缀的镜像、回执命名空间和 StorageClass。
 
@@ -92,15 +92,15 @@ Server 绑定不符阶段以替身返回归属一致的就绪观测，分别报�
 
 ## 独占复跑
 
-2026-12-11 10:43:33（北京时间），在受控主机的 C 线目录 `$RUN_ROOT/ben0502` 启动正式复跑。`scenario.log` 首两行记录启动时间、主机、资源和实际 Go 测试入口。节点与命名空间为 `bento-l4-ben0502`，PostgreSQL 容器为 `bento-l4-ben0502-db`。环境为 Linux amd64，K3s、Agent Sandbox、HostPath CSI 和 PostgreSQL 版本与本机验收相同。镜像在本机拉取后导入独占 K3s。
+2026-12-11 10:43:33（北京时间），在受控主机的专用目录 `$RUN_ROOT/ben0502` 启动正式复跑。`scenario.log` 首两行记录启动时间、主机、资源和实际 Go 测试入口。节点与命名空间为 `bento-test-ben0502`，PostgreSQL 容器为 `bento-test-ben0502-db`。环境为 Linux amd64，K3s、Agent Sandbox、HostPath CSI 和 PostgreSQL 版本与本机验收相同。镜像在本机拉取后导入独占 K3s。
 
 ```text
-BEN-05-02 start=2026-12-11T10:43:33+08:00 host=受控主机 node=bento-l4-ben0502 postgres=bento-l4-ben0502-db
+BEN-05-02 start=2026-12-11T10:43:33+08:00 host=受控主机 node=bento-test-ben0502 postgres=bento-test-ben0502-db
 === RUN   TestReopenOriginalVolumeKubernetesHTTP
 --- PASS: TestReopenOriginalVolumeKubernetesHTTP (76.49s)
 ```
 
-以 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server test -c -o <产物路径> ./internal/workspace` 生成并上传验收二进制。两端 SHA-256 均为 `7d2f06a6b8c201e36e8a6e8c956c9285a059b2f330cf67f2bcf97ff3c1f1060c`。远端设置上节环境变量和 `BENTO_REOPEN_TEST_NODE=bento-l4-ben0502`，执行 `./workspace.test -test.run '^TestReopenOriginalVolumeKubernetesHTTP$' -test.count=1 -test.v`。首次启动因 Kubernetes CLI 的 stderr 警告干扰节点名校验而在发起 Workspace 请求前退出。正式复跑读取 stdout 并在错误时保留 stderr。
+以 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C apps/bento-server test -c -o <产物路径> ./internal/workspace` 生成并上传验收二进制。两端 SHA-256 均为 `7d2f06a6b8c201e36e8a6e8c956c9285a059b2f330cf67f2bcf97ff3c1f1060c`。远端设置上节环境变量和 `BENTO_REOPEN_TEST_NODE=bento-test-ben0502`，执行 `./workspace.test -test.run '^TestReopenOriginalVolumeKubernetesHTTP$' -test.count=1 -test.v`。首次启动因 Kubernetes CLI 的 stderr 警告干扰节点名校验而在发起 Workspace 请求前退出。正式复跑读取 stdout 并在错误时保留 stderr。
 
 | 核对项               | 实际值                                                                                                                                           |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |

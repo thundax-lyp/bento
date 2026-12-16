@@ -1,6 +1,6 @@
 # BEN-08 本地双 Provider 开发验收
 
-2026-12-12 在 Worker C 的独立 Bento checkout 执行。实现提交为 `fb3625d`，随后合入 `origin/main` 的候选为 `81bfd8b`。测试使用本地 Docker、隔离 PostgreSQL、Chromium、签名测试 OIDC 发行者和实际 DSH 0.2.2-rc.5。E2B 使用本机 Embed API 0.32.0 和 SDK 2.67.1。OpenShell 使用本机 Docker Gateway 和 CLI 0.1.6。
+2026-12-12 在独立的任务仓库执行。实现提交为 `fb3625d`，随后合入 `origin/main` 的候选为 `81bfd8b`。测试使用本地 Docker、隔离 PostgreSQL、Chromium、签名测试 OIDC 发行者和实际 DSH 0.2.2-rc.5。E2B 使用本机 Embed API 0.32.0 和 SDK 2.67.1。OpenShell 使用本机 Docker Gateway 和 CLI 0.1.6。
 
 部署与复跑见 [本地 Provider 部署说明](../../../deploy/local-providers/DEPLOYMENT.md)。最后一轮顺序运行 OpenShell 与 Embed，两个 `TestLocalProviderPortalReleaseReopen` 均通过。运行器给控制面和应用连接建立本任务专用的回环转发。凭据由本机开发环境注入。
 
@@ -13,7 +13,7 @@
 | E2B Embed | `843d2e3d-6f72-41e8-b907-e6885adb7a55` | `iva0opoiyam7z42r45jc6` → `igzmkhfnt0r08xt8d23i1`                               | `c6e13480-c59b-4c3b-ad30-0ae42e600d20` | `session-710c811e-0514-49b6-9e82-6380a64c472c` |
 | OpenShell | `44f73060-8141-4985-896d-d5f1076c9ab5` | `d86d660d-a961-4243-8018-42acfe71630b` → `4af99854-fef9-4299-8ec6-924d021b03a3` | `188e5a33-67f4-4963-a7c9-ad45339a7616` | `session-8f7aabfe-8b1a-4747-9ffa-766b9541ef9f` |
 
-两端的 PDF SHA-256 均为 `264d97cec48615ec4289b5e17b59ba493bada218b0e98be0d47195ee516a6f36`。E2B 释放前停止专用 DSH 用户的进程，确认归档落盘并销毁原沙盒。新沙盒恢复前校验归档，其 SHA-256 为 `560779174cb9398a4fcd58d5280be124ad48f956553f6a8bc07a197597ea6b3c`。归档位于 Worker C 的 `../e2b-workspace/data`。OpenShell 停止原计算，保留 Gateway 沙盒登记与原 Workspace，重开时核对存储标识及新的运行代次。
+两端的 PDF SHA-256 均为 `264d97cec48615ec4289b5e17b59ba493bada218b0e98be0d47195ee516a6f36`。E2B 释放前停止专用 DSH 用户的进程，确认归档落盘并销毁原沙盒。新沙盒恢复前校验归档，其 SHA-256 为 `560779174cb9398a4fcd58d5280be124ad48f956553f6a8bc07a197597ea6b3c`。归档位于受控的 Workspace 数据目录。OpenShell 停止原计算，保留 Gateway 沙盒登记与原 Workspace，重开时核对存储标识及新的运行代次。
 
 E2B Embed 基础计算冒烟通过。该发行版的原生 `Volume.create` 返回 `501`，本地验收采用独立归档存储。 [E2B Embed 支持范围](https://e2b.dev/resources/introducing-e2b-embed)
 

@@ -37,11 +37,11 @@ npm run check
 
 2026-12-10，BEN-09-04 在隔离 PostgreSQL 17、签名测试 OIDC 和 Chromium 上通过正常入口回归。运营退出关闭实际 Gateway 活动流，旧会话和入口返回 `401`。停止结果未知时显示「退出清理待确认」，取回和销毁均返回 `409`。首次打开的响应在途时受理退出，迟到的未就绪实例归入原退出操作，后续打开和轮询未触发新分配。恢复后仅在原绑定确认释放时进入保留。浏览器场景使用 Provider 替身注入失联及恢复，Kubernetes 适配器另核对了未就绪 Pod 的原绑定识别。目标 Kubernetes、运行时及 CSI 的 P03 全量故障实测待完成。
 
-2026-12-11，隔离 Chromium 回归按当前接口核对写入权未知场景的销毁行为。有效销毁请求返回 `202` 并加锁，退出仍待确认，旧写入权确认回收前工作器未固定删除目标或调用删除。锁定后禁止取回和重开。独立成员继续验证活动流撤销、退出后取回及迟到分配和恢复。环境和删除证据边界见 [BEN-10-03 浏览器回归](BEN-10-03-DESTRUCTION-PROTECTION-VERIFICATION.md#b-checkout-浏览器回归)。
+2026-12-11，隔离 Chromium 回归按当前接口核对写入权未知场景的销毁行为。有效销毁请求返回 `202` 并加锁，退出仍待确认，旧写入权确认回收前工作器未固定删除目标或调用删除。锁定后禁止取回和重开。独立成员继续验证活动流撤销、退出后取回及迟到分配和恢复。环境和删除证据边界见 [BEN-10-03 浏览器回归](BEN-10-03-DESTRUCTION-PROTECTION-VERIFICATION.md#独立浏览器回归)。
 
-## 2026-12-11 server-007 隔离双 K3s 联验
+## 2026-12-11 隔离双 K3s 联验
 
-本轮在 C 线从 `fd18a34ce8030c8021897d2bf0f3cf889202aa66` 构建 Bento Server 与 `hostpath-fence`，两套 K3s 均为 `v1.34.1+k3s1`，分别使用独占数据卷和 Pod、Service 网段。通过回环 `127.0.0.1:18084` 上的实际 HTTPS 门户、Keycloak `26.8.2` 和浏览器登录同款的授权码流程访问。curl 校验证书并保存短期会话，实际 Gateway 转发测试应用的 SSE。绑定、关停和凭证读取使用 Kubernetes Provider，状态由 PostgreSQL 17 持久化，原卷由 HostPath CSI `v1.17.1` 提供。应用使用能完成 Gateway 握手和发送 SSE 的测试镜像。
+本轮在从 `fd18a34ce8030c8021897d2bf0f3cf889202aa66` 构建 Bento Server 与 `hostpath-fence`，两套 K3s 均为 `v1.34.1+k3s1`，分别使用独占数据卷和 Pod、Service 网段。通过回环 `127.0.0.1:${PORTAL_PORT}` 上的实际 HTTPS 门户、Keycloak `26.8.2` 和浏览器登录同款的授权码流程访问。curl 校验证书并保存短期会话，实际 Gateway 转发测试应用的 SSE。绑定、关停和凭证读取使用 Kubernetes Provider，状态由 PostgreSQL 17 持久化，原卷由 HostPath CSI `v1.17.1` 提供。应用使用能完成 Gateway 握手和发送 SSE 的测试镜像。
 
 | 场景                         | 现场观察                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -53,20 +53,20 @@ npm run check
 
 ### 复跑与证据
 
-原件在 `server-007:/home/ser-zj/bento-dev/bento-l4/ben0904-fd18a34/`。部署复用 [C 线双 K3s 拓扑](BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md#复跑与证据)，更换独占资源前缀、网段、证书和合成账号。复跑使用新数据库，通过 `scenario.mjs` 检查活动流与未挂载关停，通过 `destruction-wait.mjs` 单独观察写入权未知时的销毁受理与工作器重试，通过 `late-mounted.mjs` 验证原绑定挂载后的恢复。运行时使用 `BEN0904_DATABASE=<对应隔离数据库> node <脚本>`，每轮先核对 HTTPS、节点和存储状态。Carol 的销毁测试保留等待状态至环境清理。
+原件在 `${EVIDENCE_ROOT}/ben0904-fd18a34/`。部署复用 [双 K3s 拓扑](BEN-10-02-DESTRUCTION-BINDING-VERIFICATION.md#复跑与证据)，更换独占资源前缀、网段、证书和合成账号。复跑使用新数据库，通过 `scenario.mjs` 检查活动流与未挂载关停，通过 `destruction-wait.mjs` 单独观察写入权未知时的销毁受理与工作器重试，通过 `late-mounted.mjs` 验证原绑定挂载后的恢复。运行时使用 `BEN0904_DATABASE=<对应隔离数据库> node <脚本>`，每轮先核对 HTTPS、节点和存储状态。Carol 的销毁测试保留等待状态至环境清理。
 
 - `evidence/scenario-04.jsonl`、`scenario-05.jsonl`、`scenario-06.jsonl` 连续记录同一数据库中 Alice 的打开、退出和回执回读，以及首次 Bob 的迟到绑定。中途修正了取证脚本的数据库选择和回执输出读取。原现场状态连续保留。
 - `evidence/late-mounted-02.jsonl`、`destruction-wait.jsonl` 记录有界复跑和销毁等待。原 Pod/PVC/PV 快照、两份可信回执、首次 Bob 观察器日志、PVC 删除审计及两库生命周期表导出均在 `evidence/`。
-- `sha256sum -c --quiet evidence/SHA256SUMS` 通过，清单摘要为 `dd38325ea1682432cb620f328a63139b4646c60ab454df79049549a653371339`。清理回读见 `evidence/cleanup.log`，C 线 `18084` 已释放。
+- `sha256sum -c --quiet evidence/SHA256SUMS` 通过，清单摘要为 `dd38325ea1682432cb620f328a63139b4646c60ab454df79049549a653371339`。清理回读见 `evidence/cleanup.log`，`门户端口` 已释放。
 
 活动连接、迟到原分配接管、写入权未知的保护，以及有可信释放回执后的原操作恢复，在核准隔离条件下通过。生产 P03 仍受阻，具体余项包括未挂载即关停的可信释放、目标 CSI 与原生 DSH、后端网络失联以及多副本撤权。
 
-## 2026-12-15 A 线双副本复验
+## 2026-12-15 双副本复验
 
 ### 被测版本与边界
 
 - `origin/main` 与本地基线均为 `999ebadadba76a5d816179e4c1e984a46a79be6d`。实际构建包还包含任务分支工作区的 `server.patch`（SHA-256 `323b685a077bdd35fa37cffa385913b2c834542aee7c73e4ea6342b3cf551e07`，含新增测试），未提交。服务二进制 SHA-256 为 `20d4dfbaf1238901eccaade30acb38a3c054bae1954f4ec71be1b2570bf64a03`。
-- server-007 的 bento-l2 入口 18082 已滚动部署。常驻两副本与隔离验收两副本均 Ready，镜像 ID 均为 `sha256:e8b8ad0c0d85ea9ab4c1f9c64473a22393f9d59e311418edd58d58b1e334d08d`。验收使用独立 PostgreSQL 17 数据库、五个新成员、Keycloak 26.8.2、Chromium 与按副本定向的 HTTPS 入口。平台与沙盒各一个单节点 K3s v1.34.1+k3s1 集群，CSI HostPath v1.17.1，原生 DSH 0.2.2-rc.5，实例镜像 ID 为 `sha256:2114a0328779d5a1e1d0d8e80a354dd43fd7ba60cefcec2c2e3ec959502ecc29`。
+- 测试主机的门户入口已滚动部署。常驻两副本与隔离验收两副本均 Ready，镜像 ID 均为 `sha256:e8b8ad0c0d85ea9ab4c1f9c64473a22393f9d59e311418edd58d58b1e334d08d`。验收使用独立 PostgreSQL 17 数据库、五个新成员、Keycloak 26.8.2、Chromium 与按副本定向的 HTTPS 入口。平台与沙盒各一个单节点 K3s v1.34.1+k3s1 集群，CSI HostPath v1.17.1，原生 DSH 0.2.2-rc.5，实例镜像 ID 为 `sha256:2114a0328779d5a1e1d0d8e80a354dd43fd7ba60cefcec2c2e3ec959502ecc29`。
 - 本地 PostgreSQL 下执行 Workspace 包 `go test -race -count=1`、配置与 Kubernetes 绑定相关测试和 Chromium 退出测试。已执行项通过，需额外 Kubernetes 配置的用例跳过。普通关停、错误 Pod 身份、仅边车启动、启动探针通过但未 Ready、截止点到期均有回归覆盖。
 
 ### 操作与结果
@@ -88,13 +88,13 @@ npm run check
 
 ### 复跑与判据
 
-原件位于 `server-007:~/bento-dev/bento-l2/acceptance-base-20261214/exit0904-999ebad/`。仅在新隔离库、专用账号及独立资源名前缀下复跑，更新脚本中的成员、Workspace、Pod 和入口映射。禁止对存量成员复用故障或销毁操作。
+原件位于 `${EVIDENCE_ROOT}/exit0904-999ebad/`。仅在新隔离库、专用账号及独立资源名前缀下复跑，更新脚本中的成员、Workspace、Pod 和入口映射。禁止对存量成员复用故障或销毁操作。
 
 1. 用上述基线和补丁构建，核对 `hash`、`image` 与部署回读。运行 `run.sh admit` 后，分别执行 `trial.sh open 1` 和 `trial.sh second 2`。按 `late-*.log`、Pod UID、CSI 调用与关停记录核对上表顺序。
 2. 用 `run.sh pair`、`run.sh session` 预置原卷与对照数据，核对两个连接归属、断开时间和拒绝码。用 `run.sh waitlock` 在独立空卷上检查销毁等待，取证见 `lock.snapshot`。
 3. 运行针对原 Workspace 的 `target-fence.mjs` 后执行 `run.sh restore`。按 `outage.sh` 的限定选择器验证管理 API 失联并恢复，再执行 `peer-fence.mjs` 和 `check.sh`。对照 `verify-*.log`、`final.snapshot`、`receipts.log`，逐一核对关停操作、实例、绑定版本、卷、运行时停止与存储隔离。未确认前禁止进入实际删除。
 
-**BEN-09-04 功能验收通过**。依据为本轮 A 线双副本实测。45 秒窗口仅限制等待启动探针的时间。永久无法挂载、缺少 CSI 卸载记录时仍保留待确认。目标 CSI、多节点故障域和始终未挂载时的可信隔离证据由 [BEN-P03](../CURRENT-READINESS.md#ben-p03-退出验收) 单独跟踪。不得用等待超时或 Pod 消失代替回执。
+**BEN-09-04 功能验收通过**。依据为本轮双副本实测。45 秒窗口仅限制等待启动探针的时间。永久无法挂载、缺少 CSI 卸载记录时仍保留待确认。目标 CSI、多节点故障域和始终未挂载时的可信隔离证据由 [BEN-P03](../CURRENT-READINESS.md#ben-p03-退出验收) 单独跟踪。不得用等待超时或 Pod 消失代替回执。
 
 ### 归档与清理
 

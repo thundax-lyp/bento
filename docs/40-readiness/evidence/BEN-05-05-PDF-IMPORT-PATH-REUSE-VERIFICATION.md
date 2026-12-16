@@ -50,4 +50,4 @@ Alice 和 Bob 分别从 HTTPS 门户进入原生 DSH，导入不同 PDF。Alice 
 
 ## 追溯
 
-[复验步骤](BEN-04-01-STOP-REOPEN-VERIFICATION.md)。 来源为 [PR #53](https://github.com/thundax-lyp/bento/pull/53) 的验收记录，正文保留本次复核所需的观测。
+[复验步骤](BEN-04-01-STOP-REOPEN-VERIFICATION.md)。来源为 [PR #53](https://github.com/thundax-lyp/bento/pull/53) 的验收记录，正文保留本次复核所需的观测。

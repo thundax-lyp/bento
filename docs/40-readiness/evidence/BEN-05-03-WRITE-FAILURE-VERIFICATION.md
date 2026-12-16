@@ -36,14 +36,14 @@ Bento 提交 `ef664e1656cbe2731028e549d2271370e7dabfdb`。用户核准以独立 
 
 双集群正式验收通过。空间耗尽、只读和写入中断分别返回 507、503、502。64 MiB 临时文件系统用于构造容量边界。相关 PR [#156](https://github.com/thundax-lyp/bento/pull/156)。
 
-## 2026-12-14 · B 线 BEN-05-03 正式验收
+## 2026-12-14 · BEN-05-03 正式验收
 
 ### 核准范围与版本
 
-本轮只验证 B 线原生 DSH 的 PDF 导入。保存契约是先写暂存，完整同步后发布新路径，已有路径不覆盖。每轮先对已确认的同名文件提交不同内容，再将新内容写到未发布路径。以浏览器反馈、DSH 挂载和 CSI 卷目录三方证据判定。
+本轮只验证原生 DSH 的 PDF 导入。保存契约是先写暂存，完整同步后发布新路径，已有路径不覆盖。每轮先对已确认的同名文件提交不同内容，再将新内容写到未发布路径。以浏览器反馈、DSH 挂载和 CSI 卷目录三方证据判定。
 
 - 从 [765bf2a](https://github.com/thundax-lyp/bento/commit/765bf2a7715c45982cd59846b14322cd886f6c87) 归档构建。Go 1.25.3，Server 镜像 ID `sha256:3931978d2ba13631655b8fe420c975e6deb3eafc1f8aea1e4e26ee27dac71a3d`，两副本运行二进制 SHA-256 均为 `ddc9585115339f30a86dd3449ce21cf161ab51fafb3698b167b8d232d4eff1d4`。
-- 受控主机独占临时双 K3s v1.34.1+k3s1，平台和沙盒 kube-system UID 分别为 `bed978c5-f4f4-4ce8-8202-40ac9bf85a52`、`48e51810-7d9f-45b3-91f9-f2783d8605f7`。PostgreSQL 17、Keycloak 26.8.2、NGINX 1.27、Agent Sandbox v1.0.10、HostPath CSI v1.17.1。Chromium 160.0.8195.19 经专用 SSH、域名限定代理和固定证书公钥访问 `https://portal.f503.test:18183`。
+- 受控主机独占临时双 K3s v1.34.1+k3s1，平台和沙盒 kube-system UID 分别为 `bed978c5-f4f4-4ce8-8202-40ac9bf85a52`、`48e51810-7d9f-45b3-91f9-f2783d8605f7`。PostgreSQL 17、Keycloak 26.8.2、NGINX 1.27、Agent Sandbox v1.0.10、HostPath CSI v1.17.1。Chromium 160.0.8195.19 经专用 SSH、域名限定代理和固定证书公钥访问 `https://portal.f503.test:${TEMP_PORT}`。
 - DSH 0.2.2-rc.5、Node 24.19.0，测试镜像 ID `sha256:dd87959de453e563e2c2b29f9900da7082f506e44650cf60b62b82f430b7a5a4`。沿用 [#153](https://github.com/thundax-lyp/bento/pull/153) 的暂停点，须同时匹配指定样本摘要和本容器临时标记才暂停。卷满和只读轮走原写入路径。
 - 写入 Pod UID `6ee96e92-0e91-46d8-9f7a-a47a59dbcdc7`，PVC UID `f2a54fa8-1633-4490-878e-24a16d338f3d`，CSI 句柄 `767108d0-f77e-11f1-88c8-ea9b58bf7f17`。第二成员 PVC UID `1e52db42-e74a-4511-87d3-a713301643a6`，句柄 `b8770969-f77e-11f1-88c8-ea9b58bf7f17`。两个 RWOP PVC 各声明 1 GiB，临时 CSI 数据目录共用独占的 64 MiB tmpfs。只验证实际文件系统写入失败，未验证每卷容量限额或持久介质故障。
 
@@ -70,11 +70,11 @@ Bento 提交 `ef664e1656cbe2731028e549d2271370e7dabfdb`。用户核准以独立 
 
 ### 结论与复核
 
-**BEN-05-03 在上述 B 线配置通过。** 11 次卷快照中，Pod、Sandbox、PVC、PV 和 CSI 句柄的绑定保持一致。已发布文件的 inode 和摘要未变，第二成员最后重新登录核对 `peer.pdf` 返回 200。未覆盖已打开描述符的写保护、节点重启或其他存储后端。BEN-A04 和生产上线仍须独立核准。
+**BEN-05-03 在上述配置通过。** 11 次卷快照中，Pod、Sandbox、PVC、PV 和 CSI 句柄的绑定保持一致。已发布文件的 inode 和摘要未变，第二成员最后重新登录核对 `peer.pdf` 返回 200。未覆盖已打开描述符的写保护、节点重启或其他存储后端。BEN-A04 和生产上线仍须独立核准。
 
 受控主机归档位于 `$RUN_ROOT/acceptance-base-20261214/ben0503/BEN-05-03-proof.tgz`，SHA-256 为 `623038a667f4f89f5f0eb8973a5e7e60659669dd91b204f9b91ce5326e2774de`。解压后运行 `sha256sum -c SHA256SUMS` 和 `node check.mjs`，对照 `routes`、`logs/`、`stages/` 和 `restart.json`。按 `REPLAY.md` 新建独占资源，依次运行 `./cases full`、`./cases ro`、`./cases retry`、`./run control`。首次建卷时门户轮询停止，待原 Pod Ready 后重新登录进入原 Workspace，未重建卷。
 
-临时环境 18183 已释放。常驻 18083 逐副本更新并复核双成员登录、WebSocket、原文件、隔离与运营权限。常驻两块卷的身份及四份 PDF 摘要与更新前一致。故障未注入常驻环境。
+临时环境的端口已释放。常驻服务逐副本更新并复核双成员登录、WebSocket、原文件、隔离与运营权限。常驻两块卷的身份及四份 PDF 摘要与更新前一致。故障未注入常驻环境。
 
 ## 早期验证与复跑记录
 

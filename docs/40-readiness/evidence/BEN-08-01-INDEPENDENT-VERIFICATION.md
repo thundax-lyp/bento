@@ -1,6 +1,6 @@
 # BEN-08-01 独立接入复核
 
-2026-12-15，BEN-P04 受阻。两个后端均未准入。首轮记录 A 线独立开发环境。后续两端实测见[独立故障复验](#2026-12-15-独立故障复验)。
+2026-12-15，BEN-P04 受阻。两个后端均未准入。首轮记录独立开发环境。后续两端实测见[独立故障复验](#2026-12-15-独立故障复验)。
 
 ## OpenShell
 
@@ -47,7 +47,7 @@
 
 ### E2B 服务器独立 VM
 
-A 线原有 Ubuntu KVM 运行 Embed 0.32.0、SDK 2.67.1。服务器同机运行 Bento、隔离 Postgres 17、Chromium headless shell 和归档目录。DSH 0.2.2-rc.5 amd64 镜像 ID `sha256:95bcead61502f06457b0e3d13da311e187261e44b3c0bdbf199f98be82b50897`，运行时包 SHA-256 `434f0fd4537d5a6bf2994ab1ac7bb2aa9cd7eef15bf5ff46d9b33c6f8ac233df`。独立模板 ben0801 使用 1536 MiB 和 2 vCPU。按[专用配置](../../../deploy/local-providers/DEPLOYMENT.md#专用-embed-与撤权复验)运行 `node scripts/acceptance/run-ben-08-local.mjs embed`。
+原有 Ubuntu KVM 运行 Embed 0.32.0、SDK 2.67.1。服务器同机运行 Bento、隔离 Postgres 17、Chromium headless shell 和归档目录。DSH 0.2.2-rc.5 amd64 镜像 ID `sha256:95bcead61502f06457b0e3d13da311e187261e44b3c0bdbf199f98be82b50897`，运行时包 SHA-256 `434f0fd4537d5a6bf2994ab1ac7bb2aa9cd7eef15bf5ff46d9b33c6f8ac233df`。独立模板 ben0801 使用 1536 MiB 和 2 vCPU。按[专用配置](../../../deploy/local-providers/DEPLOYMENT.md#专用-embed-与撤权复验)运行 `node scripts/acceptance/run-ben-08-local.mjs embed`。
 
 首轮跨机和同机测试均出现 session/rename 502，扩容模板后仍复现，沙盒内直连也曾连续超时。缩短测试沙盒解析器重试并修正浏览器等待页面跳转的竞争后通过，未单独证明根因。第 9 轮原始记录 `$RUN_ROOT/embed9.log`。创建响应丢失时按原绑定对账；初次分配与重开共两次创建。释放 202 后归档 SHA-256 `91555caec7be2153c2c921a577f4d64993e6367527ddc4803b5f065e80559dc7`，销毁后新沙盒校验归档再恢复，入口兑换 303。实例 `if8acmgc94jlvfmm4ajl3` → `ilo1y4hzxyv52vgvtew5q`，存储绑定 `eb6f5c8a-6b07-483c-808b-cc258d19b766` 未变。原 PDF 摘要同上，读回 `session-1004e9af-9429-440d-88aa-5a4b43d0f455` 的标题。断流恢复、跨成员拒绝、改名删除均通过，两路撤权断连 12、923 毫秒，重连拒绝。
 
@@ -66,7 +66,7 @@ A 线原有 Ubuntu KVM 运行 Embed 0.32.0、SDK 2.67.1。服务器同机运行 
 
 按现有指标执行，待 MASTER 逐项核准。以 `8e2fcd3` 为基线，Go 验收入口 blob `6d93aba7b27a436299f92c48620e85903b50e1f4`，浏览器脚本 blob `7c1333db4f25dcc2940e9d236886726d319351ed`。沿用上轮运行时与镜像。
 
-经用户许可，仅停 A 线 E2B。确认沙盒为零后关闭服务与虚拟机，保留原容器和原盘。完整复制并检查磁盘，在独立副本以 12 vCPU、18 GiB 内存启动，预留 5632 个 2 MiB 大页。8 项有健康检查的服务均健康。原件见 `$RUN_ROOT/resize.log`、`startup.log` 和 `OPERATIONS.md`。回退前暂停分配、确认无活动沙盒、保存并对账新增数据，关闭副本后再启动原机，复核服务、模板和门户。原盘仅保留切换前数据。
+经用户许可，仅停 E2B。确认沙盒为零后关闭服务与虚拟机，保留原容器和原盘。完整复制并检查磁盘，在独立副本以 12 vCPU、18 GiB 内存启动，预留 5632 个 2 MiB 大页。8 项有健康检查的服务均健康。原件见 `$RUN_ROOT/resize.log`、`startup.log` 和 `OPERATIONS.md`。回退前暂停分配、确认无活动沙盒、保存并对账新增数据，关闭副本后再启动原机，复核服务、模板和门户。原盘仅保留切换前数据。
 
 首轮并发仅成功 3 个。副本团队并发调至 20、最长时限 2 小时，节点并发从 3 调至 20、同时启动上限 5。用 `$RUN_ROOT/capacity.mjs` 按唯一批次标记通过 SDK 连续创建四波，每波并发 5 个 base 沙盒（2 vCPU、512 MiB），逐个执行 CPU 和内存查询，预期列表同时运行 20 个，按标记回收后为零，实测一致。`capacity20.log` SHA-256 为 `8bf433dc1ac6ba4c9be3b743cb619fffde2e304bdd1bf8743f089d2bb04051d8`。本轮只测计算层。20 个 1536 MiB 模板需 30 GiB，超过当前大页池。宿主机磁盘余量 8.5 TiB，清理磁盘不能补足内存。
 

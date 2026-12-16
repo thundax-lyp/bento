@@ -1,6 +1,6 @@
 # BEN-08-02 不支持的操作
 
-2026-12-16，A 线。基线 `0caab47`，被测代码 `3a8e348`。按[场景](../../10-requirements/BENTO-REQUIREMENTS.md)、[服务接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)与[后端设计](../../30-designs/BENTO-DESIGN.md)校验成员入口。原[开发记录](BEN-08-PROVIDER-DEVELOPMENT.md#ben-08-02-能力声明与拒绝)仅证明停止。记录所在版本 `9962c79` 至本轮，local_bridge.go 和 closing.go 无差异。原门户只说明停止限制，本轮补充挂起及原进程恢复提示并复测。
+2026-12-16，基线 `0caab47`，被测代码 `3a8e348`。按[场景](../../10-requirements/BENTO-REQUIREMENTS.md)、[服务接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md)与[后端设计](../../30-designs/BENTO-DESIGN.md)校验成员入口。原[开发记录](BEN-08-PROVIDER-DEVELOPMENT.md#ben-08-02-能力声明与拒绝)仅证明停止。记录所在版本 `9962c79` 至本轮，local_bridge.go 和 closing.go 无差异。原门户只说明停止限制，本轮补充挂起及原进程恢复提示并复测。
 
 ## 能力和实测
 
@@ -21,7 +21,7 @@
 | 邻员与合法释放       | 邻员释放 404，访问 401；本人释放 202，旧入口 401           | 同左                               |
 | 合法重开             | 保留成员、分配键与卷，更换实例与绑定版本，原会话和附件可读 | 同左                               |
 
-路径均相对 `/api/v1/workspaces/{workspaceId}/`，由本人登录态带独立幂等键提交。仅 stop 有拒绝契约，另四个为无路由探测。Mac 的 TestCloseWorkspaceOperations 另查无 Location。合法释放首个后端确认被测试夹具丢弃，重试后库中仅一条成功关停记录，关联重开成功。
+路径均相对 `/api/v1/workspaces/{workspaceId}/`，由本人登录态带独立幂等键提交。仅 stop 有拒绝契约，另四个为无路由探测。隔离环境的 TestCloseWorkspaceOperations 另查无 Location。合法释放首个后端确认被测试夹具丢弃，重试后库中仅一条成功关停记录，关联重开成功。
 
 ## 状态核对
 
@@ -34,16 +34,16 @@
 
 ## 复跑与版本
 
-Mac Go 1.25.3，在 apps/bento-server 执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$OUT/server.test" ./internal/server`。L2 常驻门户以 portal.dev.workspace.test 访问 18082 返回 303，直接 IP 根路径 404。本次用独立 TLS 门户 portal.env.test，按[既有入口](BEN-08-01-NATIVE-ATTACHMENT.md)适配 provider-test.mjs。每轮新建签名测试身份源、本人及邻员浏览器上下文、随机 PostgreSQL schema、独立桥接和沙盒。使用 Node 24.14.1、Playwright 1.66.0、Chromium，沿用 L1 OpenShell 0.1.6、Embed 0.32.0 与 ben0801 模板。宿主可用内存采样 20 至 22 GiB。
+构建机使用 Go 1.25.3，在 apps/bento-server 执行 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$OUT/server.test" ./internal/server`。常驻门户以 portal.example.test 访问门户端口返回 303，直接 IP 根路径 404。本次用独立 TLS 门户 portal.env.test，按[既有入口](BEN-08-01-NATIVE-ATTACHMENT.md)适配 provider-test.mjs。每轮新建签名测试身份源、本人及邻员浏览器上下文、随机 PostgreSQL schema、独立桥接和沙盒。使用 Node 24.14.1、Playwright 1.66.0、Chromium，沿用 OpenShell 0.1.6、Embed 0.32.0 与 ben0801 模板。
 
 - OpenShell 镜像 ID `7414fef27fab5f4d4897e56b7de4e0c5e4903de7bf804c73162ac9daf88ad2e3`。Embed 运行包 SHA-256 `434f0fd4537d5a6bf2994ab1ac7bb2aa9cd7eef15bf5ff46d9b33c6f8ac233df`。
 - server.test SHA-256 `23d1bb8aacc2c297cb77d3be0de17635297d6b973f09ece8651d7a69878e59e1`，浏览器脚本 `1133c6e8c48f02e156dfb8128c3e4140b0d9d1b0acffca39ca40b82f7a98deac`。含策略、桥接及启动脚本的 SHA256SUMS 自身摘要 `c7e30fd39c7e2b62c350c075e122c5c9b7bfe4207fcfdae6441aa44789899e19`。
-- 受控原件在 L2 的 dev-ef664e1/e2e/evidence/BEN-08-02/0caab47-01。os1 初跑也通过，清除脚本无关改动后按 os2、embed1 串行复跑。原件保留在服务器。以下命令在原件目录执行，每次使用新目录，逐轮确认日志有 PASS、五组状态一致及成员归属，再执行清理。清理脚本复用[归属检查](../../../scripts/acceptance/run-ben-08-local.mjs)。实测两轮 OpenShell 登记已移除，Embed 列表为空，临时 socket 均已移除。
+- 受控原件位于 `${EVIDENCE_ROOT}/BEN-08-02/0caab47-01`。os1 初跑也通过，清除脚本无关改动后按 os2、embed1 串行复跑。原件保留在服务器。以下命令在原件目录执行，每次使用新目录，逐轮确认日志有 PASS、五组状态一致及成员归属，再执行清理。清理脚本复用[归属检查](../../../scripts/acceptance/run-ben-08-local.mjs)。实测两轮 OpenShell 登记已移除，Embed 列表为空，临时 socket 均已移除。
 
 ```sh
 sha256sum -c SHA256SUMS
 sha256sum -c RESULTS.sha256
-base="$HOME/bento-dev/bento-l1/providers-1214"
+base="${PROVIDER_ROOT:?}"
 id=$(date +%s)
 ( . "$base/os/env.sh" && node run.mjs os "os$id" )
 ( . "$base/os/env.sh" && node cleanup.mjs "os$id" )

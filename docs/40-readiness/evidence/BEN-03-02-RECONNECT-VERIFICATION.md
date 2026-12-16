@@ -8,7 +8,7 @@
 
 ### 版本与范围
 
-用户在 MASTER 调度会话核准本轮 A 线等效环境中的浏览器断网和独占代理退出。仅判定 [BEN-03-02](../../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)。历史双 Gateway 结果只作参照。票据并发兑换、会话复用和撤权另见历史记录，本轮只走门户重新授权。
+用户在 MASTER 调度会话核准本轮等效环境中的浏览器断网和独占代理退出。仅判定 [BEN-03-02](../../10-requirements/BENTO-REQUIREMENTS.md#需求与验收)。历史双 Gateway 结果只作参照。票据并发兑换、会话复用和撤权另见历史记录，本轮只走门户重新授权。
 
 - 任务基线 `24492ad503bcceb0bfdd0a4cafe033d8e2e3e535` 与运行版本 `805f4ec730875433438e9089eb7a177d0d53c206` 仅有文档差异。构建归档 `route-a-4065c35/review-805f4ec` 的 `build/bento-server` SHA-256 为 `3f6a8ec9c68022144c18ae1295736b7e6065c1814530a6db15dc42f5a0a978dd`，镜像 ID 为 `sha256:bd0934e5128175160cf3bc325134e5af89c1c89939bc58dd50695d72936edc3c`。
 - 与常驻环境使用相同的双 K3s v1.34.1+k3s1、双 Server、NGINX 1.27 HTTPS、Keycloak 26.8.2、PostgreSQL 17.11、Agent Sandbox 和 HostPath CSI。独立网络、域名、证书、临时成员、数据库和卷。为确认副本归属，仅在测试 Service 上按标签选择就绪后端，记录唯一 Endpoint 和 Pod UID。未验证自动负载均衡收敛时间、生产存储和生产可用性。
@@ -32,7 +32,7 @@
 
 六次快照中 Workspace `c64aa32e` 绑定同一 Pod `310b25ae`，Sandbox `d9cbd401`、PVC `3a8dd8b3`、PV `0ef2f644` 均未变化（均为 UID 或 ID 前缀）。Sandbox、Pod、PVC 各一个，卷为 1 GiB RWOP。DSH 镜像 ID 为 `sha256:42c184dcfebe2a20f2c46b00f486752d6b91c59b061b8ef18e621923b1886aa0`，与常驻一致。DSH 重启和 `workspace_close_operation` 行数始终为零。三次原生读回和卷内 373 字节 PDF 的 SHA-256 均为 `4d3de32381ae7c78cde888f5f301532238ef4d7fedb0f01869f2a96f0e3cb92d`。
 
-获准访问 A 线归档的复核者可在上述归档目录执行以下命令。查看 `evidence/endpoints`、`evidence/after-exit`、`evidence/reconnect-1797228219.{json,log,mjs}` 和 `evidence/1797228220190-*`。按运行标签和资源 ID 清理独占容器、匿名卷、网络及临时身份文件，见 `evidence/cleanup.log`。常驻前后快照一致。111 份文件校验通过，清单 SHA-256 为 `a4775dbcb23b7097ec65671572302ef1d98f60c2438c9d60dd2897756d90c8c4`。
+获准访问归档的复核者可在上述归档目录执行以下命令。查看 `evidence/endpoints`、`evidence/after-exit`、`evidence/reconnect-1797228219.{json,log,mjs}` 和 `evidence/1797228220190-*`。按运行标签和资源 ID 清理独占容器、匿名卷、网络及临时身份文件，见 `evidence/cleanup.log`。常驻前后快照一致。111 份文件校验通过，清单 SHA-256 为 `a4775dbcb23b7097ec65671572302ef1d98f60c2438c9d60dd2897756d90c8c4`。
 
 ```sh
 sha256sum -c SHA256SUMS --quiet
@@ -94,4 +94,4 @@ BENTO_GATEWAY_TEST_DATABASE_URL='<独立测试数据库 DSN>' \
 
 ## 历史验收记录
 
-BEN-03-02 已在本线隔离 HTTPS 入口、两个 Gateway、共享 PostgreSQL 和原生 DSH Kubernetes 环境中验证。浏览器断网和实际代理进程退出后，健康副本重新授权并建立原生 WebSocket。Workspace、Pod、PVC/PV 标识一致，Sandbox 和 Pod 各一个，关闭操作为零。跨副本一次性兑换和环境会话复用已实测，核准目标部署尚待验收。跨副本主动取消已建立的流继续由 BEN-01-04 跟踪。
+BEN-03-02 已在本次测试隔离 HTTPS 入口、两个 Gateway、共享 PostgreSQL 和原生 DSH Kubernetes 环境中验证。浏览器断网和实际代理进程退出后，健康副本重新授权并建立原生 WebSocket。Workspace、Pod、PVC/PV 标识一致，Sandbox 和 Pod 各一个，关闭操作为零。跨副本一次性兑换和环境会话复用已实测，核准目标部署尚待验收。跨副本主动取消已建立的流继续由 BEN-01-04 跟踪。

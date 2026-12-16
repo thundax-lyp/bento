@@ -23,7 +23,7 @@
 | 下载全零文件                                       | 32 MiB 成功，多 1 字节明确失败             | 33554432 字节 SHA-256 为 `83ee47245398adee79bd9c0a8bc57b821e92aba10f5f9ade8a5d1fae4d8c4302`。超限 RPC HTTP 200，界面提示 Could not save，未触发下载 |
 | 停止容器并另起只读容器挂原卷                       | 附件可读且无静默覆盖                       | 五个附件摘要一致，卷根四个原文件不变，无 large.bin。不能据此认定已另存到用户路径或从门户重开成功                                                    |
 
-原件在 `/tmp/bento-master-native-75587bc/`。前期修正测试域名与路由、工作目录选择、后台响应体读取与压缩解码、浏览器建议文件名断言及夹具编译问题。保留探索日志，最终以 `browser-17.log` 为准，11.76 秒通过，含各文件摘要，日志 SHA-256 为 `6147b1afe2ff0e468611161f66729bcd8e1322e34d2fdd5abc22e79cf6d2bd5e`。
+原件在 `$RUN_ROOT`。前期修正测试域名与路由、工作目录选择、后台响应体读取与压缩解码、浏览器建议文件名断言及夹具编译问题。保留探索日志，最终以 `browser-17.log` 为准，11.76 秒通过，含各文件摘要，日志 SHA-256 为 `6147b1afe2ff0e468611161f66729bcd8e1322e34d2fdd5abc22e79cf6d2bd5e`。
 
 ## 2026-12-15 职责复核
 
@@ -41,9 +41,9 @@ BEN-05-06、BEN-11-01、BEN-12-03 的判定见[共享入口验收结果](#最终
 
 ### 环境复核
 
-- bento-l1：Ubuntu 24.04.5 amd64，K3s v1.37.2+k3s1，单节点 Ready；唯一 StorageClass 为默认 `local-path`，`rancher.io/local-path`，回收策略 Delete，不支持扩容。
-- Docker daemon 中无运行中的 `bento-l1` 容器，已有若干带 `bento-l1` 前缀的历史镜像和网络；本轮没有使用或更改它们。
-- 该账号不能读取 K3s kubeconfig；经账号密码 SSH 和 TTY sudo 读取。未读取或保存 kubeconfig 内容。
+- 测试环境：Ubuntu 24.04.5 amd64，K3s v1.37.2+k3s1，单节点 Ready；唯一 StorageClass 为默认 `local-path`，`rancher.io/local-path`，回收策略 Delete，不支持扩容。
+- 未复用或修改既有容器、镜像和网络。
+- 仅核对集群状态，未导出 kubeconfig 内容。
 
 ### PVC 容量探针
 
@@ -67,13 +67,13 @@ du -h /workspace/probe.bin
 
 ## 2026-12-16 本机原生 DSH 双容器复验（未完成）
 
-同一起始提交，脚本 SHA-256 为 `681994598e3eea4017555d6edc82f0eac4c2f1244f9d43e57cf0d2b3d6bb7815`。本轮 SSH 登录失败，未改远端。仅在本机 Docker Desktop 用两个断网容器，各限内存 1 GiB、独立 tmpfs 128 MiB。复用本机 DSH 0.2.2-rc.5 基镜像 `6fd763edb365`，覆盖启动器和工作目录配置，不加载旧读限制补丁。需 cgroup v2。
+同一起始提交，脚本 SHA-256 为 `681994598e3eea4017555d6edc82f0eac4c2f1244f9d43e57cf0d2b3d6bb7815`。本轮未能连接测试主机，未改远端。仅在隔离 Docker Desktop 用两个断网容器，各限内存 1 GiB、独立 tmpfs 128 MiB。复用本机 DSH 0.2.2-rc.5 基镜像 `6fd763edb365`，覆盖启动器和工作目录配置，不加载旧读限制补丁。需 cgroup v2。
 
 ```sh
-printf 'FROM bento-a-ben0801:dsh\nCOPY start.mjs workspace.patch.yml /opt/bento/\n' | docker build --network=none -q -t bento-l1-codex-files:0c08d08 -f - deploy/images/dsh
+printf 'FROM %s\nCOPY start.mjs workspace.patch.yml /opt/bento/\n' "${DSH_BASE_IMAGE:?}" | docker build --network=none -q -t bento-fixture-files:0c08d08 -f - deploy/images/dsh
 BENTO_TEST_DSH_IMAGE=sha256:ba07e4644a6c8d8afde2a2ef2764bb8d6d1d2d878766b7cf915d7888cce06330 node scripts/acceptance/ben-file-capacity.mjs
-docker ps -a --filter name=bento-l1-codex-files
-docker image rm bento-l1-codex-files:0c08d08
+docker ps -a --filter "name=${TEST_CONTAINER_PREFIX:?}"
+docker image rm bento-fixture-files:0c08d08
 ```
 
 复跑使用本次构建输出的镜像 ID。脚本退出 1，最后断言为 `client did not receive an identifiable storage limit`。回读无本轮容器。
@@ -103,12 +103,12 @@ docker image rm bento-l1-codex-files:0c08d08
 
 ```sh
 tmp=$(mktemp -d)
-printf 'FROM bento-a-ben0801:dsh\nCOPY start.mjs workspace.patch.yml /opt/bento/\n' | docker build --network=none -q -t bento-l1-codex-files:diag-native -f - deploy/images/dsh
+printf 'FROM %s\nCOPY start.mjs workspace.patch.yml /opt/bento/\n' "${DSH_BASE_IMAGE:?}" | docker build --network=none -q -t bento-fixture-files:diag-native -f - deploy/images/dsh
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C apps/bento-server test -c -o "$tmp/gateway.test" ./internal/gateway
-BENTO_TEST_DSH_IMAGE=bento-l1-codex-files:diag-native node scripts/acceptance/ben-file-capacity.mjs
-BENTO_TEST_DSH_IMAGE=bento-l1-codex-files:diag-native node scripts/acceptance/ben-file-capacity.mjs --gateway "$tmp/gateway.test"
-docker ps -a --filter name=bento-l1-codex-files
-docker image rm bento-l1-codex-files:diag-native
+BENTO_TEST_DSH_IMAGE=bento-fixture-files:diag-native node scripts/acceptance/ben-file-capacity.mjs
+BENTO_TEST_DSH_IMAGE=bento-fixture-files:diag-native node scripts/acceptance/ben-file-capacity.mjs --gateway "$tmp/gateway.test"
+docker ps -a --filter "name=${TEST_CONTAINER_PREFIX:?}"
+docker image rm bento-fixture-files:diag-native
 rm "$tmp/gateway.test"
 rmdir "$tmp"
 ```
@@ -129,7 +129,7 @@ rmdir "$tmp"
 | 未读时先执行 `await request.body.pipeTo(new WritableStream())`，再返回响应                               | HTTP 200，ok=false，ATTACHMENT_WRITE_FAILED | 未测                       |
 | 上一步加 `dsh-client-file-upload/lib/index.js:330` 仅当 `error.cause?.code === "ENOSPC"` 时保留该 reason | HTTP 200，ok=false，ENOSPC                  | HTTP 200，ok=false，ENOSPC |
 
-最后一组镜像 `4a7405012479` 运行 `BENTO_TEST_DSH_IMAGE=bento-l1-codex-files:diag-both node scripts/acceptance/ben-file-capacity.mjs --gateway "$tmp/gateway.test"` 退出 0。上传重叠 168 ms、下载重叠 533 ms，连接归零。此实验只定位因果，无界排空请求体不能直接用于生产。恢复正式验收需固定修复版本、硬配额持久卷和核准负载，再走共享入口复验。该轮结束时三项仍为部分实现、受阻。
+最后一组镜像 `4a7405012479` 运行 `BENTO_TEST_DSH_IMAGE=bento-fixture-files:diag-both node scripts/acceptance/ben-file-capacity.mjs --gateway "$tmp/gateway.test"` 退出 0。上传重叠 168 ms、下载重叠 533 ms，连接归零。此实验只定位因果，无界排空请求体不能直接用于生产。恢复正式验收需固定修复版本、硬配额持久卷和核准负载，再走共享入口复验。该轮结束时三项仍为部分实现、受阻。
 
 ## 2026-12-16 宿主插件验证（本机通过，正式验收未完成）
 
@@ -139,14 +139,14 @@ rmdir "$tmp"
 
 ```sh
 tmp=$(mktemp -d)
-docker build -q -t bento-l1-codex-files:release deploy/images/dsh
-export BENTO_TEST_DSH_IMAGE=$(docker image inspect --format '{{.Id}}' bento-l1-codex-files:release)
+docker build -q -t bento-fixture-files:release deploy/images/dsh
+export BENTO_TEST_DSH_IMAGE=$(docker image inspect --format '{{.Id}}' bento-fixture-files:release)
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C apps/bento-server test -c -o "$tmp/gateway.test" ./internal/gateway
 node --test deploy/images/dsh/capacity.test.mjs
 node scripts/acceptance/ben-file-capacity.mjs
 node scripts/acceptance/ben-file-capacity.mjs --gateway "$tmp/gateway.test"
-docker ps -a --filter name=bento-l1-codex-files
-docker image rm bento-l1-codex-files:release
+docker ps -a --filter "name=${TEST_CONTAINER_PREFIX:?}"
+docker image rm bento-fixture-files:release
 rm "$tmp/gateway.test"
 rmdir "$tmp"
 ```
@@ -177,7 +177,7 @@ Docker Desktop 的临时卷探针在 253624320 字节处遇到 ENOSPC，但容�
 
 **BEN-05-06、BEN-11-01、BEN-12-03 在核准的功能范围内均已实现并通过。** 前两次联验完成后，最后一轮单独复跑，额外对照上传使用独立内容，新增原生回执、文件名、卷满采样和重挂后额外附件检查。以下仅统计这轮。
 
-运行 ID `bento-l1-cap-eb880f39`。源码基线为 `0c08d086c6318be186039394132d6f59911ed3b4` 加下列工作区文件，Gateway 业务代码与基线一致。Node 24.19.0、DSH 0.2.2-rc.5、PostgreSQL 17.11、Playwright 1.66.0、Chromium 160.0.8195.19。测试 HTTPS 证书由夹具自签，浏览器启用测试证书例外，日志含握手拒绝。两阶段均通过了真实 HTTPS 请求。原始产物在本机 `dist/acceptance/bento-l1-cap-eb880f39/`，不随 Git 提交。
+运行编号后缀 `eb880f39`。源码基线为 `0c08d086c6318be186039394132d6f59911ed3b4` 加下列工作区文件，Gateway 业务代码与基线一致。Node 24.19.0、DSH 0.2.2-rc.5、PostgreSQL 17.11、Playwright 1.66.0、Chromium 160.0.8195.19。测试 HTTPS 证书由夹具自签，浏览器启用测试证书例外，日志含握手拒绝。两阶段均通过了真实 HTTPS 请求。原始产物在本机 `dist/acceptance/<运行前缀>-eb880f39/`，不随 Git 提交。
 
 | 版本或产物                 | SHA-256                                                            |
 | -------------------------- | ------------------------------------------------------------------ |
@@ -207,7 +207,7 @@ Docker Desktop 的临时卷探针在 253624320 字节处遇到 ENOSPC，但容�
 
 ### 共享入口内存实测
 
-2026-12-16 独立复跑 `bento-l1-cap-0a879ced`。沿用上文版本、双磁盘、共享 HTTPS Gateway 和五轮 Chromium 验收条件。预读、卷满、五轮正常传输和重挂读回均通过，两个阶段的代理活动请求及连接槽均归零。下表只统计负载阶段及关页后的原进程，重挂使用新进程。
+2026-12-16 独立复跑编号后缀 `0a879ced`。沿用上文版本、双磁盘、共享 HTTPS Gateway 和五轮 Chromium 验收条件。预读、卷满、五轮正常传输和重挂读回均通过，两个阶段的代理活动请求及连接槽均归零。下表只统计负载阶段及关页后的原进程，重挂使用新进程。
 
 [独立采样线程](../../../scripts/acceptance/file-capacity/rss.mjs) 按 PID 读取 macOS ps 的 RSS。目标间隔 40 ms，共 881 次，实测间隔中位数 41 ms，最长 74 ms。Gateway 列含 Go 测试宿主，两个 DSH 各统计主进程，未计 Chromium、PostgreSQL、采样工具和其他子进程。RSS 会重复计入共享页，合计表示同一次采样的三进程读数之和。短于采样间隔的峰值可能漏记。
 
@@ -242,7 +242,7 @@ Docker Desktop 的临时卷探针在 253624320 字节处遇到 ENOSPC，但容�
 | 第 5 轮上传 |    18.2 |     662.6 |   652.6 |   1333.3 |     21 |
 | 第 5 轮下载 |    18.1 |     626.2 |   565.0 |   1209.2 |      4 |
 
-本机运行产物位于 `dist/acceptance/bento-l1-cap-0a879ced/`。按[环境指引](../../../ENVIRONMENTS-GUIDE.md#共享-gateway-与硬限额卷复验)运行新版脚本，保存标准输出中的 `rssTrace` 逐点记录与 `memory` 分阶段统计。依赖锁文件沿用前次依赖版本并将安装路径改为相对路径。以下 SHA-256 标识本轮脚本与本地产物。
+本机运行产物位于 `dist/acceptance/<运行前缀>-0a879ced/`。按[环境指引](../../../ENVIRONMENTS-GUIDE.md#共享-gateway-与硬限额卷复验)运行新版脚本，保存标准输出中的 `rssTrace` 逐点记录与 `memory` 分阶段统计。依赖锁文件沿用前次依赖版本并将安装路径改为相对路径。以下 SHA-256 标识本轮脚本与本地产物。
 
 - `ben-shared-browser.mjs` 为 `3fc633b32fd477518ef76ff8ae589a054d1a78302811e69a08f827d1f19beeb6`。
 - `ben-shared-rss.mjs` 为 `7cb111db706d88b0bf8f67db116b14442a0c692d413eaae330c1a445f35305e8`。
@@ -254,12 +254,12 @@ Docker Desktop 的临时卷探针在 253624320 字节处遇到 ENOSPC，但容�
 
 本轮复验在提交前执行。按下表及上轮摘要核对，宿主插件与配置对应 `5260e73d66e81a2134a8b5bcf54f97538e899789`，合并后的脚本和共享 Gateway 夹具对应 `7dc2f7955e2c61f15e83284a3e1151a703be4ecc`。
 
-2026-12-16 用[统一入口](../../../scripts/acceptance/ben-file-capacity.mjs)分别执行 `--direct`、`--gateway` 和 `--shared`。前两项容器诊断均通过。共享入口运行 `bento-l1-cap-9f9af673` 沿用上轮依赖锁和采样口径，负载与重挂两阶段均通过，活动请求与连接槽归零，本轮容器和挂载均已清理。
+2026-12-16 用[统一入口](../../../scripts/acceptance/ben-file-capacity.mjs)分别执行 `--direct`、`--gateway` 和 `--shared`。前两项容器诊断均通过。共享入口运行编号后缀 `9f9af673` 沿用上轮依赖锁和采样口径，负载与重挂两阶段均通过，活动请求与连接槽归零，本轮容器和挂载均已清理。
 
 - BEN-05-06 与 BEN-11-01 共用卷满轮。Alice 收到 ENOSPC，原文件完整，Bob 同时上传成功。清理后重试、同名附件校验及重挂读回通过。
 - BEN-12-03 五轮正常上传和下载分别为 10/10，最慢分别为 1028 和 216 ms。复算 894 次采样，三进程合计 RSS 从 958.7 MiB 达到 1378.2 MiB，关页约 20 秒后为 1178.8 MiB。峰值时 Gateway、Alice DSH、Bob DSH 分别为 20.2、681.0、677.0 MiB。
 
-本机产物保存在 `dist/acceptance/bento-l1-cap-9f9af673/`。以下为复验文件的 SHA-256，采样线程内容未变。
+本机产物保存在 `dist/acceptance/<运行前缀>-9f9af673/`。以下为复验文件的 SHA-256，采样线程内容未变。
 
 | 文件                      | SHA-256                                                            |
 | ------------------------- | ------------------------------------------------------------------ |

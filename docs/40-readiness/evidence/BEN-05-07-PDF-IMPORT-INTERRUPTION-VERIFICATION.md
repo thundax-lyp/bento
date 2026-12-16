@@ -4,7 +4,7 @@
 
 按[需求](../../10-requirements/BENTO-REQUIREMENTS.md)验证 Gateway 行为。沿用[原生文件实测](BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)的票据入口、session/create 与 uploadFileBinary。旧 PDF 结果只作历史记录。
 
-server-007 L3 的原门户只有 dev 账号，五个容器保持停止。使用两名合成成员、内存授权、固定绑定和同一 Gateway，分别经 8766、8767 进入独立 DSH。两个容器共享隔离网络，各有 64 MiB tmpfs 工作卷。Gateway 从 312e5eb9286017bc6abada06e36ae7f358f4886e 的 internal/gateway 用 Go test overlay 加载归档 check.go 编译。与 ef664e1656cbe2731028e549d2271370e7dabfdb 对比，docs 以外无变化。使用 bento-l3-dsh:ef664e1，镜像 ID 为 105289dddea825c12c9a1c64556373527be0e7987e92cf7bb083f7c78b48221f。
+未使用常驻门户和账号。使用两名合成成员、内存授权、固定绑定和同一 Gateway，分别经 8766、8767 进入独立 DSH。两个容器共享隔离网络，各有 64 MiB tmpfs 工作卷。Gateway 从 312e5eb9286017bc6abada06e36ae7f358f4886e 的 internal/gateway 用 Go test overlay 加载归档 check.go 编译。与 ef664e1656cbe2731028e549d2271370e7dabfdb 对比，docs 以外无变化。使用 `ef664e1` 版本的 DSH 镜像，镜像 ID 为 105289dddea825c12c9a1c64556373527be0e7987e92cf7bb083f7c78b48221f。
 
 按成员、唯一文件名和请求序号关联 final.log 的 start、Gateway down 与转发点 up。每次发送 524288 字节。转发点在首次故障窗口内等 Bob 完成才断开，显式重试前检查活动请求和附件。
 
@@ -17,14 +17,14 @@ server-007 L3 的原门户只有 dev 账号，五个容器保持停止。使用�
 
 ### 复跑
 
-在 B 线取得资源窗口后执行。先核对镜像 ID，保留原始记录。首次调试对重试再次注入故障，随后遇到压缩回执解析错误，最终仅首次注入并请求 identity 编码。只采信 final.log。
+在取得资源窗口后执行。将 `RUN_ROOT` 指向 BEN-05-07 的受控归档（20261216-1458），`DSH_IMAGE` 和 `TEST_CONTAINER_PREFIX` 分别取本轮镜像引用和专属容器前缀。先核对镜像 ID，保留原始记录。首次调试对重试再次注入故障，随后遇到压缩回执解析错误，最终仅首次注入并请求 identity 编码。只采信 final.log。
 
 ```sh
-cd ~/bento-dev/bento-l3/dev-ef664e1/e2e/evidence/BEN-05-07/l3-20261216-1458
+cd "${RUN_ROOT:?}"
 sha256sum -c SHA256SUMS
-docker image inspect bento-l3-dsh:ef664e1 -f '{{.Id}}'
+docker image inspect "${DSH_IMAGE:?}" -f '{{.Id}}'
 bash run.sh > "replay-$(date +%s).log" 2>&1
-docker ps -a --filter name=bento-l3-507
+docker ps -a --filter "name=${TEST_CONTAINER_PREFIX:?}"
 ```
 
 归档五项校验通过，清理后无本轮容器。复跑须核对 PASS、两组上下游次数、状态和分卷清单。Node 客户端直接访问真实接口，未验证浏览器提示、PostgreSQL 配额槽、生产身份切换、CSI 持久性或负载指标。
@@ -33,15 +33,15 @@ docker ps -a --filter name=bento-l3-507
 
 三类故障均返回 502，落盘结果不同。按重入前后的文件清单区分未发布、临时残留和已发布但回执丢失。相关 PR [#153](https://github.com/thundax-lyp/bento/pull/153)。
 
-## 2026-12-14 · B 线 BEN-05-07 正式验收
+## 2026-12-14 · BEN-05-07 正式验收
 
 **正式验收是否通过：是。** 本次核准范围仅为 BEN-05-07。三组均经正常门户重新登录、按所选原始文件核对版本并重试。下文结果更新本页早期记录中该子场景的受阻结论。BEN-A04 整体及生产上线条件仍须单独核对。
 
 ### 版本和环境
 
-常驻入口 18083 的两个 Server 仍为 `364cea8`。#147 调整了路由和长连接复核，本次另建 B 线独占环境，使用 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a` 重新构建并完整复跑。未沿用旧版 Docker 卷、受控 EIO 或整 Pod 重建结果。此前进程中断预执行提供了仅匹配合成样本和容器标记的暂停夹具。
+常驻门户入口的两个 Server 仍为 `364cea8`。#147 调整了路由和长连接复核，本次另建独占环境，使用 `f2a8ceb6ad9b4e3ac039156ea6020bc3bd01f71a` 重新构建并完整复跑。未沿用旧版 Docker 卷、受控 EIO 或整 Pod 重建结果。此前进程中断预执行提供了仅匹配合成样本和容器标记的暂停夹具。
 
-- K3s v1.34.1+k3s1 平台、沙盒的 kube-system UID 分别为 `d9433065-4def-46ed-8f94-bd144a913678`、`572a9f02-6d49-4a84-afbe-24623b90de0c`。平台单节点双 Server 副本，实际镜像 ID 均为 `sha256:3931978d2ba13631655b8fe420c975e6deb3eafc1f8aea1e4e26ee27dac71a3d`。独占 PostgreSQL 17、Keycloak 26.8.2 测试 realm、Nginx HTTPS 18183 和临时成员。Chromium 160.0.8195.19 经 SSH 转发并固定测试证书公钥。
+- K3s v1.34.1+k3s1 平台、沙盒的 kube-system UID 分别为 `d9433065-4def-46ed-8f94-bd144a913678`、`572a9f02-6d49-4a84-afbe-24623b90de0c`。平台单节点双 Server 副本，实际镜像 ID 均为 `sha256:3931978d2ba13631655b8fe420c975e6deb3eafc1f8aea1e4e26ee27dac71a3d`。独占 PostgreSQL 17、Keycloak 26.8.2 测试 realm、Nginx HTTPS 临时端口和临时成员。Chromium 160.0.8195.19 经 SSH 转发并固定测试证书公钥。
 - Agent Sandbox v1.0.10、HostPath CSI v1.17.1、原生 DSH 0.2.2-rc.5、Node.js 24.19.0。基础镜像 ID 为 `sha256:c8be2864497633a8e96f56f1da4200bfffd2698652c0c8726e095bef0bdf8f6d`，加入写入暂停点后 Pod 实际镜像 ID 为 `sha256:dd87959de453e563e2c2b29f9900da7082f506e44650cf60b62b82f430b7a5a4`。
 - 唯一新成员的 Workspace 为 `b6828ca5-d181-4a97-860d-a56d5af28736`。Pod UID `35fc3598-3396-46a6-8fef-2c7210444a8f`、RWOP PVC UID `90524a71-7eac-4ce7-85ba-bda3d8a1dccb` 和 PV UID `bffec1da-d9d5-4406-861b-736716b5442c` 全程不变。
 
@@ -68,9 +68,9 @@ docker ps -a --filter name=bento-l3-507
 
 ### 复跑与边界
 
-受控主机的 `bento-l3/evidence/ben-05-07-f2a8ceb/` 保留 81 项原件，`SHA256SUMS` 自身摘要为 `e0ea702bdc489039f664f32a003a6a026d7341baceb16fef215267b598d4cdbf`。执行 `sha256sum -c SHA256SUMS` 和 `node check.mjs` 可复查文件、计量、暂存及绑定。按 `REPLAY.md` 重建独占环境并替换本轮标识，先执行 `bash run old fault-transfer verify-transfer save-transfer fault-receipt verify-receipt save-receipt`，再配合 `node driver.mjs fault-retry` 记录暂停与容器替换，最后执行 `bash run verify-retry save-retry`。用 `relay.jsonl`、`routes`、浏览器日志及各阶段卷快照交叉核对。
+受控主机的 `${EVIDENCE_ROOT}/ben-05-07-f2a8ceb/` 保留 81 项原件，`SHA256SUMS` 自身摘要为 `e0ea702bdc489039f664f32a003a6a026d7341baceb16fef215267b598d4cdbf`。执行 `sha256sum -c SHA256SUMS` 和 `node check.mjs` 可复查文件、计量、暂存及绑定。按 `REPLAY.md` 重建独占环境并替换本轮标识，先执行 `bash run old fault-transfer verify-transfer save-transfer fault-receipt verify-receipt save-receipt`，再配合 `node driver.mjs fault-retry` 记录暂停与容器替换，最后执行 `bash run verify-retry save-retry`。用 `relay.jsonl`、`routes`、浏览器日志及各阶段卷快照交叉核对。
 
-首次建卷时 CSI 镜像尚在导入，浏览器等待超时。CSI 4/4、卷 Bound 后沿同一操作继续进入并建立基线。双副本启动期间 PostgreSQL 曾报告死锁，写入组重进另有一次 `/api/credentials/describe` 502，均未阻断上述 PDF 操作。本次未验收部署稳定性、跨节点高可用或其他后端。取证后已清理临时容器、卷、网络、镜像别名和隧道，18183 释放。常驻 18083 仍监听，两个原副本 Ready、两块原卷 Bound。
+首次建卷时 CSI 镜像尚在导入，浏览器等待超时。CSI 4/4、卷 Bound 后沿同一操作继续进入并建立基线。双副本启动期间 PostgreSQL 曾报告死锁，写入组重进另有一次 `/api/credentials/describe` 502，均未阻断上述 PDF 操作。本次未验收部署稳定性、跨节点高可用或其他后端。取证后已清理临时容器、卷、网络、镜像别名和隧道，临时端口释放。常驻门户端口仍监听，两个原副本 Ready、两块原卷 Bound。
 
 ## 早期验证与复跑记录
 
@@ -119,9 +119,9 @@ DSH 扩展实验的 Bento 基线与扩展提交见下文。门户冒烟运行的
 
 ### 本机双 K3s 回执丢失联验
 
-[PR #125 的本机证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#本机双-k3s-上传中断与安全重试)覆盖发送 64 字节后断开并安全重试。本轮验证的故障点是文件已发布、浏览器尚未收到成功回执。任务基线为 `3883ff3432836b90e0f0aa58fede650941ac5fc2`。本线部署镜像的构建基线为 `9f684b3bc237789a915022e40901db8ddb9e5046`，两提交之间的差异仅为 #125 的验收文档。
+[PR #125 的归档证据](BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#本机双-k3s-上传中断与安全重试)覆盖发送 64 字节后断开并安全重试。本轮验证的故障点是文件已发布、浏览器尚未收到成功回执。任务基线为 `3883ff3432836b90e0f0aa58fede650941ac5fc2`。本次测试部署镜像的构建基线为 `9f684b3bc237789a915022e40901db8ddb9e5046`，两提交之间的差异仅为 #125 的验收文档。
 
-故障注入限定为原生「导入 PDF」发出的一个匹配文件名和 SHA-256 的 POST。夹具使用此浏览器会话和环境 Origin，经 B 线回环 HTTPS 入口转发完整请求，读取实际 Bento Gateway 返回的 201 后丢弃回执，并让原浏览器请求收到连接重置。回查和重试均由原生 DSH 控件发起，卷盘点从实际写入 Pod 的挂载执行。
+故障注入限定为原生「导入 PDF」发出的一个匹配文件名和 SHA-256 的 POST。夹具使用此浏览器会话和环境 Origin，经回环 HTTPS 入口转发完整请求，读取实际 Bento Gateway 返回的 201 后丢弃回执，并让原浏览器请求收到连接重置。回查和重试均由原生 DSH 控件发起，卷盘点从实际写入 Pod 的挂载执行。
 
 2026-12-12 13:54（北京时间），Chromium 158.0.8127.108 从回环 HTTPS 门户经 Keycloak 26.8.2 登录，经 NGINX 和 Bento Gateway 进入 DSH 0.2.2-rc.5（Node.js 24.19.0）。Server 镜像 ID 为 `sha256:ac60a3f399d1d9eb6b5bf1f61cedf6e1f0731b724cb3c70c97c2ebd71c2678cf`，DSH 镜像 ID 为 `sha256:190ed1fcfcded52895877dc01024d9cc9c30a247946e0b74bac0354b5b2a29ec`。Workspace `7ad00f18-db67-4e27-bfe0-372fe49fb952` 使用 HostPath CSI 1 GiB RWOP 卷，Pod、PVC、PV UID 分别为 `61b1c033-20bc-4b7b-a85b-06fa7a9bf256`、`8bf7d765-379b-4703-bba7-ec6b89b828dc`、`e857ec53-0443-40f5-a2a9-25cdb7919f3f`。导入限制为单文件 262144 字节、Workspace 1048576 字节、同时 1 笔。
 
@@ -129,14 +129,14 @@ DSH 扩展实验的 Bento 基线与扩展提交见下文。门户冒烟运行的
 - **重新进入和重试。** 关闭原浏览器上下文，重新登录并打开同一 Workspace。「核对 PDF 版本」返回 200，路径、大小和摘要与被丢弃的回执一致。原生 DSH 会话读回文件字节并验证了同一 SHA-256。「导入 PDF」重选同名同内容返回 200，回执及卷上 inode 保持一致。
 - **重名与卷终态。** 将待导入内容对准一个已有旧 PDF 的文件名，核对返回 409 `version_mismatch`，导入返回 409 `file_exists`，原件 inode、大小和 SHA-256 保持。按扩展的逻辑配额口径，用户文件从 2 个增为 3 个，用量从 674 增为 1059 字节。重试后文件清单与 201 后盘点相同，导入暂存为 0，`inFlight: false`。取证后移除本轮新增 PDF，用户文件盘点恢复到测试前状态。
 
-复跑夹具 `ben-05-07-receipt.mjs` 和原始结果 `evidence/ben-05-07-receipt.json` 保存在 B 线运行目录。字节读回复用[原生 DSH 会话夹具](../../../scripts/acceptance/ben-a02-lifecycle.mjs)。`node --test deploy/images/dsh/pdf-import/host.test.mjs` 通过 14 项。核准目标的组织 OIDC、实际入口与 CSI 仍需复跑传输中断、写入中断和成功回执丢失三组。本机回执丢失联验通过，BEN-A04 的 BEN-05-07 仍为「已实现／受阻」。
+复跑夹具 `ben-05-07-receipt.mjs` 和原始结果 `evidence/ben-05-07-receipt.json` 保存在运行目录。字节读回复用[原生 DSH 会话夹具](../../../scripts/acceptance/ben-a02-lifecycle.mjs)。`node --test deploy/images/dsh/pdf-import/host.test.mjs` 通过 14 项。核准目标的组织 OIDC、实际入口与 CSI 仍需复跑传输中断、写入中断和成功回执丢失三组。本机回执丢失联验通过，BEN-A04 的 BEN-05-07 仍为「已实现／受阻」。
 
 ### 本机双 K3s 写入阶段中断联验
 
-2026-12-12 14:06（北京时间），B 线在上节同一门户、Keycloak、Bento Gateway、DSH 版本和 HostPath CSI RWOP 卷上补测。Server 仍为 `9f684b3bc237789a915022e40901db8ddb9e5046` 的镜像。DSH 夹具镜像从同一归档的镜像索引 `sha256:031c006a6cdf634e9939ebe5efcf26b3b201f31e07769abcae06bfc74d06274d` 派生，Pod 实际镜像 ID 为 `sha256:036db9ba0e9de134ee5ab089d6ebf608f851930884a226d5e21605b279318c3a`，Pod UID 为 `41ec0e73-abd8-4275-8a3e-de12828e48df`。Workspace、PVC 和 PV UID 与上节一致。
+2026-12-12 14:06（北京时间），在上节同一门户、Keycloak、Bento Gateway、DSH 版本和 HostPath CSI RWOP 卷上补测。Server 仍为 `9f684b3bc237789a915022e40901db8ddb9e5046` 的镜像。DSH 夹具镜像从同一归档的镜像索引 `sha256:031c006a6cdf634e9939ebe5efcf26b3b201f31e07769abcae06bfc74d06274d` 派生，Pod 实际镜像 ID 为 `sha256:036db9ba0e9de134ee5ab089d6ebf608f851930884a226d5e21605b279318c3a`，Pod UID 为 `41ec0e73-abd8-4275-8a3e-de12828e48df`。Workspace、PVC 和 PV UID 与上节一致。
 
 - **写入触发点。** 浏览器经原生控件发出完整的 383 字节 PDF。夹具只启用本轮合成文件的 SHA-256，在暂存文件的 `writeFile` 内先写入前 7 字节并同步，随后等待观测。通过实际写入 Pod 的卷挂载读到 `/workspace/.bento-pdf-YMJjYb/upload` 的 7 字节前缀，SHA-256 为 `a1044a1b6491e3b7fe0fae7965d2a895a5780a5b1704b6979e59c89be32ffc49`。此时 `inFlight: true`，目标文件尚未发布。
 - **中断与回收。** 让该次暂存写入返回 `EIO`。Gateway 返回 503 `workspace_save_failed`，原生界面显示保存失败。随后 `inFlight: false`，暂存为 0，卷用户文件清单仍为 2 个文件、674 字节。旧 PDF 的大小、inode 和 SHA-256 保持。关闭原浏览器上下文并重新登录，目标版本核对返回 404。
 - **安全重试。** 重试返回 201，发布 `/workspace/ben-05-07-write-661ab98a-0501-4d4d-8976-5267d03b2de3.pdf`，383 字节，SHA-256 为 `ad7310591f7c4ea540c13346436defc13f824a56600d6bf373de480a502553c0`。原生 DSH 会话读回相同字节。同内容再次上传返回 200，inode `1308898` 保持，用户文件维持 3 个、1057 字节，暂存为 0。同名异内容核对及导入均返回 409，旧 PDF 保持。取证后删除本轮新增文件，盘点恢复到试验前。
 
-B 线私有运行目录保留复跑入口 `ben-05-07-write-run.mjs`、浏览器夹具 `ben-05-07-write.mjs`、写入钩子 `ben-05-07-write-fault.mjs` 和原始结果 `evidence/ben-05-07-write.1797055517052.json`。MASTER 发放时段后，以 `node ben-05-07-write-run.mjs --master-window-granted <当前聊天 ID>` 复跑。运行结束恢复 B 线原镜像别名、正常停机并释放本线锁。写入错误只作用于匹配摘要的一次暂存操作，DSH 写入进程继续运行。核准目标的三组浏览器与卷联合验收仍待完成，写入者进程被终止后的恢复沿用上文隔离证据。
+私有运行目录保留复跑入口 `ben-05-07-write-run.mjs`、浏览器夹具 `ben-05-07-write.mjs`、写入钩子 `ben-05-07-write-fault.mjs` 和原始结果 `evidence/ben-05-07-write.1797055517052.json`。MASTER 发放时段后，以 `node ben-05-07-write-run.mjs --master-window-granted <当前聊天 ID>` 复跑。运行结束恢复原镜像别名、正常停机并释放本次测试锁。写入错误只作用于匹配摘要的一次暂存操作，DSH 写入进程继续运行。核准目标的三组浏览器与卷联合验收仍待完成，写入者进程被终止后的恢复沿用上文隔离证据。

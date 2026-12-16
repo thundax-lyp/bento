@@ -1,15 +1,17 @@
 # BEN-05-09 DSH 数据挂载与重连
 
+复跑时按[测试入口](../../../apps/bento-server/internal/server/dsh_reconnect_kubernetes_test.go)的场景名和运行编号设置 `FIXTURE_NAME`，用于匹配专属节点和资源名称。
+
 关页、显式停止和节点失联分别核对会话、Pod 与卷。PDF 导入按钮超时后经同源接口上传，按钮路径仍未验证。相关 PR [#173](https://github.com/thundax-lyp/bento/pull/173)。
 
-## 2026-12-14 B 线 BEN-A04 单项复验
+## 2026-12-14 BEN-A04 单项复验
 
-本次按 [BEN-05-09](../../10-requirements/BENTO-REQUIREMENTS.md) 核对关页、显式停止、节点故障三条路径。仅使用本次核准的受控主机 l3 双 K3s、双候选节点、Longhorn V1、独立 Fence、双 Server、HTTPS 和 Keycloak。时间为北京时间。
+本次按 [BEN-05-09](../../10-requirements/BENTO-REQUIREMENTS.md) 核对关页、显式停止、节点故障三条路径。仅使用本次核准的受控主机双 K3s、双候选节点、Longhorn V1、独立 Fence、双 Server、HTTPS 和 Keycloak。时间为北京时间。
 
 ### 基线与复跑
 
-1. 原任务基线 d6e5e4c，暂停恢复后从 #170 的 d95ff41 建立 `codex/ben-05-09-b-a04`，同步 #171 至 `0405bbda2ac60bc2298bc1adec52fec2fba1a085`，四线 main 由 MASTER 回读。验后同步 #172 至 dab8d19。9a2275c 至该提交的 apps 和 deploy 无差异。复用 [05-04 独占部署](BEN-05-04-NODE-PARTITION-VERIFICATION.md) 的 b504p、b504c、b504h 和 #164 镜像。旧写节点 b504w 保持断电隔离。以同一 guest.yaml 新建 b509w，导入完整 K3s v1.34.1+k3s1、原生 DSH 和 Longhorn v1.13.0 镜像，安装同版本标签，等待 CSI、引擎、Manager 和 Instance Manager 就绪。原应用卷恢复 healthy，测试卷另建。仅 b509w 匹配 ben0604-dsh，观察器 patch 权限限定 b509w。
-2. 保留原成员，追加临时 Keycloak 26.8.2 成员 writer509 与独立 subject 映射。Keycloak 冷启动时 OIDC 发现曾返回 502，待发现文档可读后逐副本重启核对。两份 Server imageID 均为 `sha256:875bb86412258ac97cdfcbe21593cff901c2cdb967c2c8f55e90d17d65cf4f8b`，运行进程 SHA-256 均为 `01f87cac8d649fd1c95f2ffc81a9a4ca70a9d2229bee46ff0288fc93f749774c`。首次门户等待超时，平台缺少新节点 Pod 路由，补入 测试网段 经 b509w 后从门户重进。
+1. 原任务基线 d6e5e4c，暂停恢复后从 #170 的 d95ff41 建立 `codex/ben-05-09-b-a04`，同步 #171 至 `0405bbda2ac60bc2298bc1adec52fec2fba1a085`，各仓库的 main 由 MASTER 回读。验后同步 #172 至 dab8d19。9a2275c 至该提交的 apps 和 deploy 无差异。复用 [05-04 独占部署](BEN-05-04-NODE-PARTITION-VERIFICATION.md) 的 b504p、b504c、b504h 和 #164 镜像。旧写节点 b504w 保持断电隔离。以同一 guest.yaml 新建 b509w，导入完整 K3s v1.34.1+k3s1、原生 DSH 和 Longhorn v1.13.0 镜像，安装同版本标签，等待 CSI、引擎、Manager 和 Instance Manager 就绪。原应用卷恢复 healthy，测试卷另建。仅 b509w 匹配 ben0604-dsh，观察器 patch 权限限定 b509w。
+2. 保留原成员，追加临时 Keycloak 26.8.2 成员 writer509 与独立 subject 映射。Keycloak 冷启动时 OIDC 发现曾返回 502，待发现文档可读后逐副本重启核对。两份 Server imageID 均为 `sha256:875bb86412258ac97cdfcbe21593cff901c2cdb967c2c8f55e90d17d65cf4f8b`，运行进程 SHA-256 均为 `01f87cac8d649fd1c95f2ffc81a9a4ca70a9d2229bee46ff0288fc93f749774c`。首次门户等待超时，平台缺少新节点 Pod 路由，补入测试网段经 b509w 后从门户重进。
 3. Chromium 160.0.8195.19 走限定域名的本地 HTTPS 转发。按[原生重连脚本](../../../scripts/acceptance/ben-05-09-dsh-reconnect.mjs)的 RPC 和弹窗断言适配真实登录。用 session/create、fileUploads/upload、session/prompt 和 settings/update 写入唯一提示、文本附件和 ui-theme.textFontFamily。导入按钮等待超时，浏览器按[原生客户端](../../../deploy/images/dsh/pdf-import/client.mjs)向同源 workspace-pdf 接口提交文件，返回 201。用 [readPdf](../../../scripts/acceptance/ben-a02-lifecycle.mjs) 的 workspaceFiles/readBytes 逐次读回。附件字节从挂载路径独立核对。
 4. 关页前确认历史事件同时包含原提示和附件 ID。关闭唯一标签页，确认页面数为零。每次用新 Chromium 进程登录，从门户打开后检查兑换、首页、mux、session/events、settings/describe、页面 CSS 字体及 PDF。每轮对照同名 Pod 的 UID、PVC/PV UID、VolumeAttachment、挂载路径和附件摘要。关页后先取消停止，再确认停止。依照[写入权回收判定](../../30-designs/BENTO-SERVER-DESIGN.md#写入权回收判定)，在独立运维端运行 05-04 的 observer，正常停止省略 `-power-off-held`。仅在操作 succeeded 后重开。
 5. 重开后只阻断 b509w 到 b504c 的 TCP 6443。待 Ready=Unknown，使用本次容器的 CRI 写入并同步标记。门户停止后核对操作和重开限制，再追加并同步。复核节点 UID 后对 b509w 断电并保持，调度标签转给 b504h。观察器以 `-control b504c -writer b509w -sandbox dsh-a2086bbfc37d8b3a3d09cf9d4a78e894 -operation "$STOP_ID" -power-off-held` 复核，等待原卷解绑及操作成功再重开。核对数据库的 write_release_confirmed_at 早于下一次 accepted_at。
@@ -33,18 +35,18 @@
 
 ### 证据与边界
 
-在受控主机的 `$RUN_ROOT/ben0509` 执行 `sha256sum -c SHA256SUMS`。清单 SHA-256 为 `817528322d342dbd26630e075e78e344deacff7265f910fca1a089f80f83af08`。proof 下的 browser.mjs 适配本线，initial 创建数据、seed 调用上传接口、reenter/reopen/recover 只读复核。seed.log 包含先前等待按钮的尝试，以 17:28 的 201 和摘要为准。receipt1、receipt、times、recovery 对应正常停止、断电、数据库时序和跨节点挂载。仅覆盖核准环境；未验证生产模型回复、侧栏选择、浏览器下载附件、导入按钮成功或生产恢复时限。
+在受控主机的 `$RUN_ROOT/ben0509` 执行 `sha256sum -c SHA256SUMS`。清单 SHA-256 为 `817528322d342dbd26630e075e78e344deacff7265f910fca1a089f80f83af08`。proof 下的 browser.mjs 适配本次测试，initial 创建数据、seed 调用上传接口、reenter/reopen/recover 只读复核。seed.log 包含先前等待按钮的尝试，以 17:28 的 201 和摘要为准。receipt1、receipt、times、recovery 对应正常停止、断电、数据库时序和跨节点挂载。仅覆盖核准环境；未验证生产模型回复、侧栏选择、浏览器下载附件、导入按钮成功或生产恢复时限。
 
 清理停止 `23a312a1-2edf-4f19-b264-1bb0437e09ad` 已成功。核对解绑和资源 UID 后删除本次独占 Sandbox、PVC、PV、Longhorn 卷及三份已归档回执。原 05-04 卷曾自动在 b509w 补副本，保留其断电磁盘与隔离状态。原应用卷回到本次开始时的 degraded，原 Pod 仍就绪。已恢复原 Keycloak 和双 Server 配置并移除临时 Secret、路由和观察权限，保留数据库操作记录。
 
 ## 历史开发阶段验证
 
-本轮验证 BEN-A04 的开发阶段。C 线基线为 `468b598559013c4463d4d23b78ba18d4c5412ebd`，任务分支为 `codex/ben-05-09`。需求约定关页保持计算运行，显式停止提示执行风险，恢复时原 DSH Home 随原卷挂载。停止和重开通过实际门户、Server、Gateway 和 Kubernetes Provider 执行。[需求](../../10-requirements/BENTO-REQUIREMENTS.md) · [生命周期接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md) · [写入权回收判定](../../30-designs/BENTO-SERVER-DESIGN.md#写入权回收判定)
+本轮验证 BEN-A04 的开发阶段。基线为 `468b598559013c4463d4d23b78ba18d4c5412ebd`，任务分支为 `codex/ben-05-09`。需求约定关页保持计算运行，显式停止提示执行风险，恢复时原 DSH Home 随原卷挂载。停止和重开通过实际门户、Server、Gateway 和 Kubernetes Provider 执行。[需求](../../10-requirements/BENTO-REQUIREMENTS.md) · [生命周期接口](../../20-interfaces/BENTO-SERVER-INTERFACE.md) · [写入权回收判定](../../30-designs/BENTO-SERVER-DESIGN.md#写入权回收判定)
 
 ## 环境和复跑入口
 
-1. 使用本轮独占的 Docker Desktop Linux arm64 网络 `bento-c-ben0509` 和三个同名前缀容器，按[节点失联实验](BEN-05-04-NODE-PARTITION-VERIFICATION.md#环境与执行入口)安装 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1。健康节点 `bento-c-ben0509-healthy` 运行 Sandbox 控制器，写入节点 `bento-c-ben0509-writer` 运行 CSI。控制面容器为 `bento-c-ben0509-api`，可通过 `--disable=metrics-server` 省去与场景无关的聚合 API。创建写入容器时将 `--hostname` 设为节点名，供可信观察器复核。建立同名工作负载命名空间、`bento-c-ben0509-evidence` 和 `bento-c-ben0509-rwop` StorageClass，使用 `Immediate`、`Retain` 和 `ReadWriteOncePod`。
-2. 使用[仓库镜像定义](../../../deploy/images/dsh/Dockerfile)构建 `bento-c-ben0509-dsh:rc5`，导入写入节点的 containerd。将现有 `cmd/hostpath-fence` 编译为 Linux arm64 二进制，放入写入节点的 `/tmp/ben0509-fence`，节点侧的观察 kubeconfig 放在 `/tmp/ben0509-kube`，API 指向该节点本地转发器 `https://127.0.0.1:6444`。
+1. 使用本轮独占的 Docker Desktop Linux arm64 网络 `${FIXTURE_NAME}` 和三个同名前缀容器，按[节点失联实验](BEN-05-04-NODE-PARTITION-VERIFICATION.md#环境与执行入口)安装 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10 和 HostPath CSI v1.17.1。健康节点 `${FIXTURE_NAME}-healthy` 运行 Sandbox 控制器，写入节点 `${FIXTURE_NAME}-writer` 运行 CSI。控制面容器为 `${FIXTURE_NAME}-api`，可通过 `--disable=metrics-server` 省去与场景无关的聚合 API。创建写入容器时将 `--hostname` 设为节点名，供可信观察器复核。建立同名工作负载命名空间、`${FIXTURE_NAME}-evidence` 和 `${FIXTURE_NAME}-rwop` StorageClass，使用 `Immediate`、`Retain` 和 `ReadWriteOncePod`。
+2. 使用[仓库镜像定义](../../../deploy/images/dsh/Dockerfile)构建 `${FIXTURE_NAME}-dsh:rc5`，导入写入节点的 containerd。将现有 `cmd/hostpath-fence` 编译为 Linux arm64 二进制，放入写入节点的 `/tmp/ben0509-fence`，节点侧的观察 kubeconfig 放在 `/tmp/ben0509-kube`，API 指向该节点本地转发器 `https://127.0.0.1:6444`。
 3. macOS 宿主机通过写入节点上的 BusyBox `nc` 连接 Provider 复核得到的确切 Pod IP。将 `rancher/mirrored-library-busybox:1.36.1` 的 arm64 `/bin/busybox` 和 `/lib` 下的 `ld-linux-aarch64.so.1`、`libc.so.6`、`libm.so.6` 和 `libresolv.so.2` 放入写入节点的 `/tmp/ben0509-relay`。Chromium 通过限定测试域的回环 HTTPS 隧道进入实际门户和 DSH Web，浏览器仅在该隔离上下文接受测试证书。使用签名测试 OIDC、独占 PostgreSQL 17 数据库和独占 Kubernetes 配置。
 4. 从仓库根执行以下测试。每轮使用空工作负载和回执命名空间。测试会建立并清理 PostgreSQL schema，并在退出时解除本轮注入的网络隔离。
 
@@ -97,11 +99,11 @@ go -C apps/bento-server test -run '^TestNativeDSHReconnectKubernetes$' -count=1 
 
 ## 2026-12-12 正常释放后恢复已有模型回复
 
-北京时间 13:52:07–13:53:18，C 线在 `e958fc52802ab18737bd10b34f9476c1195c308e` 上完成四项检查。使用本机独立的双 K3s、实际 HTTPS 门户、Keycloak、PostgreSQL、Agent Sandbox 和 HostPath CSI，以及 Chromium 与原生 DSH `0.2.2-rc.5`。按 [BEN-03-01 的本机复跑方法](BEN-03-01-NATIVE-DSH-VERIFICATION.md#复跑) 部署 [#126](https://github.com/thundax-lyp/bento/pull/126) 的确定性流式模型夹具。复用 `9f684b3` 构建的 Bento Server 和 DSH 基础镜像，`git diff --exit-code 9f684b3 e958fc5 -- apps deploy package-lock.json` 通过。前后两只 Pod 实际运行的派生镜像 ID 均为 `sha256:e62498d3bb23f3aa1e405047865f1697fd9f183522db5f2f4b89797a0003f765`。
+北京时间 13:52:07–13:53:18，在 `e958fc52802ab18737bd10b34f9476c1195c308e` 上完成四项检查。使用本机独立的双 K3s、实际 HTTPS 门户、Keycloak、PostgreSQL、Agent Sandbox 和 HostPath CSI，以及 Chromium 与原生 DSH `0.2.2-rc.5`。按 [BEN-03-01 的本机复跑方法](BEN-03-01-NATIVE-DSH-VERIFICATION.md#复跑) 部署 [#126](https://github.com/thundax-lyp/bento/pull/126) 的确定性流式模型夹具。复用 `9f684b3` 构建的 Bento Server 和 DSH 基础镜像，`git diff --exit-code 9f684b3 e958fc5 -- apps deploy package-lock.json` 通过。前后两只 Pod 实际运行的派生镜像 ID 均为 `sha256:e62498d3bb23f3aa1e405047865f1697fd9f183522db5f2f4b89797a0003f765`。
 
-1. 复用 [A01 浏览器入口](../../../scripts/acceptance/ben-a01.mjs) 和 [只读 Kubernetes 观察器](../../../scripts/acceptance/ben-a02-kubernetes.mjs)，以 C 线专用 Alice 账号经门户打开 Workspace。浏览器看到入口申请 `200`、票据兑换 `303`、原生首页 `200` 和 mux 升级 `101`，加载 7 个脚本及样式资源。观察器核对绑定的 RWOP PVC、PV、就绪 Pod 及持久 DSH Home。
+1. 复用 [A01 浏览器入口](../../../scripts/acceptance/ben-a01.mjs) 和 [只读 Kubernetes 观察器](../../../scripts/acceptance/ben-a02-kubernetes.mjs)，以专用 Alice 账号经门户打开 Workspace。浏览器看到入口申请 `200`、票据兑换 `303`、原生首页 `200` 和 mux 升级 `101`，加载 7 个脚本及样式资源。观察器核对绑定的 RWOP PVC、PV、就绪 Pod 及持久 DSH Home。
 2. 在原生 DSH 页面内通过 `session/create` 和 `session/prompt` 创建唯一会话并提交带唯一标记的提示。等 `session/events` 出现原提示、固定回复首段标记与最后一个文本增量后，计算返回事件 JSON 的 SHA-256。
-3. 从门户点击「释放计算资源」，核对并接受可能中断 DSH 任务的提示。请求返回 `202`，操作进入 `succeeded`。C 线节点观察器发布匹配原 Pod UID、PVC/PV 和本次操作的 CRI 停止及 CSI 卸载回执。只读观察器确认原 Pod 已消失且引用原 PVC 的可写 Pod 数为 0，随后才重开。
+3. 从门户点击「释放计算资源」，核对并接受可能中断 DSH 任务的提示。请求返回 `202`，操作进入 `succeeded`。节点观察器发布匹配原 Pod UID、PVC/PV 和本次操作的 CRI 停止及 CSI 卸载回执。只读观察器确认原 Pod 已消失且引用原 PVC 的可写 Pod 数为 0，随后才重开。
 4. 关闭原 Chromium 上下文，重新登录并从门户重开。原生入口和 mux 状态与首次一致。只读观察器核对同一 Workspace、PVC UID 和 PV UID，以及不同的 Pod UID。新页面直接查询原会话 ID，未重发提示。提示、回复首段和末段均可读回，整个事件 JSON 的 SHA-256 与释放前一致。
 
 | 对象                      | 实测值                                                                          |
@@ -113,7 +115,7 @@ go -C apps/bento-server test -run '^TestNativeDSHReconnectKubernetes$' -count=1 
 | DSH 会话 ID               | `session-78bdce08-ab82-4c14-8c6b-814280e15c42`                                  |
 | 释放前后事件 SHA-256      | `531fd82bde32ab372e37b97601412e1cb6ebad2e4879d150cc1009ffcbb849c3`              |
 
-本机原件在 `$RUN_ROOT/ben-05-09/`。以下命令在仓库根运行，其中 `run` 指原件目录。该目录的 `reconnect.mjs` 是本轮将上述会话与释放步骤接入 A01 浏览器入口的临时验收脚本，`setup.zsh` 和 `stop.zsh` 记录本线夹具装配及还原。
+归档原件在 `$RUN_ROOT/ben-05-09/`。以下命令在仓库根运行，其中 `run` 指原件目录。该目录的 `reconnect.mjs` 是本轮将上述会话与释放步骤接入 A01 浏览器入口的临时验收脚本，`setup.zsh` 和 `stop.zsh` 记录本次测试夹具装配及还原。
 
 ```sh
 PATH="$RUN_ROOT/ben-03-01/bin:$PATH" \
@@ -123,13 +125,13 @@ node --env-file=$RUN_ROOT/accounts.env \
 
 `attempt01.json` 的 SHA-256 为 `b96f103b44820776739712bba6645c92ebb7b2a9c77a70434b063f288d9fea98`，`reconnect.mjs` 的 SHA-256 为 `8f98ca28390ae104d156a3da817db27e97f09ca87aecf8019093b79813088f7e`。
 
-复验后再次正常释放 Alice 的 Workspace，清理操作 `df5f48ca-b286-405e-bc7b-9e7af0412644` 回读为 `succeeded`。已恢复 C 线原有镜像配置、移除夹具服务并正常停机，四只 C 线容器均确认停止后交还联调锁。原件为 `cleanup-release.jsonl` 和 `stack-stop.log`。
+复验后再次正常释放 Alice 的 Workspace，清理操作 `df5f48ca-b286-405e-bc7b-9e7af0412644` 回读为 `succeeded`。已恢复原有镜像配置、移除夹具服务并正常停机，四只容器均确认停止后交还联调锁。原件为 `cleanup-release.jsonl` 和 `stack-stop.log`。
 
 本轮补齐隔离环境中正常释放后恢复完整模型回复的证据。关页、显式停止、节点失联、配置与附件仍沿用上文既有验收记录。本轮历史查询通过浏览器内的原生 DSH RPC 完成，原生侧栏的历史选择操作未复测。A04 核准环境、目标 CSI 跨节点恢复及恢复时限、生产模型访问仍待验收。
 
 ## 2026-12-12 补测关页、显式停止与侧栏历史
 
-北京时间 14:18:15–14:19:13，C 线在 PR #127 的候选 `fde1bce193f1f48911fd3c433ec54db9697bc2ab` 上完成五项检查。复用上节双 K3s、原生 DSH `0.2.2-rc.5`、HostPath CSI 和 #126 确定性模型夹具。两只 Pod 的实际夹具镜像 ID 与上节相同。浏览器分别在初次进入、关页重进、停止后重开看到原生首页 `200` 和 mux `101`。
+北京时间 14:18:15–14:19:13，在 PR #127 的候选 `fde1bce193f1f48911fd3c433ec54db9697bc2ab` 上完成五项检查。复用上节双 K3s、原生 DSH `0.2.2-rc.5`、HostPath CSI 和 #126 确定性模型夹具。两只 Pod 的实际夹具镜像 ID 与上节相同。浏览器分别在初次进入、关页重进、停止后重开看到原生首页 `200` 和 mux `101`。
 
 - **关页**：关闭唯一的原生 DSH 标签页，确认零标签页后 Workspace 仍为 `ready`，没有关停操作。经门户重进仍使用同一 Workspace、PVC、PV 和 Pod。在原生侧栏展开「Ungrouped」并点击原会话，页面显示原提示和包含末段的完整固定回复。
 - **显式停止**：门户显示可能中断 DSH 任务的提示。取消后 Workspace 仍为 `ready`，原 Pod 与卷绑定保持。确认后收到 `202`，停止操作进入 `succeeded`。可信 CRI/CSI 回执匹配原 Pod 和卷，只读观察器确认旧 Pod 消失，原卷可写 Pod 数为 0。
@@ -145,7 +147,7 @@ node --env-file=$RUN_ROOT/accounts.env \
 | 侧栏选中的 DSH 会话 ID     | `session-241cd99f-6725-4643-b8d0-77fe3d092d4f`                                  |
 | 两次侧栏读回的对话 SHA-256 | `d5eda2073fd045319d12a32e2a493c5aeaec90408ad51cdbaf3d7adeda4a3f06`              |
 
-C 线在自己的联调时段内启动并安装夹具。首次门户登录出现 `504`，正常停机后重试。后续探测确认登录入口返回 `303`，并按镜像内的原生侧栏实现补齐「Ungrouped」路径。通过轮使用已就绪的同一 C 栈，在仓库根执行下列命令。其中 `run` 为 `$RUN_ROOT/ben-05-09`。
+在自己的联调时段内启动并安装夹具。首次门户登录出现 `504`，正常停机后重试。后续探测确认登录入口返回 `303`，并按镜像内的原生侧栏实现补齐「Ungrouped」路径。通过轮使用已就绪的同一 C 栈，在仓库根执行下列命令。其中 `run` 为 `$RUN_ROOT/ben-05-09`。
 
 ```sh
 PATH="$RUN_ROOT/ben-03-01/bin:$PATH" \
@@ -153,6 +155,6 @@ node --env-file=$RUN_ROOT/accounts.env \
   "$run/followup/reconnect-ui.mjs" --native-dsh "$run/config.json" "$run/followup/new-evidence.json"
 ```
 
-脱敏原件为 `followup/attempt.YCL8KfQ4/evidence.json`，SHA-256 为 `a1b286f30c6077ac97c6788365a94761c49d63974308ea0538630b040e0836d8`。本机复跑脚本 `followup/reconnect-ui.mjs` 的 SHA-256 为 `05986c128d78a6849d86e1cf4247bbccb5870eb727b702bc3a9d4e838cb49b19`。复验结束后再次正常释放，操作 `2deb6685-e40e-4073-99e8-d337858cee22` 回读为 `succeeded`。恢复镜像配置并移除夹具服务，四只 C 线容器确认停止后归还本线联调锁。
+脱敏原件为 `followup/attempt.YCL8KfQ4/evidence.json`，SHA-256 为 `a1b286f30c6077ac97c6788365a94761c49d63974308ea0538630b040e0836d8`。本机复跑脚本 `followup/reconnect-ui.mjs` 的 SHA-256 为 `05986c128d78a6849d86e1cf4247bbccb5870eb727b702bc3a9d4e838cb49b19`。复验结束后再次正常释放，操作 `2deb6685-e40e-4073-99e8-d337858cee22` 回读为 `succeeded`。恢复镜像配置并移除夹具服务，四只容器确认停止后归还本次测试联调锁。
 
 本轮覆盖本机正常操作、重挂与侧栏读回。节点失联、配置与附件沿用既有记录。A04 核准目标、目标 CSI 跨节点重挂与恢复时限、生产模型访问仍待验收，BEN-05-09 保持「已实现／受阻」。

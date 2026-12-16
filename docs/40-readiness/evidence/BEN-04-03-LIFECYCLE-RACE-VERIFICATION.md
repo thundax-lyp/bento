@@ -2,15 +2,15 @@
 
 竞争期间的 409 与迟到的 202 属于不同阶段。最终状态以重新打开后的门户和后端资源为准。相关 PR [#155](https://github.com/thundax-lyp/bento/pull/155)。
 
-## 2026-12-14 C 线双副本功能验收
+## 2026-12-14 双副本功能验收
 
-**BEN-04-03 正式验收通过。** 核准范围为 C 线 Kubernetes 双副本的操作竞争和门户旧操作回执迟到。BEN-A04 其他子场景及生产核准仍各自取证。
+**BEN-04-03 正式验收通过。** 核准范围为 Kubernetes 双副本的操作竞争和门户旧操作回执迟到。BEN-A04 其他子场景及生产核准仍各自取证。
 
 ### 版本和边界
 
-从 `765bf2a7715c45982cd59846b14322cd886f6c87` 的 Git 归档用 Go 1.25.3 构建 Linux amd64 Server 与观察器。受控主机的 C 线常驻 18084 从 `364cea8` 逐副本升级，包含 #147。升级前后两个原工作区的 Pod、PVC、PV 和用户文件清单摘要相同。两名成员分别经 HTTPS 门户进入原生 DSH，WebSocket 101 有双向帧，不同 PDF 上传 201 后读回摘要相符。跨成员 HTTP 双向 401、WebSocket 拒绝，运营页对运营身份返回 200、对两名成员返回 403。仅删除本轮两个摘要匹配的临时文件。
+从 `765bf2a7715c45982cd59846b14322cd886f6c87` 的 Git 归档用 Go 1.25.3 构建 Linux amd64 Server 与观察器。受控主机的常驻服务从 `364cea8` 逐副本升级，包含 #147。升级前后两个原工作区的 Pod、PVC、PV 和用户文件清单摘要相同。两名成员分别经 HTTPS 门户进入原生 DSH，WebSocket 101 有双向帧，不同 PDF 上传 201 后读回摘要相符。跨成员 HTTP 双向 401、WebSocket 拒绝，运营页对运营身份返回 200、对两名成员返回 403。仅删除本轮两个摘要匹配的临时文件。
 
-竞争试验另建 l4 独占双集群，入口为回环 19084，未对常驻资源注入故障。两个环境的两个 Server 副本均核对了运行镜像 ID `sha256:e8e2f602cb177cb12be4c86e690a370a6d05764b729363b212c8e83ab7f04280` 和二进制 SHA-256 `b692505243e6e12e921ff0f99e708880ff4548fee4ef3127c38c6e6fa609333d`。独占环境使用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Keycloak 26.8.2 和原生 DSH 0.2.2-rc.5。Chromium 160.0.8195.19 经专用 SSH、限域代理和本次证书 SPKI 例外登录。Nginx 回传实际上游 A `addr-04:8080`、B `addr-03:8080`。
+竞争试验另建独占双集群，入口为回环临时端口，未对常驻资源注入故障。两个环境的两个 Server 副本均核对了运行镜像 ID `sha256:e8e2f602cb177cb12be4c86e690a370a6d05764b729363b212c8e83ab7f04280` 和二进制 SHA-256 `b692505243e6e12e921ff0f99e708880ff4548fee4ef3127c38c6e6fa609333d`。独占环境使用 K3s v1.34.1+k3s1、Agent Sandbox v1.0.10、HostPath CSI v1.17.1、PostgreSQL 17.11、Keycloak 26.8.2 和原生 DSH 0.2.2-rc.5。Chromium 160.0.8195.19 经专用 SSH、限域代理和本次证书 SPKI 例外登录。Nginx 回传实际上游 A `addr-04:8080`、B `addr-03:8080`。
 
 ### 竞争与迟到的观测顺序
 
@@ -32,7 +32,7 @@ Workspace `34d96664-ac0d-4aef-a64c-6b66b894ffe8` 的 RWOP PVC/PV UID 始终为 `
 
 真实双集群延迟的是**门户 HTTP 202 回执**。另在同一 SHA 上使用专属 PostgreSQL 17、测试 Provider 和文件排他锁执行下方 Go race 命令，停止和释放各 5 轮通过，覆盖旧 Worker 事务取消、新绑定生效后旧 Provider 成功结果才返回。门户脚本 16 项通过。未在真实集群取消 Worker 事务或延迟 Provider 内部返回，未验证生产故障时限。
 
-原件在受控主机的 `$RUN_ROOT/evidence/ben-04-03-765bf2a/`。执行 `sha256sum -c SHA256SUMS`，清单 SHA-256 为 `5a5973d4287bbe63ee92b477e2646cdf832f182cd1e2cb6984d2dab593a01b16`。按 `replay.md` 复跑，执行 `node verify.mjs stop.log release.log`，对照 `pods.log`、`final-db.txt`、各轮回执、`race-go.log` 和 `results.txt`。独占集群、临时卷、网络和 19084 已清理，常驻 18084 复核通过。常驻升级原件在同线 `acceptance-base-20261214/upgrade-765bf2a/`，用 `sha256sum -c UPDATE-SHA256SUMS` 核对。
+原件在受控主机的 `$RUN_ROOT/evidence/ben-04-03-765bf2a/`。执行 `sha256sum -c SHA256SUMS`，清单 SHA-256 为 `5a5973d4287bbe63ee92b477e2646cdf832f182cd1e2cb6984d2dab593a01b16`。按 `replay.md` 复跑，执行 `node verify.mjs stop.log release.log`，对照 `pods.log`、`final-db.txt`、各轮回执、`race-go.log` 和 `results.txt`。独占集群、临时卷、网络和临时端口已清理，常驻门户端口复核通过。常驻升级原件在同一环境的 `acceptance-base-20261214/upgrade-765bf2a/`，用 `sha256sum -c UPDATE-SHA256SUMS` 核对。
 
 ## 2026-12-10 隔离回归背景
 
