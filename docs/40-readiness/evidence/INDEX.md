@@ -60,6 +60,7 @@
 - [BEN-08-01 原生附件、独立文件与大归档恢复复验](BEN-08-01-NATIVE-ATTACHMENT.md)
 - [BEN-08-01 E2B 与 DSH 单沙盒内存检测](BEN-08-01-E2B-DSH-MEMORY-VERIFICATION.md)
 
+- [BEN-08-02 双后端操作限制与绑定复验](BEN-08-02-UNSUPPORTED.md)
 - [BEN-08-01 至 BEN-08-03 本地双 Provider 开发验收](BEN-08-PROVIDER-DEVELOPMENT.md)
 
 ## 退出、取回与销毁
@@ -82,7 +83,7 @@
 ## 生产运行与恢复
 
 - [BEN-11-01 单用户资源耗尽与双成员隔离](BEN-11-01-CONNECTION-QUOTA-VERIFICATION.md)
-- [BEN-11-02 配对恢复和旧权限隔离](BEN-11-02-PAIRED-RECOVERY-VERIFICATION.md)
+- [BEN-11-02 配对恢复、旧权限隔离与 L3 功能验收](BEN-11-02-PAIRED-RECOVERY-VERIFICATION.md#2026-12-16-l3-功能验收)
 - [BEN-11-03 滚动升级与中断恢复（双副本功能验收）](BEN-11-03-ROLLING-UPGRADE-VERIFICATION.md#2026-12-15-双副本功能验收)
 - [BEN-11-04 长期待确认双副本功能验收与开发验证](BEN-11-04-CONFIRMATION-CASES-VERIFICATION.md)
 - [BEN-13-01 权限分工及变更（执行受限）](BEN-13-01-SHARED-ROLES-VERIFICATION.md#2026-12-15-正常业务入口与角色审计)

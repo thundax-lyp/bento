@@ -70,6 +70,9 @@ function controls() {
     button.hidden = !closeTarget() || locked || !supported;
     button.disabled = !!busy || button.hidden;
   }
+  if (workspace?.closeCapabilities?.stop === false) {
+    unavailable.push("挂起", "原进程恢复");
+  }
   closeLimits.hidden = unavailable.length === 0;
   closeLimits.textContent = unavailable.length ? `当前环境后端不支持${unavailable.join("、")}操作。` : "";
   refreshButton.hidden = !locked && !paused && !unavailableBackend && workspace.environmentState !== "closing";
