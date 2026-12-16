@@ -73,3 +73,18 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 两条命令均通过 DSH 0.2.2-rc.5 原生会话上传文本附件，核对回执和摘要。释放前与重开后分别创建新会话，以 `workspaceFiles/readBytes` 读取同一挂载卷内的 `/workspace/.dsh/attachments/v1/files` 样本，并单独核对原会话标题。此检查覆盖卷内附件持久化，不证明用户另存到卷根的文件已恢复。升级 DSH 时须核对附件布局。
 
 故障注入只切断该次测试桥接进程的转发。运行器结束后核对并清理本次探测的计算资源，保留日志和归档证据。结果用于 BEN-08 开发验证，BEN-P04 的正式准入独立判定。
+
+## BEN-08-01 原生附件复验
+
+Embed 在沙盒内 DNS 无响应时，可在启动桥接进程前设置 `BENTO_TEST_EMBED_SHORT_DNS=1` 做对照。仅新准备的沙盒启动脚本向 DSH 传入 `RES_OPTIONS="attempts:1 timeout:1"`，已有运行实例不变。未设置时使用原解析器配置。此选项缩短失败等待，可能使慢 DNS 更早失败。需要正常解析的服务须另行验证。不要关闭绑定复核或放宽网关超时。
+
+OpenShell 派生镜像仅为固定摘要的 DSH 0.2.2-rc.5 附件库调整目录同步边界。前提是镜像已创建 `/workspace`，释放时 Gateway 保留该沙盒登记，重开仍使用原 Workspace。新建 `.dsh` 仍须同步 `/workspace`，其他主目录沿用上游行为。升级依赖时若摘要不符，构建会失败，须复核上游实现。旧登记继续使用原镜像，验证时请用独立新登记，勿删除原有数据。
+
+在无卷挂载的临时容器中验证并发首次写入、目录打开失败传播及其他主目录的行为：
+
+```sh
+docker run --rm -i --network none --entrypoint node "$BENTO_OPENSHELL_IMAGE" \
+  --input-type=module < deploy/images/dsh-openshell/attachment-boundary.test.mjs
+```
+
+完整用例与未覆盖范围见[原生附件复验](../../docs/40-readiness/evidence/BEN-08-01-NATIVE-ATTACHMENT.md)。

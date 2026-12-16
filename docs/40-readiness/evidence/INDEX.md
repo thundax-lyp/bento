@@ -55,6 +55,7 @@
 
 ## E2B 与 OpenShell
 
+- [BEN-08-01 原生附件复验](BEN-08-01-NATIVE-ATTACHMENT.md)
 - [BEN-08-01 E2B 与 DSH 单沙盒内存检测](BEN-08-01-E2B-DSH-MEMORY-VERIFICATION.md)
 
 - [BEN-08-01 至 BEN-08-03 本地双 Provider 开发验收](BEN-08-PROVIDER-DEVELOPMENT.md)

@@ -65,6 +65,7 @@ export PATH="/opt/bento-local/usr/local/bin:$PATH"
 BENTO_DSH_HOST=$(hostname -I | awk '{print $1}')
 test -n "$BENTO_DSH_HOST"
 export BENTO_DSH_HOST
+${process.env.BENTO_TEST_EMBED_SHORT_DNS === "1" ? 'export RES_OPTIONS="attempts:1 timeout:1"' : ""}
 cd /workspace
 exec flock -n /run/bento/dsh.lock node /opt/bento/start.mjs
 `;
