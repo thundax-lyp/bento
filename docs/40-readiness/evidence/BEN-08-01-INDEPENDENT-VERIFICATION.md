@@ -4,7 +4,7 @@
 
 ## OpenShell
 
-按[部署步骤](../../../deploy/local-providers/RUNBOOK.md)构建 DSH 0.2.2-rc.5 和派生镜像。Docker ARM64、PostgreSQL 17.12 独立 schema、签名测试 OIDC、完整 Chromium 160.0.8195.19。Gateway 和 CLI 0.1.6，专用本地状态、回环明文、开发用户免认证、独立 Ed25519 启动签名、Docker bridge supervisor。先确认 Gateway Connected 和数据库 ready，再执行 `node scripts/acceptance/run-ben-08-local.mjs openshell`。按登记归属删除测试沙盒，复核列表为空，停止专用 Gateway 和数据库。
+按[部署步骤](../../../deploy/local-providers/DEPLOYMENT.md)构建 DSH 0.2.2-rc.5 和派生镜像。Docker ARM64、PostgreSQL 17.12 独立 schema、签名测试 OIDC、完整 Chromium 160.0.8195.19。Gateway 和 CLI 0.1.6，专用本地状态、回环明文、开发用户免认证、独立 Ed25519 启动签名、Docker bridge supervisor。先确认 Gateway Connected 和数据库 ready，再执行 `node scripts/acceptance/run-ben-08-local.mjs openshell`。按登记归属删除测试沙盒，复核列表为空，停止专用 Gateway 和数据库。
 
 - DSH 镜像 `sha256:6fd763edb3651119216d7d749575454d196d82de3361da585d99c0a0e2d6681e`，派生镜像 `sha256:644c3f3007a57b01df99cbef9fb9b05ac8bc22499dc0af61fbc507b06eed5cce`。
 - 前置排错中 headless shell 登录连接关闭，临时转发诊断轮缺启动签名，分配超时。恢复仓库浏览器脚本、配置签名并换完整浏览器后，`d5e91b6` 通过（36.44 秒）。`a48daf1` 仅合入文档，另加本次 Go 测试日志（blob `2c9d3877386325cc85fb1f3ccc0fd8282e52c043`）复跑通过（28.65 秒）。
@@ -30,7 +30,7 @@
 
 ## 2026-12-15 独立故障复验
 
-用户确认按仓库现有指标执行，MASTER 逐项核准。以下为复核候选，BEN-P04 保持受阻。应用基线 `bbbae1b`，合入纯文档主干后为 `a56e84e`，仅增加测试观测与运行参数。两轮均使用上述 ARM64 镜像及完整 Chromium、PostgreSQL 17.12、OpenShell 0.1.6。复跑见[切换步骤](../../../deploy/local-providers/RUNBOOK.md#openshell-独立切换)。
+用户确认按仓库现有指标执行，MASTER 逐项核准。以下为复核候选，BEN-P04 保持受阻。应用基线 `bbbae1b`，合入纯文档主干后为 `a56e84e`，仅增加测试观测与运行参数。两轮均使用上述 ARM64 镜像及完整 Chromium、PostgreSQL 17.12、OpenShell 0.1.6。复跑见[切换步骤](../../../deploy/local-providers/DEPLOYMENT.md#openshell-独立切换)。
 
 ### OpenShell 两次独立故障
 
@@ -47,7 +47,7 @@
 
 ### E2B 服务器独立 VM
 
-A 线原有 Ubuntu KVM 运行 Embed 0.32.0、SDK 2.67.1。服务器同机运行 Bento、隔离 Postgres 17、Chromium headless shell 和归档目录。DSH 0.2.2-rc.5 amd64 镜像 ID `sha256:95bcead61502f06457b0e3d13da311e187261e44b3c0bdbf199f98be82b50897`，运行时包 SHA-256 `434f0fd4537d5a6bf2994ab1ac7bb2aa9cd7eef15bf5ff46d9b33c6f8ac233df`。独立模板 ben0801 使用 1536 MiB 和 2 vCPU。按[专用配置](../../../deploy/local-providers/RUNBOOK.md#专用-embed-与撤权复验)运行 `node scripts/acceptance/run-ben-08-local.mjs embed`。
+A 线原有 Ubuntu KVM 运行 Embed 0.32.0、SDK 2.67.1。服务器同机运行 Bento、隔离 Postgres 17、Chromium headless shell 和归档目录。DSH 0.2.2-rc.5 amd64 镜像 ID `sha256:95bcead61502f06457b0e3d13da311e187261e44b3c0bdbf199f98be82b50897`，运行时包 SHA-256 `434f0fd4537d5a6bf2994ab1ac7bb2aa9cd7eef15bf5ff46d9b33c6f8ac233df`。独立模板 ben0801 使用 1536 MiB 和 2 vCPU。按[专用配置](../../../deploy/local-providers/DEPLOYMENT.md#专用-embed-与撤权复验)运行 `node scripts/acceptance/run-ben-08-local.mjs embed`。
 
 首轮跨机和同机测试均出现 session/rename 502，扩容模板后仍复现，沙盒内直连也曾连续超时。缩短测试沙盒解析器重试并修正浏览器等待页面跳转的竞争后通过，未单独证明根因。第 9 轮原始记录 `$RUN_ROOT/embed9.log`。创建响应丢失时按原绑定对账；初次分配与重开共两次创建。释放 202 后归档 SHA-256 `91555caec7be2153c2c921a577f4d64993e6367527ddc4803b5f065e80559dc7`，销毁后新沙盒校验归档再恢复，入口兑换 303。实例 `if8acmgc94jlvfmm4ajl3` → `ilo1y4hzxyv52vgvtew5q`，存储绑定 `eb6f5c8a-6b07-483c-808b-cc258d19b766` 未变。原 PDF 摘要同上，读回 `session-1004e9af-9429-440d-88aa-5a4b43d0f455` 的标题。断流恢复、跨成员拒绝、改名删除均通过，两路撤权断连 12、923 毫秒，重连拒绝。
 

@@ -92,7 +92,7 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 
 ## BEN-08-01 原生附件复验
 
-Embed 在沙盒内 DNS 无响应时，可在启动桥接进程前设置 `BENTO_TEST_EMBED_SHORT_DNS=1` 做对照。仅新准备的沙盒启动脚本向 DSH 传入 `RES_OPTIONS="attempts:1 timeout:1"`，已有运行实例不变。未设置时使用原解析器配置。此选项缩短失败等待，可能使慢 DNS 更早失败。需要正常解析的服务须另行验证。不要关闭绑定复核或放宽网关超时。
+新建 Embed 沙盒的 DSH 启动脚本向 NODE_OPTIONS 追加 `--report-exclude-network`（已验证 Node 24.19.0）。首次文件锁识别 libc 时，Node 诊断报告跳过网络信息，避免同步反向解析阻塞事件循环。应用 DNS 重试、绑定复核和网关超时保持原配置。已有进程不变。回退须恢复旧脚本并使用新实例。历史短 DNS 选项已移除。Embed 压缩归档上限仍为 32 MiB，超限时不得将传输成功计作恢复通过。
 
 OpenShell 派生镜像仅为固定摘要的 DSH 0.2.2-rc.5 附件库调整目录同步边界。前提是镜像已创建 `/workspace`，释放时 Gateway 保留该沙盒登记，重开仍使用原 Workspace。新建 `.dsh` 仍须同步 `/workspace`，其他主目录沿用上游行为。升级依赖时若摘要不符，构建会失败，须复核上游实现。旧登记继续使用原镜像，验证时请用独立新登记，勿删除原有数据。
 
