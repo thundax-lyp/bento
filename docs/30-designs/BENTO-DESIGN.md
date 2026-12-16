@@ -63,6 +63,23 @@ Bento 使用受限服务身份调用 Kubernetes API 管理 SandboxClaim，通过
 | 传输路径       | 按各方向核准尺寸及样本数计算每小时字节量，按四路并发和时限检查峰值。                                                                                                                                                                      | 分段记录代理、网络与存储的延迟及吞吐。                                                                             |
 | 控制面与状态库 | 在事务提交后返回生命周期受理结果，排队、PVC 操作和沙盒就绪异步推进。按混合负载分别观测请求、队列和后端操作耗时。持续保留原操作和分配键，避免告警、重试或恢复放大后端调用。                                                                | 状态库负载、Kubernetes API 限流与队列积压，以及停止和释放所需观测能否在 60 秒 P95 内完成。                         |
 
+#### DSH 与 Pi 补充说明
+
+**长会话和大文件传输都可能推高内存，但需要分开测量。** Bento 的[双成员复验](../40-readiness/evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#共享入口内存实测)使用 DSH 0.2.2-rc.5。两个 Session 创建后才开始采样，首次并发整读 32 MiB 文件时，两个 DSH 主进程 RSS 分别从 412.9、475.7 MiB 升至 654.1、681.4 MiB，Gateway 测试进程从 20.4 变为 20.2 MiB。关页 20 秒后，三进程合计仍比基线高 250.4 MiB。该轮无法量出创建 Session 的成本，也不能仅凭 RSS 判定泄漏。
+
+**DSH 会话历史。** 上游使用 Discussions 接收缺陷报告。[#14594](https://github.com/deepseek-ai/deepseek-harness/discussions/14594) 报告同版 Web 宿主恢复多个大日志后耗尽 V8 堆，[#12706](https://github.com/deepseek-ai/deepseek-harness/discussions/12706) 报告连续创建会话后内存未回落。核对固定版本，恢复时[事件进入会话日志](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L675-L700)，会话还会[缓存派生消息](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L1054-L1077)。[注册表在 detach 时移除会话](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L1328-L1356)。关页、一次对话结束和服务端卸载会话是不同事件。现有证据支持大历史占用内存的风险，尚未证明所有已完成会话都无法回收。
+
+**普通附件上传。** [#10857](https://github.com/deepseek-ai/deepseek-harness/discussions/10857) 涉及第三方上传插件将整文件转为 Base64 后引起浏览器卡死。当前 [session/uploadFileBinary](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts#L124-L139) 将流交给附件服务，[逐块写盘并计算摘要](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/attachment/attachment-local/src/store.ts#L324-L334)，会话暂存[附件引用与回执](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts#L255-L270)。五轮正常上传阶段三进程合计最高 1333.3 MiB，包含前序下载后仍驻留的内存。该值不能算作一次上传的分配量，浏览器内存也未计入。
+
+**文件下载。** [#15223](https://github.com/deepseek-ai/deepseek-harness/discussions/15223) 报告 Web 下载整文件缓冲。当前 [workspaceFiles/readBytes](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/api/workspace-files/src/index.ts#L277-L294) 支持范围读取，复验请求未指定范围，走整读分支。[本地文件系统](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/fs/fs-local/src/fsio.ts#L416-L446) 用 Buffer.concat 拼接分块，[HTTP 响应](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/connection/src/rpc-host.ts#L382-L391) 再构造 Uint8Array 和 Blob。多个完整缓冲区可能同时存在。[旧镜像探针](../40-readiness/evidence/BEN-08-01-E2B-DSH-MEMORY-VERIFICATION.md#探针定位与验收策略)也观察到逐份增加，但旧版上传扩展和放宽的整读上限不适用于当前容量估算。提高下载上限前应先验证分段读取或流式响应的峰值。
+
+**Pi 的适用范围。** 本轮依赖锁包含 pi-ai 1.10.0，未安装 pi-coding-agent。DSH 的 [Pi 适配器](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/llm/llm-pi-ai/src/adapter.ts#L475-L481) 调用模型流接口。文件复验没有发起模型请求。
+
+- [Pi #10642](https://github.com/earendil-works/pi/issues/10642) 报告嵌入式长会话在压缩后仍保留历史。报告版本 1.1.0 的 SessionManager [恢复时收集日志条目](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L627-L672)，[压缩时追加摘要](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L1261-L1287)，[追加操作保留已有条目](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L1191-L1198)。这解释了模型上下文缩短后历史仍可能驻留，不能用来解释 Bento 本轮 RSS。
+- [Pi #9265](https://github.com/earendil-works/pi/issues/9265) 报告流式工具参数反复全量解析。核对本轮版本，[OpenAI 兼容接口](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/openai-completions.ts#L580-L590) 已将增量交给[流式解析器](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/utils/streaming-json.ts#L452-L489)。解析期间仍累积原始参数文本，结束时执行完整解析。大参数需单独测量。
+
+复验时先测空宿主，再分别测空会话反复创建与卸载、长历史恢复、只上传、只下载。记录活动会话数、历史字节数、各进程 RSS、Node 堆和外部缓冲区、浏览器内存以及空闲后的变化。结合堆快照核对仍在引用历史或文件数据的对象，再判断是否存在持续泄漏。
+
 #### 跨集群访问
 
 - **管理路径**从 Bento 平台集群到沙盒集群的高可用 Kubernetes API。使用专用受限服务身份，校验 API 服务端身份。按实际工作清单限定 Sandbox、存储与就绪观测所需的对象、操作和命名空间。管理路径超时后原操作保持待确认，恢复后核对原键、绑定和副作用。
@@ -72,6 +89,7 @@ Bento 使用受限服务身份调用 Kubernetes API 管理 SandboxClaim，通过
 #### Workspace 存储与恢复
 
 - **容量与保护范围。** PVC 按 Workspace 生命周期保留。容量按已初始化的 Workspace、退出保留卷及未确认回收卷计，运行环境数只用于估算并发挂载和 I/O。若 100 名成员各使用 10 GiB 文件配额，已有约 1,000 GiB 的逻辑文件额度。还需核算 DSH 持久数据、暂存、高可用副本、备份和回收余量。文件配额与底层卷容量分别核算。待验证 StorageClass、绑定方式、复制故障域、容量与吞吐限制。
+- **附件容量错误。** [DSH 宿主插件](../../deploy/images/dsh/capacity.mjs) 包装原生附件流写入，只对存储明确报告的 ENOSPC 或 EDQUOT 返回可辨认的容量错误。失败后限时、限量读取剩余请求体，减少未读完时连接重置造成的错误丢失。存储层执行硬上限，Gateway 透传，原生 DSH 继续负责文件和回执。升级 DSH 时按[容量与传输验证](../40-readiness/evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)复核服务接口与返回格式。
 - **在线单故障。** 状态记录和已确认落盘文件须在承诺的单故障范围内可从健康节点取得。按事务持久化和文件落盘成功两个边界分别验收 RPO 0。恢复顺序为核对原操作和卷身份、确认旧写入端已停止或隔离、挂载原卷并验证 DSH Web 就绪及原路径文件，再开放路由。以 PVC 绑定成功、释放回执或路由关闭单独判定旧写入权回收均不足，证据要求见 [Server 写入权回收判定](BENTO-SERVER-DESIGN.md#写入权回收判定)。
 - **恢复目标与证据。** 新请求入口恢复 60 秒和受影响 Workspace 恢复 10 分钟分别计时。记录故障发生、健康入口恢复、旧写入权回收、原卷重挂和浏览器读回的时刻。按核准负载分别验证入口、Bento 副本、状态数据库、DNS、OIDC、Kubernetes API、私有 Web 路径、沙盒节点和存储节点。待验证故障域、实际持久化边界、写入权隔离信号和各阶段耗时。
 - **备份恢复。** 平台状态与 Workspace 和 DSH 持久数据须能按对应恢复点还原。备份与恢复所需的可信撤权和销毁记录应能独立于待还原快照核对。按 [备份与恢复开放条件](#备份与恢复开放条件) 在隔离环境恢复并复核后开放，单独验收 4 小时 RTO 和 24 小时 RPO。待验证备份位置和故障域、快照一致性、恢复数据规模、可信记录的完整性与实测恢复时间。
@@ -239,7 +257,7 @@ Provider 将平台的环境操作和应用连接映射到各后端。[Bento Serv
 
 ### 本地 E2B Embed 与 OpenShell 的共同接入
 
-[Go Provider 桥接](../../apps/bento-server/internal/environment/local_bridge.go) 声明支持释放。门户按能力展示操作，服务端在调用后端前拒绝停止请求。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/RUNBOOK.md)。
+[Go Provider 桥接](../../apps/bento-server/internal/environment/local_bridge.go) 声明支持释放。门户按能力展示操作，服务端在调用后端前拒绝停止请求。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/DEPLOYMENT.md)。
 
 ### E2B Embed adapter
 

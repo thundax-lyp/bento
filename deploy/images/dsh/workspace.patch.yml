@@ -2,3 +2,6 @@
   config:
       # Keep DSH's first-use directory on the mounted Workspace volume.
       documentsDirectory: /workspace
+- insert:
+      - id: bento-capacity
+        name: file:///opt/bento/capacity.mjs
