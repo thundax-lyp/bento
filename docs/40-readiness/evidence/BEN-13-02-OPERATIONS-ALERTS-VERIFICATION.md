@@ -2,7 +2,7 @@
 
 ## 2026-12-16 L3 应用复验
 
-server-007 交互登录后核实 L3 五容器停止，另起 postgres:17（82903352d6fa，17.11，512 MiB，单核），独立匿名卷、空 public schema、回环 58083。宿主前后可用 24 GiB。按下表同一夹具和断言复跑，五类通过，待 MASTER 独立确认。
+server-007 交互登录后核实 L3 五容器停止，另起 postgres:17（82903352d6fa，17.11，512 MiB，单核），独立匿名卷、空 public schema、回环 58083。宿主前后可用 24 GiB。按下表同一夹具和断言复跑，MASTER 独立核对 34bfcf2、L3 原件及六组开启和结案记录，确认 BEN-13-02 五类应用功能验收通过。生产 P05、K8S-P09 另验。
 
 从 34bfcf2 用 Go 1.25.3 在本机执行 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server test -c ./internal/server -o /tmp/server.test`，上传后两端 SHA-256 均为 `a86645092d343197a66fffbbf63dabf0241a30e0d5006a24d90aef1a6fd5aa5e`。在专属目录配置 BENTO_AUTH_TEST_DATABASE_URL 指向独立库，执行 `./server.test -test.run '^TestOperationsAlerts$' -test.count=1 -test.v`，12.27 秒 PASS，无跳过。
 
