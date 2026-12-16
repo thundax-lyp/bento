@@ -1,4 +1,35 @@
-# BEN-05-07 · PDF 导入中断和回执丢失实测
+# BEN-05-07 · 原生导入中断与回执丢失
+
+## 2026-12-16 · A04 应用验收通过
+
+按[需求](../../10-requirements/BENTO-REQUIREMENTS.md)验证 Gateway 行为。沿用[原生文件实测](BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)的票据入口、session/create 与 uploadFileBinary。旧 PDF 结果只作历史记录。
+
+server-007 L3 的原门户只有 dev 账号，五个容器保持停止。使用两名合成成员、内存授权、固定绑定和同一 Gateway，分别经 8766、8767 进入独立 DSH。两个容器共享隔离网络，各有 64 MiB tmpfs 工作卷。Gateway 从 312e5eb9286017bc6abada06e36ae7f358f4886e 的 internal/gateway 用 Go test overlay 加载归档 check.go 编译。与 ef664e1656cbe2731028e549d2271370e7dabfdb 对比，docs 以外无变化。使用 bento-l3-dsh:ef664e1，镜像 ID 为 105289dddea825c12c9a1c64556373527be0e7987e92cf7bb083f7c78b48221f。
+
+按成员、唯一文件名和请求序号关联 final.log 的 start、Gateway down 与转发点 up。每次发送 524288 字节。转发点在首次故障窗口内等 Bob 完成才断开，显式重试前检查活动请求和附件。
+
+| 首次请求 | Gateway 入口 / 上游 | 断开位置及卷结果                                      | Alice / Bob        | 释放                |
+| -------- | ------------------- | ----------------------------------------------------- | ------------------ | ------------------- |
+| cut.bin  | 1 / 1               | 向 DSH 写出 4096 字节后断开，目标摘要目录不存在       | 502 / bob1.bin 200 | 703 ms 后活动请求 0 |
+| lost.bin | 1 / 1               | 收到 DSH 200 并逐字节读回后丢弃回执，断开后文件仍完整 | 502 / bob2.bin 200 | 701 ms 后活动请求 0 |
+
+两次均未伪报成功。Bob 每次入口、上游各一次。Alice 各显式重试一次后各累计 2 / 2，均返回 200。原生附件摘要前缀分别为 33a150bceb13 和 228c5bf3f9b0，与卷内容一致。两卷末次清单各有本成员两个文件及对应对象。Gateway connections 最终归零。计数针对代理到 DSH 的 HTTP 请求，DSH 内部文件重试不计入代理重放。
+
+### 复跑
+
+在 B 线取得资源窗口后执行。先核对镜像 ID，保留原始记录。首次调试对重试再次注入故障，随后遇到压缩回执解析错误，最终仅首次注入并请求 identity 编码。只采信 final.log。
+
+```sh
+cd ~/bento-dev/bento-l3/dev-ef664e1/e2e/evidence/BEN-05-07/l3-20261216-1458
+sha256sum -c SHA256SUMS
+docker image inspect bento-l3-dsh:ef664e1 -f '{{.Id}}'
+bash run.sh > "replay-$(date +%s).log" 2>&1
+docker ps -a --filter name=bento-l3-507
+```
+
+归档五项校验通过，清理后无本轮容器。复跑须核对 PASS、两组上下游次数、状态和分卷清单。Node 客户端直接访问真实接口，未验证浏览器提示、PostgreSQL 配额槽、生产身份切换、CSI 持久性或负载指标。
+
+## 历史 PDF 路径
 
 三类故障均返回 502，落盘结果不同。按重入前后的文件清单区分未发布、临时残留和已发布但回执丢失。相关 PR [#153](https://github.com/thundax-lyp/bento/pull/153)。
 
