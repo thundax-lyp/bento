@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS workspace_confirmation_case (
  residual text,
  next_action text
 );
+ALTER TABLE workspace_confirmation_case ADD COLUMN IF NOT EXISTS closed_by text;
 CREATE INDEX IF NOT EXISTS workspace_confirmation_case_open ON workspace_confirmation_case(reminded_at, operation_id)
  WHERE closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS workspace_confirmation_case_workspace ON workspace_confirmation_case(workspace_id);
@@ -89,7 +90,7 @@ func (s Service) reconcileConfirmationCases(ctx context.Context, observation tim
  ON CONFLICT (operation_id) DO NOTHING
 )
 UPDATE workspace_confirmation_case c
- SET closed_at = at, evidence = src.evidence, residual = src.residual, next_action = src.next_action
+ SET closed_at = at, closed_by = 'system:confirmation-reconciler', evidence = src.evidence, residual = src.residual, next_action = src.next_action
  FROM workspace_confirmation_source src CROSS JOIN observation
  WHERE src.operation_id = c.operation_id AND NOT src.pending AND c.closed_at IS NULL AND c.reminded_at <= at`,
 		at, s.Timeouts.Get(config.ConfirmationAge).Milliseconds())
@@ -104,6 +105,7 @@ type confirmationCase struct {
 	RemindedAt  time.Time  `json:"remindedAt"`
 	ClosedAt    *time.Time `json:"closedAt,omitempty"`
 	Status      string     `json:"status"`
+	ClosedBy    *string    `json:"closedBy,omitempty"`
 	Evidence    *string    `json:"evidence,omitempty"`
 	Residual    *string    `json:"residual,omitempty"`
 	NextAction  *string    `json:"nextAction,omitempty"`
@@ -134,7 +136,7 @@ func (s Service) confirmationCasesHandler(operator bool, readSession func(*http.
 func (s Service) readConfirmationCases(ctx context.Context, member string, operator bool, workspaceID string) ([]confirmationCase, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT c.operation_id, c.workspace_id, c.kind, c.started_at, c.reminded_at, c.closed_at,
  CASE WHEN c.closed_at IS NULL THEN 'protected' ELSE 'closed' END,
- CASE WHEN $2 THEN c.evidence END, CASE WHEN $2 THEN c.residual END, CASE WHEN $2 THEN c.next_action END
+ CASE WHEN $2 THEN c.closed_by END, CASE WHEN $2 THEN c.evidence END, CASE WHEN $2 THEN c.residual END, CASE WHEN $2 THEN c.next_action END
  FROM workspace_confirmation_case c JOIN default_workspace w USING (workspace_id)
  WHERE ($2 OR w.member_id = $1)
  AND ($3 = '' OR c.workspace_id = $3)
@@ -147,7 +149,7 @@ func (s Service) readConfirmationCases(ctx context.Context, member string, opera
 	for rows.Next() {
 		var c confirmationCase
 		if err := rows.Scan(&c.OperationID, &c.WorkspaceID, &c.Kind, &c.StartedAt, &c.RemindedAt, &c.ClosedAt,
-			&c.Status, &c.Evidence, &c.Residual, &c.NextAction); err != nil {
+			&c.Status, &c.ClosedBy, &c.Evidence, &c.Residual, &c.NextAction); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

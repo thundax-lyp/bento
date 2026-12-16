@@ -72,3 +72,12 @@ go -C apps/bento-server test ./internal/workspace ./internal/server -run '^Test(
 服务启动时由 server.go 启动 RunConfirmationCases。confirmation_cases.go 仅在原操作不再待确认时写入结案证据、残留、后续动作和时间。TestPendingConfirmationCases 验证缺证据保持保护，恢复后按原操作结案。该路径没有人工结案请求，不能把工单接手人记作执行人。可从实现定位自动执行组件，记录本身未单列执行身份。仍待复核此项及拒绝后外部副作用覆盖范围，保留受阻。
 
 原件 `~/.local/state/bento-c/evidence/BEN-13-04/l4-cec43b9/test` SHA-256 为 `566084f1bdf775420730dbdba42f22f969c81f1a43de3a450cf21ad035926b76`。测试后非系统且非 public 的 schema 为零，已关闭转发，停止并自动移除专用容器，删除空挂载目录。L4 仍为原五容器，门户复查 303。
+
+## 2026-12-16 自动结案修复与拒绝后工作器复验
+
+在 `5743b1f` 加本轮修复，按上节环境新建独占容器，沿用同一专项命令。复核主干至 `ebf14ac`，相对上节主干仅 BEN-06-03 文档变化。四类应用回归通过，待 MASTER 独立判定。
+
+- 原表没有执行者列。新结案由自动对账组件在写入证据的同一语句记录 `closed_by`。TestPendingConfirmationCases 在不同服务实例对账后核对运营列表 `closedBy=system:confirmation-reconciler`，待确认及成员查询不返回身份。模拟旧记录缺失执行者，再次对账仍为空。标识只代表逻辑组件，不含实例或人工接手人。运营页面展示该字段，历史为空显示“未记录”。新增身份断言在 HTTP 层执行。
+- TestDestructionRequestHTTP 在拒绝后、合法提交前分别推进退出停止和销毁工作器，停止、销毁准备与执行调用均为零。TestRetrievalAcceptanceHTTP 在缺原因和工单时核对卷验证计数未增加，并推进取回工作器，未调用读取或清理。配合前述查库结果，覆盖应用向测试 Provider 发出的调用。生产工单、外部交付、实际 CSI、容量及备份联验仍独立保留。
+
+workspace 54.914 秒、server 76.740 秒，七项及七个子项通过，无跳过。原件 `~/.local/state/bento-c/evidence/BEN-13-04/l4-5743b1f/final` SHA-256 为 `c91ff11db683f779c8964d3eca4aeb37fd9c66e61c29463b075b3e62df5e24a7`。剩余自建 schema 为零，已关闭转发、移除专用容器和空目录，原五容器仍在。

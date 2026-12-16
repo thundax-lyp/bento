@@ -121,7 +121,7 @@ async function refreshConfirmations() {
       };
       const label = confirmationNames[entry.kind];
       const conclusion = entry.closedAt ?
-        `已结案 ${entry.closedAt} · 证据 ${confirmationNames[entry.evidence]} · 残留 ${confirmationNames[entry.residual]} · 后续 ${confirmationNames[entry.nextAction]}` :
+        `已结案 ${entry.closedAt} · 结案执行者 ${entry.closedBy ?? "未记录"} · 证据 ${confirmationNames[entry.evidence]} · 残留 ${confirmationNames[entry.residual]} · 后续 ${confirmationNames[entry.nextAction]}` :
         "待处理，保持生命周期保护";
       item.append(link, ` · ${label} · 操作 ${entry.operationId} · 起算 ${entry.startedAt} · 提醒 ${entry.remindedAt} · ${conclusion}`);
       return item;

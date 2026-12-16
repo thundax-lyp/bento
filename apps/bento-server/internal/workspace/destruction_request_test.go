@@ -193,6 +193,12 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	if err := db.QueryRow("SELECT EXISTS (SELECT FROM workspace_member_exit WHERE member_id = 'alice')").Scan(&rejectedPersisted); err != nil || rejectedPersisted {
 		t.Fatalf("rejected exit persisted: %v (%v)", rejectedPersisted, err)
 	}
+	if err := service.advanceClose(t.Context(), stopFunc(func(context.Context, environment.StopTarget) (environment.StopState, error) {
+		t.Fatal("rejected exit reached stop provider")
+		return environment.StopReleased, nil
+	}), time.Second); err != nil {
+		t.Fatal(err)
+	}
 	exitLocation, _ := send("POST", "/api/v1/ops/members/alice/exit", "operator", portal.URL, "exit", reason, 202)
 	if err := service.advanceClose(t.Context(), stopFunc(func(_ context.Context, target environment.StopTarget) (environment.StopState, error) {
 		if target.WorkspaceID != "alice-work" || target.Volume != "original" {
@@ -211,6 +217,11 @@ func TestDestructionRequestHTTP(t *testing.T) {
 	send("POST", destroy, "operator", portal.URL, "destroy", reason, 400)
 	if err := db.QueryRow("SELECT EXISTS (SELECT FROM workspace_destruction_operation WHERE workspace_id = 'alice-work')").Scan(&rejectedPersisted); err != nil || rejectedPersisted {
 		t.Fatalf("rejected destruction persisted: %v (%v)", rejectedPersisted, err)
+	}
+	probe := &destructionTestProvider{}
+	service.Destroyer = probe
+	if err := service.advanceDestruction(t.Context()); err != nil || probe.prepares != 0 || probe.attempts != 0 {
+		t.Fatalf("rejected destruction reached provider: %+v (%v)", probe, err)
 	}
 	send("POST", strings.Replace(destroy, "alice-work", "bob-work", 1), "operator", portal.URL, "destroy", destroyBody, 409)
 	exec("UPDATE workspace_destruction_confirmation SET expires_at = now() - interval '1 second' WHERE confirmation_id = $1", confirmation.ID)
@@ -268,8 +279,6 @@ func TestDestructionRequestHTTP(t *testing.T) {
 		t.Fatalf("unexpected persisted operation or binding: %v (%v)", persisted, err)
 	}
 
-	probe := &destructionTestProvider{}
-	service.Destroyer = probe
 	tick := func() {
 		t.Helper()
 		exec("UPDATE workspace_destruction_operation SET next_attempt_at = now()")
