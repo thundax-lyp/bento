@@ -19,6 +19,7 @@ import (
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/workspace"
 )
 
@@ -27,9 +28,9 @@ func TestNativeDSHReconnectKubernetes(t *testing.T) {
 	if kubeconfig == "" {
 		t.Skip("requires the dedicated BEN-05-09 stack")
 	}
-	const name = "bento-c-ben0509"
-	const writer = name + "-writer"
-	const receipts = name + "-evidence"
+	name := testfixture.Name(t, "ben0509")
+	writer := name + "-writer"
+	receipts := name + "-evidence"
 	const domain = "apps.ben0509.test"
 	const portalName = "portal.ben0509.test"
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 )
 
 func TestKubernetesStopWithLocalCSI(t *testing.T) {
@@ -23,7 +25,7 @@ func TestKubernetesStopWithLocalCSI(t *testing.T) {
 	defer cancel()
 	image := os.Getenv("BENTO_STOP_TEST_IMAGE")
 	if image == "" {
-		image = "bento-l2-kube-fixture:1"
+		image = testfixture.Name(t, "kube-fixture") + ":1"
 	}
 	k := Kubernetes{Kubeconfig: config, Context: "default", Namespace: "bento-sandbox",
 		Template: "stop-test", Image: image, StorageClass: "bento-stop-rwop",

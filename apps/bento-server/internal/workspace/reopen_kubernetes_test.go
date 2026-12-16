@@ -17,6 +17,7 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/gateway"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 )
 
 func TestReopenOriginalVolumeKubernetesHTTP(t *testing.T) {
@@ -26,7 +27,7 @@ func TestReopenOriginalVolumeKubernetesHTTP(t *testing.T) {
 	}
 	node := os.Getenv("BENTO_REOPEN_TEST_NODE")
 	if node == "" {
-		node = "bento-c-ben0502"
+		node = testfixture.Name(t, "ben0502")
 	}
 	namespace, receipts := node, node+"-evidence"
 	const member = "reopen-member"
@@ -75,7 +76,7 @@ func TestReopenOriginalVolumeKubernetesHTTP(t *testing.T) {
 		cmd := exec.CommandContext(ctx, "docker", "exec", "-i",
 			"-e", "BENTO_KUBECONFIG=/etc/rancher/k3s/k3s.yaml", "-e", "BENTO_KUBE_CONTEXT=default",
 			"-e", "BENTO_KUBE_NAMESPACE="+namespace, "-e", "BENTO_FENCE_EVIDENCE_NAMESPACE="+receipts,
-			node, "/tmp/bento-c-fence")
+			node, "/tmp/"+node+"-fence")
 		cmd.Stdin = bytes.NewReader(raw)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Logf("fence observer: %v: %s", err, out)

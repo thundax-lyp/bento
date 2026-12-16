@@ -19,30 +19,40 @@ import (
 
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 )
 
 func TestDestructionWorkerKubernetesHTTP(t *testing.T) {
 	config := os.Getenv("BENTO_DESTRUCTION_TEST_KUBECONFIG")
 	node := os.Getenv("BENTO_STOP_TEST_NODE")
 	namespace := os.Getenv("BENTO_DESTRUCTION_TEST_NAMESPACE")
-	physical := node == "bento-l3-ben1001-capacity" && os.Getenv("BENTO_HOSTPATH_PHYSICAL_RECOVERY") == "true" && strings.HasPrefix(namespace, "bento-destruction-test-b-")
+	physical := os.Getenv("BENTO_HOSTPATH_PHYSICAL_RECOVERY") == "true"
 	if config == "" || node == "" {
 		t.Skip("requires disposable K3s and HostPath CSI")
 	}
-	if !strings.HasPrefix(namespace, "bento-destruction-test-") || (!physical && node != "bento-l2-ben0905" && !strings.HasPrefix(node, "bento-l2-ben1001")) {
-		t.Fatal("explicit BEN-10-01 test namespace and node are required")
+	base := testfixture.Name(t, "ben1001")
+	rejoin := testfixture.Name(t, "ben0905")
+	if physical {
+		if node != base+"-capacity" || !strings.HasPrefix(namespace, "bento-destruction-test-capacity-") {
+			t.Fatal("dedicated capacity node and namespace required")
+		}
+	} else if !strings.HasPrefix(namespace, "bento-destruction-test-") || (node != rejoin && node != base) {
+		t.Fatal("explicit isolated BEN-10-01 or BEN-09-05 node required")
 	}
 	db := workspaceTestDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	kube := environment.Kubernetes{Kubeconfig: config, Context: "default", Namespace: namespace,
-		Template: "destroy-test", Image: "bento-l2-ben1001-fixture:1", StorageClass: "bento-destroy-rwop",
+		Template: "destroy-test", Image: base + "-fixture:1", StorageClass: "bento-destroy-rwop",
 		Capacity: "1Gi", AppDomain: "apps.example", Port: 3080}
 	if physical {
-		kube.Image = "bento-l3-acceptance-base/dsh:364cea8"
+		kube.Image = os.Getenv("BENTO_CAPACITY_TEST_IMAGE")
+		if kube.Image == "" {
+			t.Fatal("set BENTO_CAPACITY_TEST_IMAGE to the prepared DSH image")
+		}
 	}
 	if image := os.Getenv("BENTO_REJOIN_TEST_IMAGE"); image != "" {
-		if !strings.HasPrefix(image, "bento-l2-ben0905-") || node != "bento-l2-ben0905" {
+		if !strings.HasPrefix(image, rejoin+"-") || node != rejoin {
 			t.Fatal("explicit isolated BEN-09-05 test image and node are required")
 		}
 		kube.Image = image
@@ -56,7 +66,7 @@ func TestDestructionWorkerKubernetesHTTP(t *testing.T) {
 		cmd := exec.CommandContext(ctx, "docker", "exec", "-i",
 			"-e", "BENTO_KUBECONFIG=/etc/rancher/k3s/k3s.yaml", "-e", "BENTO_KUBE_CONTEXT=default",
 			"-e", "BENTO_KUBE_NAMESPACE="+namespace, "-e", "BENTO_FENCE_EVIDENCE_NAMESPACE="+observerNamespace,
-			node, "/tmp/bento-l2-ben1001-fence")
+			node, "/tmp/"+base+"-fence")
 		cmd.Stdin = bytes.NewReader(raw)
 		if data, err := cmd.CombinedOutput(); err != nil {
 			return environment.FenceEvidence{}, fmt.Errorf("fence observer: %w (%s)", err, data)

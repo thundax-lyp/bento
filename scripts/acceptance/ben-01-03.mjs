@@ -1,3 +1,4 @@
+import { fixtureName } from "./fixtures/name.mjs";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -9,7 +10,7 @@ if (!module || !chromium) {
     process.stderr.write("Usage: node scripts/acceptance/ben-01-03.mjs <playwright-core/index.mjs> <Chromium executable>\n");
     process.exit(2);
 }
-const prefix = "bento-l2-ben0103-" + randomBytes(6).toString("hex");
+const prefix = fixtureName("ben0103") + "-" + randomBytes(6).toString("hex");
 const image = prefix + ":dsh";
 const db = prefix + "-db";
 const dbPassword = randomBytes(24).toString("hex");

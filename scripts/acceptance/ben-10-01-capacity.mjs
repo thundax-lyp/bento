@@ -1,10 +1,10 @@
-// B 线一次性 ext4 镜像。只测宿主分配，不能用于生产存储回执。
+import { fixtureName } from "./fixtures/name.mjs";
+// 一次性 ext4 镜像。只测宿主分配，不能用于生产存储回执。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const node = 'bento-l3-ben1001-capacity'
 const mount = '/var/lib/csi-hostpath-data'
 const image = '/tmp/test.ext4'
 const bin = '/tmp/runtime'
@@ -13,6 +13,7 @@ const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', env: {
 // Observe only the image file bound into this disposable node.
 export function capacityProbe(containerId) {
     assert.match(containerId, /^[a-f0-9]{64}$/)
+    const node = fixtureName('ben1001-capacity')
     const host = resolve('test.ext4')
     const disk = statSync(host)
     assert(realpathSync(host) === host && disk.isFile() && disk.nlink === 1 && disk.size === 4 * 1024 ** 3)

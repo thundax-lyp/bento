@@ -1,3 +1,4 @@
+import { fixtureName } from "./fixtures/name.mjs";
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const [module, portal, listener, issuer, kubeconfig] = process.argv.slice(2);
-const namespace = 'bento-c-ben0509';
+const namespace = fixtureName("ben0509");
 const writer = namespace + '-writer';
 const healthy = namespace + '-healthy';
 const partitionRule = JSON.parse(process.env.BENTO_BEN0509_PARTITION_RULE);

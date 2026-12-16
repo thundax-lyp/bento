@@ -27,7 +27,7 @@ func TestKubernetesDestroyWithLocalCSI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	k := Kubernetes{Kubeconfig: config, Context: "default", Namespace: namespace,
-		Template: "destroy-test", Image: "bento-l2-kube-fixture:1", StorageClass: "bento-destroy-rwop",
+		Template: "destroy-test", Image: testfixture.Name(t, "kube-fixture") + ":1", StorageClass: "bento-destroy-rwop",
 		Capacity: "1Gi", AppDomain: "apps.example", Port: 3080}
 	wait := func(check func() bool) {
 		t.Helper()

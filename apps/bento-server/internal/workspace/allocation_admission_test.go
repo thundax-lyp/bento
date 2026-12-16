@@ -19,6 +19,7 @@ import (
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/gateway"
+	"github.com/thundax-lyp/bento/apps/bento-server/internal/testfixture"
 )
 
 type countedAllocationProvider struct {
@@ -47,7 +48,7 @@ func TestAllocationMaintenanceKubernetesHTTP(t *testing.T) {
 		t.Skip("requires a dedicated BEN-13-03 K3s cluster")
 	}
 	image := os.Getenv("BENTO_MAINTENANCE_TEST_IMAGE")
-	if !strings.HasPrefix(image, "bento-b-ben1303-") || os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL") == "" {
+	if !strings.HasPrefix(image, testfixture.Name(t, "ben1303")+"-") || os.Getenv("BENTO_WORKSPACE_TEST_DATABASE_URL") == "" {
 		t.Fatal("requires a dedicated test image and database")
 	}
 	namespace := "bento-maintenance-" + strings.ToLower(rand.Text())
@@ -64,7 +65,7 @@ func TestAllocationMaintenanceKubernetesHTTP(t *testing.T) {
 		}
 		return strings.TrimSpace(string(data))
 	}
-	if got := run("get", "nodes", "-o", "name"); got != "node/bento-b-ben1303" {
+	if got := run("get", "nodes", "-o", "name"); got != "node/"+testfixture.Name(t, "ben1303") {
 		t.Fatalf("wrong test cluster: %q", got)
 	}
 	run("create", "namespace", namespace)

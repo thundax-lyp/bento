@@ -1,3 +1,4 @@
+import { fixtureName } from "./fixtures/name.mjs";
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
@@ -31,9 +32,9 @@ switch (mode) {
 }
 
 async function runShared() {
-    assert.equal(process.platform, 'darwin');
+    assert.equal(process.platform, 'darwin', 'Shared sparse-image checks require macOS hdiutil and diskutil');
     assert.ok(process.env.BENTO_TEST_PLAYWRIGHT_MODULE, 'set BENTO_TEST_PLAYWRIGHT_MODULE');
-    const prefix = 'bento-l1-cap-' + randomUUID().slice(0, 8);
+    const prefix = fixtureName("cap") + "-" + randomUUID().slice(0, 8);
     const tmp = mkdtempSync(join(tmpdir(), prefix));
     const run = (cmd, ...args) =>
         execFileSync(cmd, args, {
@@ -99,7 +100,7 @@ async function runShared() {
                         '-quiet',
                         disk.image,
                     );
-                const mount = '/private/tmp/' + disk.name;
+                const mount = join(tmp, disk.name);
                 run('hdiutil', 'attach', '-nobrowse', '-mountpoint', mount, disk.image);
                 disk.mount = mount;
                 const uuid = run('diskutil', 'info', mount).match(/Volume UUID:\s+(\S+)/)?.[1];
@@ -166,7 +167,7 @@ async function runDiagnostic(binary) {
     const sizeMiB = 128;
     const readBytes = 32 * 1024 * 1024;
     const largeBytes = readBytes + 1;
-    const names = ['alice', 'bob'].map((member) => `bento-l1-codex-files-${suffix}-${member}`);
+    const names = ['alice', 'bob'].map((member) => `${fixtureName("files")}-${suffix}-${member}`);
     const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
     const containers = [];
 
