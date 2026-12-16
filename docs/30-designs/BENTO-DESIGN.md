@@ -63,6 +63,23 @@ Bento 使用受限服务身份调用 Kubernetes API 管理 SandboxClaim，通过
 | 传输路径       | 按各方向核准尺寸及样本数计算每小时字节量，按四路并发和时限检查峰值。                                                                                                                                                                      | 分段记录代理、网络与存储的延迟及吞吐。                                                                             |
 | 控制面与状态库 | 在事务提交后返回生命周期受理结果，排队、PVC 操作和沙盒就绪异步推进。按混合负载分别观测请求、队列和后端操作耗时。持续保留原操作和分配键，避免告警、重试或恢复放大后端调用。                                                                | 状态库负载、Kubernetes API 限流与队列积压，以及停止和释放所需观测能否在 60 秒 P95 内完成。                         |
 
+#### DSH 与 Pi 补充说明
+
+**长会话和大文件传输都可能推高内存，但需要分开测量。** Bento 的[双成员复验](../40-readiness/evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#共享入口内存实测)使用 DSH 0.2.2-rc.5。两个 Session 创建后才开始采样，首次并发整读 32 MiB 文件时，两个 DSH 主进程 RSS 分别从 412.9、475.7 MiB 升至 654.1、681.4 MiB，Gateway 测试进程从 20.4 变为 20.2 MiB。关页 20 秒后，三进程合计仍比基线高 250.4 MiB。该轮无法量出创建 Session 的成本，也不能仅凭 RSS 判定泄漏。
+
+**DSH 会话历史。** 上游使用 Discussions 接收缺陷报告。[#14594](https://github.com/deepseek-ai/deepseek-harness/discussions/14594) 报告同版 Web 宿主恢复多个大日志后耗尽 V8 堆，[#12706](https://github.com/deepseek-ai/deepseek-harness/discussions/12706) 报告连续创建会话后内存未回落。核对固定版本，恢复时[事件进入会话日志](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L675-L700)，会话还会[缓存派生消息](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L1054-L1077)。[注册表在 detach 时移除会话](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L1328-L1356)。关页、一次对话结束和服务端卸载会话是不同事件。现有证据支持大历史占用内存的风险，尚未证明所有已完成会话都无法回收。
+
+**普通附件上传。** [#10857](https://github.com/deepseek-ai/deepseek-harness/discussions/10857) 涉及第三方上传插件将整文件转为 Base64 后引起浏览器卡死。当前 [session/uploadFileBinary](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts#L124-L139) 将流交给附件服务，[逐块写盘并计算摘要](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/attachment/attachment-local/src/store.ts#L324-L334)，会话暂存[附件引用与回执](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts#L255-L270)。五轮正常上传阶段三进程合计最高 1333.3 MiB，包含前序下载后仍驻留的内存。该值不能算作一次上传的分配量，浏览器内存也未计入。
+
+**文件下载。** [#15223](https://github.com/deepseek-ai/deepseek-harness/discussions/15223) 报告 Web 下载整文件缓冲。当前 [workspaceFiles/readBytes](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/api/workspace-files/src/index.ts#L277-L294) 支持范围读取，复验请求未指定范围，走整读分支。[本地文件系统](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/fs/fs-local/src/fsio.ts#L416-L446) 用 Buffer.concat 拼接分块，[HTTP 响应](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/connection/src/rpc-host.ts#L382-L391) 再构造 Uint8Array 和 Blob。多个完整缓冲区可能同时存在。[旧镜像探针](../40-readiness/evidence/BEN-08-01-E2B-DSH-MEMORY-VERIFICATION.md#探针定位与验收策略)也观察到逐份增加，但旧版上传扩展和放宽的整读上限不适用于当前容量估算。提高下载上限前应先验证分段读取或流式响应的峰值。
+
+**Pi 的适用范围。** 本轮依赖锁包含 pi-ai 1.10.0，未安装 pi-coding-agent。DSH 的 [Pi 适配器](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/llm/llm-pi-ai/src/adapter.ts#L475-L481) 调用模型流接口。文件复验没有发起模型请求。
+
+- [Pi #10642](https://github.com/earendil-works/pi/issues/10642) 报告嵌入式长会话在压缩后仍保留历史。报告版本 1.1.0 的 SessionManager [恢复时收集日志条目](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L627-L672)，[压缩时追加摘要](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L1261-L1287)，[追加操作保留已有条目](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L1191-L1198)。这解释了模型上下文缩短后历史仍可能驻留，不能用来解释 Bento 本轮 RSS。
+- [Pi #9265](https://github.com/earendil-works/pi/issues/9265) 报告流式工具参数反复全量解析。核对本轮版本，[OpenAI 兼容接口](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/openai-completions.ts#L580-L590) 已将增量交给[流式解析器](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/utils/streaming-json.ts#L452-L489)。解析期间仍累积原始参数文本，结束时执行完整解析。大参数需单独测量。
+
+复验时先测空宿主，再分别测空会话反复创建与卸载、长历史恢复、只上传、只下载。记录活动会话数、历史字节数、各进程 RSS、Node 堆和外部缓冲区、浏览器内存以及空闲后的变化。结合堆快照核对仍在引用历史或文件数据的对象，再判断是否存在持续泄漏。
+
 #### 跨集群访问
 
 - **管理路径**从 Bento 平台集群到沙盒集群的高可用 Kubernetes API。使用专用受限服务身份，校验 API 服务端身份。按实际工作清单限定 Sandbox、存储与就绪观测所需的对象、操作和命名空间。管理路径超时后原操作保持待确认，恢复后核对原键、绑定和副作用。
