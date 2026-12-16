@@ -4,7 +4,7 @@
 
 ## 当前基线与状态口径
 
-**2026-12-16 文件功能复验。** 依照[原生实测与分项复核](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)，结合[共享入口与硬限额卷](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#最终结果)实测，九行中六行通过，剩余 BEN-05-03、BEN-05-07、BEN-12-02。DSH 负责文件行为，宿主插件传递容量错误。
+**2026-12-16 文件功能复验。** 依照[原生实测与分项复核](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)，结合[共享入口与硬限额卷](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#最终结果)实测，补入[写入失败复验](evidence/BEN-05-03-WRITE-FAILURE-VERIFICATION.md)后，九行中七行通过，剩余 BEN-05-07、BEN-12-02。DSH 负责文件行为，宿主插件传递容量错误。
 
 各用例按实际验证版本和环境记录。配置启动基线与仓库检查见[历史验证记录](evidence/BASELINE-AND-REPOSITORY-VERIFICATION.md)。
 
@@ -109,7 +109,7 @@
 | ---------- | ------------------ | ----------------------------------- | -------- | -------- | ----------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BEN-05-01  | 原路径复用         | A02                                 | 已实现   | 通过     | A02 验证新 DSH 会话从原路径读回同一卷上的文件，摘要一致                 | 本子场景无剩余项                    | [BEN-04-01](evidence/BEN-04-01-STOP-REOPEN-VERIFICATION.md)、[PDF 与生命周期](evidence/BEN-A02-PDF-AND-LIFECYCLE-VERIFICATION.md)                                                                                                                         |
 | BEN-05-02  | 卷不可用或挂错     | A04                                 | 已实现   | 通过     | 四类卷异常均拒绝入口，恢复同一原卷后文件摘要一致                        | 本子场景无剩余项                    | [证据](evidence/BEN-05-02-REOPEN-VOLUME-VERIFICATION.md) · [真实错挂载](evidence/BEN-02-05-BINDING-VERIFICATION.md#a-线独立真实错绑补验)                                                                                                                  |
-| BEN-05-03  | 写入失败           | A04                                 | 已实现   | 待验证   | 历史卷满、只读、中断后原卷保留                                          | 补原生失败与代理结果对照及恢复      | [原生实测](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)、历史[证据](evidence/BEN-05-03-WRITE-FAILURE-VERIFICATION.md)                                                                                                                             |
+| BEN-05-03  | 写入失败           | A04                                 | 已实现   | 通过     | 原生与代理均报告卷满、整卷只读和保存中断，原卷重挂读回一致              | 生产 CSI 另验                       | [写入失败复验](evidence/BEN-05-03-WRITE-FAILURE-VERIFICATION.md)                                                                                                                                                                                          |
 | BEN-05-04  | 节点失联时的写入权 | A04                                 | 已实现   | 通过     | 失联旧端仍可写时拒绝重开，断电解绑后跨节点单写并读回原文件              | 本子场景无剩余项                    | [证据](evidence/BEN-05-04-NODE-PARTITION-VERIFICATION.md)                                                                                                                                                                                                 |
 | BEN-05-05  | 浏览器导入并复用   | A02                                 | 已实现   | 通过     | 原生附件摘要、重连与原卷生命周期分轮核对一致                            | 本行无剩余项                        | [原生实测](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)、历史[证据](evidence/BEN-05-05-PDF-IMPORT-PATH-REUSE-VERIFICATION.md)                                                                                                                     |
 | BEN-05-06  | 超限与重名         | A02（基本限额与重名） / A04（其余） | 已实现   | 通过     | 硬限额卷耗尽后原文件完整，清理重试、同名分存和重挂读回通过              | 核准功能范围无剩余项，生产 CSI 另验 | [原生实测](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)、[共享入口与硬限额卷](evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#最终结果)、历史[证据](evidence/BEN-05-06-PDF-IMPORT-LIMITS-VERIFICATION.md#2026-12-14-双集群默认限额与确认覆盖) |
@@ -204,7 +204,7 @@ A01–A03 各含两组必测断言。下表覆盖首批 Kubernetes 的真实 OID
 
 ## 按批次查看 · 首批 Kubernetes 生产
 
-BEN-A04 整体仍受阻。主表标有 A04 的 24 行中，20 行通过。待补 BEN-05-03、BEN-05-07 的代理异常验证，以及 BEN-06-03 状态库切换与 BEN-06-06 组织身份服务切换。
+BEN-A04 整体仍受阻。主表标有 A04 的 24 行中，21 行通过。待补 BEN-05-07 的代理异常验证，以及 BEN-06-03 状态库切换与 BEN-06-06 组织身份服务切换。
 
 覆盖 [BEN-A04、BEN-P01 至 P03 及 P05](../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)。下表按生产清单的 9 项拆开记录，当前 **0/9 通过**，尚未达到首批成员开放条件。已有负载、服务指标和 P01 默认方案均为评审配置。
 
