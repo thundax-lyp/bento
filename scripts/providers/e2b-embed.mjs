@@ -65,6 +65,9 @@ export PATH="/opt/bento-local/usr/local/bin:$PATH"
 BENTO_DSH_HOST=$(hostname -I | awk '{print $1}')
 test -n "$BENTO_DSH_HOST"
 export BENTO_DSH_HOST
+# The first JSONL session lock detects libc via a synchronous Node report.
+# Skip its reverse lookups without changing application DNS retries.
+export NODE_OPTIONS="\${NODE_OPTIONS:+$NODE_OPTIONS }--report-exclude-network"
 cd /workspace
 exec flock -n /run/bento/dsh.lock node /opt/bento/start.mjs
 `;
@@ -82,7 +85,8 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
 done
 exit 1
 `;
-const archiveLimit = 32 * 1024 * 1024;
+// Bound the local bridge while allowing the 1 + 10 + 100 MiB fixture and DSH state.
+const archiveLimit = 128 * 1024 * 1024;
 
 function allocation(input) {
     const result = Object.fromEntries(
@@ -221,7 +225,12 @@ async function startRuntime(record) {
             const snapshot = await readFile(archivePath(record));
             if (digest(snapshot) !== record.archive.sha256)
                 throw new BindingMismatch();
-            await sandbox.files.write(archiveInGuest, snapshot);
+            await sandbox.files.write(archiveInGuest, snapshot, {
+                requestTimeoutMs: 120_000,
+            });
+            const uploaded = await sandbox.commands.run("sha256sum " + archiveInGuest);
+            if (uploaded.stdout.split(" ")[0] !== record.archive.sha256)
+                throw new BindingMismatch();
             await sandbox.commands.run(
                 "sudo -u bento-dsh tar --no-same-owner -xzf /opt/bento-local/workspace.tar.gz -C /workspace",
             );
@@ -372,15 +381,20 @@ async function release(record, target) {
         const stat = await sandbox.commands.run(
             "stat -c %s /opt/bento-local/workspace.tar.gz",
         );
-        if (Number(stat.stdout.trim()) > archiveLimit) throw new Pending();
+        const size = Number(stat.stdout.trim());
+        if (!Number.isSafeInteger(size) || size < 1 || size > archiveLimit)
+            throw new Pending();
+        const guest = await sandbox.commands.run("sha256sum " + archiveInGuest);
         const bytes = await sandbox.files.read(archiveInGuest, {
             format: "bytes",
+            requestTimeoutMs: 120_000,
         });
-        if (bytes.length === 0 || bytes.length > archiveLimit)
+        const sha256 = digest(bytes);
+        if (bytes.length !== size || sha256 !== guest.stdout.split(" ")[0])
             throw new Pending();
         record.archive = {
             operation: target.OperationID,
-            sha256: digest(bytes),
+            sha256,
         };
         record.phase = "releasing";
         record.stop = target.OperationID;

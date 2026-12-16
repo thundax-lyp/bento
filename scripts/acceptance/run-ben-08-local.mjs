@@ -60,7 +60,9 @@ const env = {
     BENTO_LOCAL_PROVIDER_SOCKET: socket,
     BENTO_ENV_DOMAIN: "env.test",
     BENTO_DSH_PORT: "3000",
-    BENTO_SANDBOX_TEMPLATE: embed ? "base" : "openshell-local-dsh",
+    BENTO_SANDBOX_TEMPLATE: embed
+        ? process.env.BENTO_TEST_EMBED_TEMPLATE || "base"
+        : "openshell-local-dsh",
 };
 const gatewayPort = Number(
     process.env.BENTO_TEST_OPENSHELL_GATEWAY_PORT ?? 18226,
@@ -71,7 +73,8 @@ if (!Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535)
 if (embed) {
     required("BENTO_E2B_SDK_MODULE");
     required("BENTO_E2B_RUNTIME_ARCHIVE");
-    env.E2B_API_KEY = await embedKey();
+    env.E2B_API_KEY = process.env.BENTO_TEST_EMBED_KEY || (await embedKey());
+    delete env.BENTO_TEST_EMBED_KEY;
     env.BENTO_E2B_WORKSPACE_DIR = state;
 } else {
     required("BENTO_OPENSHELL_CLI");
@@ -82,7 +85,20 @@ if (embed) {
         "deploy/images/dsh-openshell/policy.yaml",
     );
 }
-const fault = await startProviderFault(embed ? 3002 : gatewayPort, embed);
+const apiPort = Number(process.env.BENTO_LOCAL_EMBED_API_PORT ?? 3000);
+const proxyPort = Number(process.env.BENTO_LOCAL_EMBED_PROXY_PORT ?? 3002);
+if (
+    embed &&
+    ![apiPort, proxyPort].every(
+        (port) => Number.isInteger(port) && port > 0 && port <= 65535,
+    )
+)
+    throw new Error("Invalid local Embed port");
+const fault = await startProviderFault(
+    embed ? proxyPort : gatewayPort,
+    embed,
+    apiPort,
+);
 Object.assign(env, fault.env);
 const bridge = spawn(
     process.execPath,
@@ -115,7 +131,7 @@ async function cleanupEmbed() {
     );
     const options = {
         apiKey: env.E2B_API_KEY,
-        apiUrl: "http://127.0.0.1:3000",
+        apiUrl: "http://127.0.0.1:" + apiPort,
         requestTimeoutMs: 5000,
     };
     for (const directory of await readdir(state, { withFileTypes: true })) {
