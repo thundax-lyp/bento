@@ -191,13 +191,14 @@ func TestPendingConfirmationCases(t *testing.T) {
 					closedAt = start.Add(64 * time.Second)
 				}
 				if c.Status != "closed" || c.ClosedAt == nil || !c.ClosedAt.Equal(closedAt) ||
+					c.ClosedBy == nil || *c.ClosedBy != "system:confirmation-reconciler" ||
 					c.Evidence == nil || c.Residual == nil || c.NextAction == nil {
 					t.Fatalf("missing conclusion or audit: %+v", c)
 				}
 				if c.Kind == "destroy" && (*c.Evidence != "online_deletion_and_storage_confirmed" || *c.Residual != "capacity_backups") {
 					t.Fatalf("wrong destruction evidence: %+v", c)
 				}
-			} else if c.Status != "protected" || c.ClosedAt != nil || c.Evidence != nil {
+			} else if c.Status != "protected" || c.ClosedAt != nil || c.ClosedBy != nil || c.Evidence != nil {
 				t.Fatalf("unknown outcome closed: %+v", c)
 			}
 		}
@@ -276,7 +277,13 @@ func TestPendingConfirmationCases(t *testing.T) {
 	reconcile(first, 64*time.Second)
 	reconcile(second, 65*time.Second)
 	assertCases(true)
-	if cases := read(memberPath, "alice", 200); len(cases) != 1 || cases[0].Status != "closed" || cases[0].Evidence != nil || cases[0].NextAction != nil {
+	if cases := read(memberPath, "alice", 200); len(cases) != 1 || cases[0].Status != "closed" || cases[0].ClosedBy != nil || cases[0].Evidence != nil || cases[0].NextAction != nil {
 		t.Fatalf("wrong member conclusion: %+v", cases)
+	}
+	// A replay must not attribute a legacy closure to the current worker.
+	exec("UPDATE workspace_confirmation_case SET closed_by = NULL WHERE operation_id = $1", initial.ID)
+	reconcile(second, 66*time.Second)
+	if cases := read(opsPath+"?workspaceId="+alice.WorkspaceID, "operator", 200); len(cases) != 1 || cases[0].Status != "closed" || cases[0].ClosedBy != nil {
+		t.Fatalf("legacy closure gained an executor: %+v", cases)
 	}
 }

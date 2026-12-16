@@ -157,7 +157,28 @@ func TestRetrievalAcceptanceHTTP(t *testing.T) {
 	blocked.Store(true)
 	post("key", payload, 409)
 	blocked.Store(false)
+	beforeInvalid := checks.Load()
 
+	post("key", strings.Replace(payload, "approved handover", "", 1), 400)
+	post("key", strings.Replace(payload, "ORG-42", "", 1), 400)
+	var accepted bool
+	if err := db.QueryRow("SELECT EXISTS (SELECT FROM workspace_retrieval_operation)").Scan(&accepted); err != nil || accepted {
+		t.Fatalf("rejected retrieval persisted: %v (%v)", accepted, err)
+	}
+	idle := service
+	idle.Retrier = testRetrievalRunner{
+		clean: func(environment.RetrievalTarget) (string, error) {
+			t.Fatal("rejected retrieval reached cleanup")
+			return "", nil
+		},
+		read: func(environment.RetrievalTarget, io.Writer) (environment.RetrievalResult, error) {
+			t.Fatal("rejected retrieval reached reader")
+			return environment.RetrievalResult{}, nil
+		},
+	}
+	if err := idle.advanceRetrieval(t.Context()); err != nil || checks.Load() != beforeInvalid {
+		t.Fatalf("invalid retrieval triggered provider verification: %d -> %d (%v)", beforeInvalid, checks.Load(), err)
+	}
 	location, body := post("key", payload, 202)
 	var receipt retrievalResult
 	if err := json.Unmarshal([]byte(body), &receipt); err != nil || receipt.ID == "" ||
