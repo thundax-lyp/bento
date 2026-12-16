@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="520" viewBox="0 0 1080 520" role="img" aria-labelledby="title desc">
+  <title id="title">Bento 平台与 Kubernetes、E2B Embed、OpenShell 沙盒后端</title>
+  <desc id="desc">浏览器经 HTTPS 入口访问 Bento Server。平台通过 OIDC 登录，在 PostgreSQL 保存共享状态。Provider 管理所选沙盒，Gateway 转发 DSH Web 流量。Kubernetes 挂载独立持久卷，E2B Embed 从归档恢复文件，OpenShell 重开时复用原工作空间。</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor: middle; fill: #142b46; font-size: 19px; font-weight: 600 }
+      .note { font-size: 16px; font-weight: 400; fill: #455b72 }
+      .blue { fill: #245bbc; font-size: 16px }
+      .green { fill: #08776b; font-size: 16px }
+      .box { fill: white; stroke: #c1cfdf; stroke-width: 1.5 }
+      .wire { fill: none; stroke: #647992; stroke-width: 2; marker-end: url(#arrow) }
+      .control { fill: none; stroke: #306bcc; stroke-width: 2.5; stroke-dasharray: 7 5; marker-end: url(#control) }
+      .traffic { fill: none; stroke: #098677; stroke-width: 2.5; marker-end: url(#traffic) }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="8" markerHeight="8" refX="9" refY="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#647992"/></marker>
+    <marker id="control" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#306bcc"/></marker>
+    <marker id="traffic" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#098677"/></marker>
+  </defs>
+  <rect width="1080" height="520" rx="18" fill="#f8fafc"/>
+  <rect x="248" y="24" width="350" height="472" rx="20" fill="#eaf1ff" stroke="#bfd2f3"/>
+  <rect x="724" y="24" width="332" height="472" rx="20" fill="#e5f6f2" stroke="#abdcd1"/>
+  <text x="116" y="63">身份与访问</text>
+  <text x="423" y="63">Bento 平台</text>
+  <text x="890" y="63">沙盒后端 · 按部署选择</text>
+
+  <rect class="box" x="24" y="90" width="184" height="74" rx="12"/>
+  <text x="116" y="121">OIDC 身份服务</text>
+  <text x="116" y="146" class="note">登录与令牌校验</text>
+  <rect class="box" x="24" y="232" width="184" height="76" rx="12"/>
+  <g fill="none" stroke="#08776b" stroke-width="2">
+    <rect x="43" y="256" width="33" height="26" rx="4"/>
+    <path d="M43 264H76M48 260h3m3 0h3"/>
+  </g>
+  <text x="137" y="277">用户浏览器</text>
+  <rect class="box" x="24" y="369" width="184" height="69" rx="12"/>
+  <text x="116" y="410">HTTPS 入口</text>
+  <path class="traffic" d="M116 308V367"/>
+  <path class="traffic" d="M208 404H228V319H268"/>
+
+  <rect x="270" y="90" width="306" height="278" rx="14" fill="#18365b"/>
+  <text x="423" y="134" style="fill:white;font-size:24px">Bento Server</text>
+  <text x="423" y="162" style="fill:#d1e1fa;font-weight:400;font-size:16px">成员门户 · 访问授权</text>
+  <path class="wire" d="M270 127H210"/>
+  <rect x="288" y="184" width="270" height="65" rx="10" fill="#f5f8ff"/>
+  <text x="423" y="211">Provider</text>
+  <text x="423" y="235" class="note">分配、释放与重开</text>
+  <rect x="288" y="275" width="270" height="75" rx="10" fill="#f0fdfa"/>
+  <text x="423" y="306">Gateway</text>
+  <text x="423" y="332" class="note">HTTP / WebSocket 代理</text>
+  <path class="wire" d="M423 368V403"/>
+  <rect class="box" x="270" y="405" width="306" height="70" rx="12"/>
+  <g stroke="#245bbc" stroke-width="2" fill="none">
+    <ellipse cx="304" cy="429" rx="15" ry="5"/>
+    <path d="M289 429v22a15 5 0 0 0 30 0v-22m-30 11a15 5 0 0 0 30 0"/>
+  </g>
+  <text x="437" y="434">PostgreSQL</text>
+  <text x="437" y="459" class="note">成员、工作空间与操作记录</text>
+
+  <path class="control" d="M558 216H722"/>
+  <text class="blue" x="656" y="201">生命周期</text>
+  <path class="traffic" d="M558 319H722"/>
+  <text class="green" x="656" y="304">DSH Web</text>
+  <g transform="translate(741 81)">
+    <rect width="298" height="124" rx="12" fill="#fff" stroke="#abdcd1"/>
+    <text x="16" y="29" style="text-anchor:start;font-size:21px">Kubernetes</text>
+    <path d="M16 53h21" stroke="#306bcc" stroke-width="2.5" stroke-dasharray="6 3"/>
+    <text x="45" y="59" class="blue" style="text-anchor:start;font-weight:400">Kubernetes API · Sandbox 控制器</text>
+    <path d="M16 78h21" stroke="#098677" stroke-width="2.5"/>
+    <text x="45" y="84" class="green" style="text-anchor:start;font-weight:400">私有服务入口 → DSH Web</text>
+    <text x="45" y="109" class="note" style="text-anchor:start">独立 PVC 挂载到 /workspace</text>
+  </g>
+  <g transform="translate(741 217)">
+    <rect width="298" height="124" rx="12" fill="#fff" stroke="#abdcd1"/>
+    <text x="16" y="29" style="text-anchor:start;font-size:21px">E2B Embed</text>
+    <path d="M16 53h21" stroke="#306bcc" stroke-width="2.5" stroke-dasharray="6 3"/>
+    <text x="45" y="59" class="blue" style="text-anchor:start;font-weight:400">E2B SDK · 模板创建沙盒</text>
+    <path d="M16 78h21" stroke="#098677" stroke-width="2.5"/>
+    <text x="45" y="84" class="green" style="text-anchor:start;font-weight:400">回环代理 → DSH Web</text>
+    <text x="45" y="109" class="note" style="text-anchor:start">释放前归档，重开时恢复文件</text>
+  </g>
+  <g transform="translate(741 353)">
+    <rect width="298" height="124" rx="12" fill="#fff" stroke="#abdcd1"/>
+    <text x="16" y="29" style="text-anchor:start;font-size:21px">OpenShell</text>
+    <path d="M16 53h21" stroke="#306bcc" stroke-width="2.5" stroke-dasharray="6 3"/>
+    <text x="45" y="59" class="blue" style="text-anchor:start;font-weight:400">OpenShell Gateway · 管理沙盒</text>
+    <path d="M16 78h21" stroke="#098677" stroke-width="2.5"/>
+    <text x="45" y="84" class="green" style="text-anchor:start;font-weight:400">私有 TCP 转发 → DSH Web</text>
+    <text x="45" y="109" class="note" style="text-anchor:start">重开时复用原 Workspace</text>
+  </g>
+</svg>
