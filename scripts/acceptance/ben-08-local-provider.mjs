@@ -104,28 +104,19 @@ try {
         };
         page.on("response", onAccess);
         try {
-            const open = page.locator("#open");
-            const refresh = page.locator("#refresh");
+            // Initial refresh can hide #refresh while Playwright waits for a stable
+            // button. Re-resolve the current action on every click attempt.
+            const action = page.locator("#refresh:visible:enabled, #open:visible:enabled");
             for (;;) {
-                if (!navigating && page.url().startsWith(portal + "/")) {
-                    if (
-                        (await refresh.isVisible()) &&
-                        (await refresh.isEnabled())
-                    )
-                        await Promise.race([
-                            entry,
-                            refresh.click({ noWaitAfter: true }),
-                        ]);
-                    if (
-                        !navigating &&
-                        (await open.isVisible()) &&
-                        (await open.isEnabled())
-                    )
-                        await Promise.race([
-                            entry,
-                            open.click({ noWaitAfter: true }),
-                        ]);
-                }
+                if (
+                    !navigating &&
+                    page.url().startsWith(portal + "/") &&
+                    (await action.isVisible())
+                )
+                    await Promise.race([
+                        entry,
+                        action.click({ noWaitAfter: true }),
+                    ]);
                 const response = await Promise.race([entry, delay(1000)]);
                 if (response) {
                     assert.equal(response.status(), 303);
