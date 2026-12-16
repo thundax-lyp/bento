@@ -27,3 +27,24 @@ AI 接手时先读取当前 checkout 的 `ENVIRONMENTS.md`，按任务选择其�
     - **本地构建软件包 → 更新服务器容器 → 服务器调试。** 从同一提交构建与目标容器 OS、架构和运行库兼容的软件包，例如 Bento Server 的 Linux 可执行文件。上传带提交标识的产物并校验内容，使用项目支持的更新入口放入专用调试容器；可通过挂载载荷并重建该容器，或在停机后更新载荷再启动。确认运行进程确实加载了新产物，记录其校验值及所用基础镜像。保留上一版本产物和启动配置，供回退与复验。
 4. **按验证目标选命令。** 仓库基础检查使用 `npm run check`；Go 场景使用 `go -C apps/bento-server test ./...`，整机 HTTP 与浏览器测试位于 `./internal/server`，配置测试位于 `./internal/config`；需要单独复现时在对应包中用 `-run` 指定 testcase。输出 `[no test files]` 时只说明该包本次没有 testcase。联调则在配置好的目标环境按需求编号和 Readiness 清单执行，分别记录业务结果和覆盖范围。
 5. **留下复现记录。** 记录实际命令、提交或差异、运行环境、配置引用、二进制或镜像标识、用例与结果。复验时使用同一版本与配置，或注明变化及重新验证的范围。
+
+## 共享 Gateway 与硬限额卷复验
+
+三个需求共用[文件容量验收入口](scripts/acceptance/ben-file-capacity.mjs)。用 `--shared` 一次执行全部场景。卷满、清理、重试和重挂复用同一对磁盘，日志按需求编号标记各阶段。设置 `BENTO_TEST_DSH_IMAGE` 后，`--direct` 和 `--gateway <gateway.test>` 分别用于原生直连和每容器独立代理诊断，两者均不计为共享入口验收。
+
+- BEN-05-06：原生 DSH 操作透传；Workspace 达到实际存储边界后，失败不能显示为成功；删除占用后重试成功，既有文件内容和 SHA-256 不变。
+- BEN-11-01：两成员并发操作。一名成员耗尽其 Workspace 资源时收到可辨认失败；另一名成员正常完成文件操作；释放资源后原成员额度按实际清理恢复。
+- BEN-12-03：在 DSH 原生支持范围内，分别执行上传和下载的大文件边界与并发用例；记录字节数、摘要、完成/失败结果、对照成员完成率、资源峰值及传输结束后的资源回落。代理不分流、不改写文件语义。
+
+在仓库根目录运行。需要 macOS arm64、Docker Desktop 中已有 postgres:17、Go 1.25.3 和 Playwright 1.66.0 对应的 Chromium headless shell 1259。临时工具链和缓存放在独立目录，不改变仓库锁文件。测试完成后清除临时目录。
+
+```sh
+tools=$(mktemp -d)
+npm install --prefix "$tools/runtime" --cache "$tools/cache" --no-audit --no-fund node@24.19.0
+export PATH="$tools/runtime/node_modules/.bin:$tools/node_modules/.bin:$PATH"
+npm install --prefix "$tools" --cache "$tools/cache" --no-audit --no-fund playwright-core@1.66.0 @deepseek-ai/dsh@0.2.2-rc.5
+export BENTO_TEST_PLAYWRIGHT_MODULE="$tools/node_modules/playwright-core/index.mjs"
+node scripts/acceptance/ben-file-capacity.mjs --shared
+```
+
+按运行编号保存脱敏输出中的 `rssTrace` 和 `memory`，核对本轮临时容器、磁盘与挂载点均已释放。采样口径见[共享入口内存实测](docs/40-readiness/evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#共享入口内存实测)。
