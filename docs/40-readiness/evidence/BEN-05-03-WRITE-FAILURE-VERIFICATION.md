@@ -1,5 +1,39 @@
 # BEN-05-03 卷写入失败验证
 
+## 2026-12-16 原生 Workspace 写入失败复验
+
+**BEN-05-03 在用户核准的等效隔离环境通过。** 按[文件需求](../../10-requirements/BENTO-REQUIREMENTS.md)核对原生 DSH 和 Gateway 两条路径。三种故障均未显示保存成功，原卷跨实例保留。六次同路径重试及两次重建后的 16 次原生读回均通过。
+
+### 版本与条件
+
+Bento 提交 `ef664e1656cbe2731028e549d2271370e7dabfdb`。用户核准以独立 DSH、同提交 Gateway、合成身份、内存授权和 Chromium 原生终端验证文件行为，要求保留同一卷跨实例恢复。[Gateway 测试入口](../../../apps/bento-server/internal/gateway/file_capacity_test.go)使用真实代理与票据兑换，身份、就绪绑定和授权存储使用夹具，不接常驻数据库。
+
+- Go 1.25.3 下执行 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C apps/bento-server test -c ./internal/gateway -o "$OUT/gateway.test"`。实测与复编 SHA-256 均为 `d28fb592051529811572fa5a68153822133c331d5fa21311ce4951b4901bcdc8`。
+- Docker 28.1.1，DSH 0.2.2-rc.5，镜像 ID `sha256:105289dddea825c12c9a1c64556373527be0e7987e92cf7bb083f7c78b48221f`。基础层含旧 PDF 包，最终层覆盖[启动文件](../../../deploy/images/dsh/start.mjs)、[插件配置](../../../deploy/images/dsh/workspace.patch.yml)和[容量插件](../../../deploy/images/dsh/capacity.mjs)，未启用 PDF 扩展。
+- Chromium 160.0.8195.19 经临时 TLS 转发访问隔离容器。32 MiB 硬限额 tmpfs 命名卷由独立只读容器持续挂载。每次销毁旧 DSH 后重建实例，核对卷名、创建时间、设备 `0:1453` 和挂载模式。整个 `/workspace` 依次读写、只读、读写，DSH_HOME 另挂以保持终端可用。
+
+### 操作与判定
+
+先经代理、再直连。每条路径用浏览器侧栏终端运行 `save.cjs`，向新文件分两段各写 1 MiB，每段同步落盘。先确认基准文件，再逐项触发故障。按随机命令标识核对终端输出和退出码，只有两段均完成且文件关闭后才打印 `COMMITTED`。
+
+| 故障     | 注入与恢复                                                                     | 原生和代理的实际结果                        |
+| -------- | ------------------------------------------------------------------------------ | ------------------------------------------- |
+| 卷满     | 填充至剩余 512 KiB，失败后删除填充文件                                         | ENOSPC，退出 1，残留 524288 字节            |
+| 保存中断 | 首段同步后暂停 20 秒，从启动写入进程起用 `timeout 2` 在第 2 秒终止             | 已同步 1048576 字节，退出 124，只有首段落盘 |
+| 整卷只读 | 重建实例并将同卷以只读方式挂载，确认挂载标志及 Docker RW=false，再重建恢复读写 | EROFS，退出 1，未创建目标文件               |
+
+每次故障后基准文件 SHA-256 不变。直连为 `74f67726cae446e21e6c25e6b545cc1d39de1c6fd01bcdb7fe37b1062d6105f0`，代理为 `2bff37ccee9f1eacd4918e8476d9df108995e56b99c8c8543375363d78e18dfc`。测试端移走两类残片后按原路径重试，逐个与生成样本摘要比对。再分别重建直连和代理实例，使用新会话调用 `workspaceFiles/readBytes`，每条路径读取两个基准文件和六个恢复文件，均从偏移 0 读至 EOF，每个 2097152 字节，摘要一致。
+
+### 复核与边界
+
+受控验收归档 `e2e/evidence/BEN-05-03/2026-12-16T05-25-14-440Z/workspace/` 需环境访问权限。清单 `SHA256SUMS` 的 SHA-256 为 `c7f5d61dab475434d489de1bab4a3ed8c5ed7476e77c545f4dd00bf7cda8de67`。执行 `sha256sum -c SHA256SUMS` 和 `node verify.mjs`，对照 `*.mount`、`dev.log`、两路径的 `*-rw.log`、`*-ro.log`、`*-retry.log`、`*-read.log` 与 `cleanup.log`。两路径复核均通过，实例与临时卷已清理。
+
+复跑须重新配置隔离资源和临时连接。按归档 `verdict.md` 顺序执行 `init.sh`、`start.sh proxy rw`、`node workspace.mjs proxy rw`、`bash suite.sh proxy-ro proxy-retry direct-rw direct-ro direct-retry`、`bash reopen.sh direct-read proxy-read`。首次读回脚本变量名错误，修正后在同一直连实例重跑，采用完成全部断言的结果。
+
+本轮验证实际 Workspace 文件写入及同卷跨实例恢复。父目录的附件探针只补充上传错误反馈。未验证自动清理残片、真实控制面重新分配、生产 CSI、节点掉电或跨主机恢复。
+
+## 历史 PDF 导入结果
+
 双集群正式验收通过。空间耗尽、只读和写入中断分别返回 507、503、502。64 MiB 临时文件系统用于构造容量边界。相关 PR [#156](https://github.com/thundax-lyp/bento/pull/156)。
 
 ## 2026-12-14 · B 线 BEN-05-03 正式验收
