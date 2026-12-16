@@ -146,12 +146,26 @@ func TestOperationsAlerts(t *testing.T) {
 	}
 	readback := func(event delivery, scope, state string) {
 		t.Helper()
-		var record struct{ ID json.Number }
+		var record struct {
+			ID                             json.Number
+			Kind, WorkspaceID, OperationID string
+		}
 		if err := json.Unmarshal([]byte(event.body), &record); err != nil || record.ID == "" {
 			t.Fatalf("invalid alert identifier: %v", err)
 		}
 		path := feed + "?id=" + record.ID.String()
+		isolationRequest(t, clients["member"], first, "GET", path, nil, 403)
 		body := string(isolationRequest(t, clients["maintainer"], first, "GET", path, nil, 200))
+		var detail struct {
+			ID                       json.Number
+			WorkspaceID, OperationID string
+			Operation                *struct{ Kind string }
+		}
+		if err := json.Unmarshal([]byte(body), &detail); err != nil || detail.ID != record.ID ||
+			detail.WorkspaceID == "" || detail.WorkspaceID != record.WorkspaceID || detail.OperationID == "" ||
+			detail.OperationID != record.OperationID || detail.Operation == nil || detail.Operation.Kind != "initial_open" {
+			t.Fatalf("%s: missing or mismatched original operation", record.Kind)
+		}
 		if !strings.Contains(body, scope) || !strings.Contains(body, state) || strings.Contains(body, privateAlertFixture) ||
 			strings.Contains(body, "workspace-launch-") || strings.Contains(body, upstream.URL) {
 			t.Fatalf("unexpected alert detail for %s", state)
@@ -177,11 +191,11 @@ func TestOperationsAlerts(t *testing.T) {
 		isolationRequest(t, clients[id], first, "POST", open, nil, 202)
 		isolationRequest(t, clients[id], first, "GET", summary, nil, 200)
 	}
-	next("allocation_errors", true)
-	next("allocation_errors", true)
+	readback(next("allocation_errors", true), "operationId", "resolvedAt")
+	readback(next("allocation_errors", true), "operationId", "resolvedAt")
 
-	var space string
-	if err := db.QueryRow("SELECT workspace_id FROM default_workspace WHERE member_id = 'member'").Scan(&space); err != nil {
+	var space, original string
+	if err := db.QueryRow("SELECT workspace_id, operation_id FROM default_workspace WHERE member_id = 'member'").Scan(&space, &original); err != nil {
 		t.Fatal(err)
 	}
 	var grant struct{ EntryURL string }
@@ -235,7 +249,7 @@ func TestOperationsAlerts(t *testing.T) {
 	for range 4 {
 		streams = append(streams, request("/", "text/event-stream", cookies, 200))
 	}
-	readback(next("connection_capacity", false), space, "connection_capacity")
+	readback(next("connection_capacity", false), space, original)
 	for _, stream := range streams {
 		stream.Body.Close()
 	}

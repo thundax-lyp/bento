@@ -81,3 +81,7 @@ go -C apps/bento-server test ./internal/workspace ./internal/server -run '^Test(
 - TestDestructionRequestHTTP 在拒绝后、合法提交前分别推进退出停止和销毁工作器，停止、销毁准备与执行调用均为零。TestRetrievalAcceptanceHTTP 在缺原因和工单时核对卷验证计数未增加，并推进取回工作器，未调用读取或清理。配合前述查库结果，覆盖应用向测试 Provider 发出的调用。生产工单、外部交付、实际 CSI、容量及备份联验仍独立保留。
 
 workspace 54.914 秒、server 76.740 秒，七项及七个子项通过，无跳过。原件 `~/.local/state/bento-c/evidence/BEN-13-04/l4-5743b1f/final` SHA-256 为 `c91ff11db683f779c8964d3eca4aeb37fd9c66e61c29463b075b3e62df5e24a7`。剩余自建 schema 为零，已关闭转发、移除专用容器和空目录，原五容器仍在。
+
+## 应用功能正式验收通过
+
+MASTER 已独立核对 `2096465`、L4 最终原件和七项及七个子项的断言，确认 BEN-13-04 应用功能通过。前述未证明的执行归属与拒绝后副作用已在应用边界补证。自动结案依原已授权操作，在相应证据满足条件后执行。`system:confirmation-reconciler` 标识逻辑执行者，不代表人工接手人或某个实例。拒绝后查库并推进工作器，受测 Provider 调用为零。生产工单、实际外部交接、生产 CSI 回收、容量及备份联验仍按生产清单执行。
