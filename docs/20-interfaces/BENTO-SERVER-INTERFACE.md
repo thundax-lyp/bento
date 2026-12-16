@@ -70,7 +70,7 @@ Bento 校验会话与环境归属，通过环境域名代理原生 DSH Web 请�
 - 下载已有文件使用文件树右键菜单的 `/api/workspaceFiles/readBytes`。32 MiB 整读成功，多 1 字节时即使 HTTP 为 200，界面仍提示失败且没有下载文件。须核对业务结果与浏览器保存的字节。
 - 保存为 Workspace 文件需独立确认目标路径及写入结果。只收到附件时不得推断同名文件已被创建或覆盖。
 
-新镜像不注册旧版 `/api/bento/workspace-pdf` 及子路径，不修改原生整读上限。旧版专用的配额、覆盖确认和改删回执不能作为原生接口保证。迁移见[本地 Provider 操作说明](../../deploy/local-providers/RUNBOOK.md)。
+新镜像不注册旧版 `/api/bento/workspace-pdf` 及子路径，不修改原生整读上限。旧版专用的配额、覆盖确认和改删回执不能作为原生接口保证。迁移见[本地 Provider 操作说明](../../deploy/local-providers/DEPLOYMENT.md)。
 
 ## 运营操作
 

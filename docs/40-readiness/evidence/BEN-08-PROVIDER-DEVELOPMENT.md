@@ -2,7 +2,7 @@
 
 2026-12-12 在 Worker C 的独立 Bento checkout 执行。实现提交为 `fb3625d`，随后合入 `origin/main` 的候选为 `81bfd8b`。测试使用本地 Docker、隔离 PostgreSQL、Chromium、签名测试 OIDC 发行者和实际 DSH 0.2.2-rc.5。E2B 使用本机 Embed API 0.32.0 和 SDK 2.67.1。OpenShell 使用本机 Docker Gateway 和 CLI 0.1.6。
 
-部署与复跑见 [本地 Provider RUNBOOK](../../../deploy/local-providers/RUNBOOK.md)。最后一轮顺序运行 OpenShell 与 Embed，两个 `TestLocalProviderPortalReleaseReopen` 均通过。运行器给控制面和应用连接建立本任务专用的回环转发。凭据由本机开发环境注入。
+部署与复跑见 [本地 Provider 部署说明](../../../deploy/local-providers/DEPLOYMENT.md)。最后一轮顺序运行 OpenShell 与 Embed，两个 `TestLocalProviderPortalReleaseReopen` 均通过。运行器给控制面和应用连接建立本任务专用的回环转发。凭据由本机开发环境注入。
 
 ## BEN-08-01 分配、授权、释放及重开
 

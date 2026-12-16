@@ -239,7 +239,7 @@ Provider 将平台的环境操作和应用连接映射到各后端。[Bento Serv
 
 ### 本地 E2B Embed 与 OpenShell 的共同接入
 
-[Go Provider 桥接](../../apps/bento-server/internal/environment/local_bridge.go) 声明支持释放。门户按能力展示操作，服务端在调用后端前拒绝停止请求。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/RUNBOOK.md)。
+[Go Provider 桥接](../../apps/bento-server/internal/environment/local_bridge.go) 声明支持释放。门户按能力展示操作，服务端在调用后端前拒绝停止请求。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/DEPLOYMENT.md)。
 
 ### E2B Embed adapter
 
