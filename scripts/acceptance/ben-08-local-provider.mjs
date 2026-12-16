@@ -384,54 +384,63 @@ try {
                         receipt.value.file.bytes !== data.length
                     )
                         return { upload: upload.status };
-                    const rpcId = crypto.randomUUID();
                     const downloadStart = performance.now();
-                    const response = await fetch(
-                        "/api/workspaceFiles/readBytes",
-                        {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            signal: AbortSignal.timeout(120000),
-                            body: JSON.stringify({
-                                type: "client-request",
-                                rpcId,
-                                method: "workspaceFiles/readBytes",
-                                payload: {
-                                    args: {
-                                        workspaceFileScopeId: sessionId,
-                                        path,
-                                        options: {},
+                    const received = new Uint8Array(data.length);
+                    for (let offset = 0; offset < data.length;) {
+                        const rpcId = crypto.randomUUID();
+                        const response = await fetch(
+                            "/api/workspaceFiles/readBytes",
+                            {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                signal: AbortSignal.timeout(120000),
+                                body: JSON.stringify({
+                                    type: "client-request",
+                                    rpcId,
+                                    method: "workspaceFiles/readBytes",
+                                    payload: {
+                                        args: {
+                                            workspaceFileScopeId: sessionId,
+                                            path,
+                                            options: { range: { offset } },
+                                        },
                                     },
-                                },
-                            }),
-                        },
-                    );
-                    if (
-                        !response.ok ||
-                        !response.headers
-                            .get("content-type")
-                            ?.startsWith("multipart/form-data")
-                    )
-                        return { download: response.status, uploadMs };
-                    const parts = await response.formData();
-                    const envelope = JSON.parse(parts.get("metadata"));
-                    const attachment = envelope.attachments?.find(
-                        (item) =>
-                            item.codec === "bytes" && item.path?.[0] === "data",
-                    );
-                    const bytes = await parts
-                        .get(attachment.part)
-                        .arrayBuffer();
+                                }),
+                            },
+                        );
+                        if (
+                            !response.ok ||
+                            !response.headers
+                                .get("content-type")
+                                ?.startsWith("multipart/form-data")
+                        )
+                            return { download: response.status, uploadMs };
+                        const parts = await response.formData();
+                        const envelope = JSON.parse(parts.get("metadata"));
+                        const attachment = envelope.attachments?.find(
+                            (item) =>
+                                item.codec === "bytes" && item.path?.[0] === "data",
+                        );
+                        const bytes = await parts
+                            .get(attachment.part)
+                            .arrayBuffer();
+                        const read = envelope.result.value;
+                        const end = offset + bytes.byteLength;
+                        if (
+                            envelope.rpcId !== rpcId ||
+                            !envelope.result.ok ||
+                            read.offset !== offset ||
+                            read.absolutePath !== path ||
+                            !bytes.byteLength ||
+                            end > data.length ||
+                            read.eof !== (end === data.length)
+                        )
+                            return { verified: false, offset };
+                        received.set(new Uint8Array(bytes), offset);
+                        offset = end;
+                    }
                     const downloadMs = performance.now() - downloadStart;
-                    const read = envelope.result.value;
-                    const verified =
-                        envelope.rpcId === rpcId &&
-                        envelope.result.ok &&
-                        read.eof &&
-                        read.offset === 0 &&
-                        read.absolutePath === path &&
-                        bytes.byteLength === data.length &&
-                        (await digest(bytes)) === sha256;
+                    const verified = (await digest(received)) === sha256;
                     return { uploadMs, downloadMs, sha256, verified };
                 },
                 { name, size, sessionId },

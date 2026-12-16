@@ -37,3 +37,9 @@ Gateway 0.1.6。原附件流写入在同步主目录祖先时打开根目录遭 
 CPU 采样定位到 JSONL 会话锁 acquire → tryLockExclusive → loadBinding → process.report.getReport()。首次加载原生锁模块判断 libc 时同步采集网络信息，解析无响应可阻塞整个 DSH 进程，超过 L2 健康检查预算。实际启动脚本另测 glibc 字段存在、首次加锁成功、竞争返回 EAGAIN、释放后可重获。对照支持该阻塞机制，原 502 缺少同请求关联，仍需以新脚本在 L2 复跑。历史短 DNS 实验不能代表当前脚本。
 
 脱敏对照记录位于 L2 复验目录 `20261216-1350/diagnostics/comparison.log`，SHA-256 为 `127be03dd8174d80c296fe59984d1b9b48f986f2eccb082908e7249c36fdc0b6`。
+
+## 2026-12-16 附件分段读取预验证
+
+本机 Chromium 直连临时 DSH，派生镜像 ID 为 `sha256:d246ffbf09d577e71c7d8360270faf4211c5b3edfcf8009b070402db6ee8b9f6`，设置与 Provider 一致的 `DSH_HOME=/workspace/.dsh`。直接执行浏览器脚本中的传输段。100 MiB 上传成功后整文件读取返回 `workspace-file/too-large`，超过 DSH 32 MiB 整读上限。改用 readBytes 的 range.offset 和默认 2 MiB 窗口，1、10、100 MiB 三档原生上传和分段读回的整文件 SHA-256 均匹配。100 MiB 上传约 1032 毫秒，读回约 6076 毫秒。未经过 Provider 网关，未测大文件释放重开，不计作 P05 通过。
+
+L2 复验目录 `20261216-1350/diagnostics/tx.log`，SHA-256 为 `2387ad0ecc4658522ac31d182ab0332569e55ee076ff03d6e64972e288d9089d`。

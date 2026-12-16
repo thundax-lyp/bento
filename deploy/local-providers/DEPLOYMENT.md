@@ -86,7 +86,7 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 
 ### 传输与解析器配置
 
-设置 `BENTO_TEST_TRANSFER=1` 后，在重开并核对原附件之后，分别上传 1、10、100 MiB 原生附件并读回校验。仅用于一次性测试环境，保留附件直至清理；这不覆盖大文件归档恢复，也不改变服务端上限。
+设置 `BENTO_TEST_TRANSFER=1` 后，在重开并核对原附件之后，分别上传 1、10、100 MiB 原生附件，按 DSH 默认窗口分段读回，校验偏移、文件结束标记和整文件 SHA-256。仅用于一次性测试环境，保留附件直至清理；这不覆盖大文件归档恢复，也不改变服务端上限。
 
 连接限额专项同时设置 `BENTO_TEST_PROVIDER_REVOKE=1` 和 `BENTO_TEST_PROVIDER_QUOTA=1`。同一成员分别登录两个代理，在原生连接基础上继续建立 WebSocket 直到受限，使用声明事件流的请求核对 429 与 `member_connection_limit`。退出前核对数据库中该成员有 6 个名额且属于两个代理，再验证两条活动连接断开与拒绝重连。该专项目标不包含 20 个并发环境的吞吐。
 
