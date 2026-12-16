@@ -11,7 +11,7 @@ C 线在干净提交 `ef664e1656cbe2731028e549d2271370e7dabfdb` 用 Go 1.25.3 �
 - **原生卷与 Provider**（`TestKubernetesDestroyWithLocalCSI`，58.21 秒）。独立验证 CSI 回执重投的容量键稳定、同名替换卷仍绑定、第二账号文件不变。HTTPS 原生采样中，原 PVC/PV UID 为 `d1eb817d-1828-42ae-92f1-1113ac6a33de` / `3f9592c7-a4c0-4ab7-a5db-1e497f9ef8ec`，替换后为 `95fab560-a253-49a3-b5cd-8148af5d05dd` / `4d8dbde3-6dc3-4d59-83ce-56b26c88f734`。
 - **独立备份状态**（`TestDestructionRequestHTTP`，5.19 秒）。错 CSI 事件保持待确认，匹配后停止重试。HTTPS 联验结束时备份仍待确认。数据库回归用合成投影核对保留期限和到期处置时间的独立记录与查询，未验证真实介质处置。BEN-10-05 与 K8S-P08 结论不变。
 
-脱敏原件位于 server-007 的 `~/bento-dev/bento-l4/dev-ef664e1/e2e/evidence/BEN-10-04/20261216T132425/`。`SHA256SUMS` 的 SHA-256 为 `9360c65652a5f1cd8bec1a2316b29b7b73b153ad4c98171392d6f7fbcb860fd9`。运行 `sha256sum -c SHA256SUMS` 核对 `https`、`provider`、`db`、`audit`、`native`、`run.md`、`cleanup` 七份文件均通过。临时资源已释放。
+脱敏原件位于 `<证据根目录>/BEN-10-04/20261216T132425/`。`SHA256SUMS` 的 SHA-256 为 `9360c65652a5f1cd8bec1a2316b29b7b73b153ad4c98171392d6f7fbcb860fd9`。运行 `sha256sum -c SHA256SUMS` 核对 `https`、`provider`、`db`、`audit`、`native`、`run.md`、`cleanup` 七份文件均通过。临时资源已释放。
 
 ## 隔离环境与复跑
 
