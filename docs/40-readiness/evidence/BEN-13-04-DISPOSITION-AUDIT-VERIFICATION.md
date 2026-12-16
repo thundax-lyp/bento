@@ -62,3 +62,13 @@ go -C apps/bento-server test ./internal/workspace ./internal/server -run '^Test(
 私有目录 `~/.local/state/bento-c/evidence/BEN-13-04/c-da707a5-01/` 保留首轮 test 和最终 final，后者 SHA-256 为 `11c10f785c32de7a54b8d2799da1eaaefdd5611492caa5268521c172636b9667`。本机数据库已停止，临时簇移入废纸篓，未修改 L4。
 
 同步到 `12597fc` 后复跑同一命令。门户增加不支持挂起时的重连提示，七项及七个子项仍全部通过，无跳过。原件 latest 的 SHA-256 为 `d9d62ef712ab9b7ea530454e979dca6601427e5592a0b7d1af197feca5fe5773`。该轮独占簇也已停止并移入废纸篓。
+
+## 2026-12-16 L4 独立数据库复验
+
+已解除上轮 SSH 阻塞。派单核准 server-007 L4 合成数据和本机浏览器。常驻目录 dev-ef664e1 的 server 与运行进程文件 SHA-256 均为 `27e7886f7ce75d8728362a9d85412d1ebb014dc932ddfc07435292f08c2758c9`，未从二进制独立确认 Git SHA。门户 HTTPS 返回 303，Keycloak 26.8.2 的 dev 配置含一个用户和一个客户端，PostgreSQL 17.11 接受连接，K3s v1.34.1+k3s1 中控制器和一个 DSH Pod 运行，已有一个 PVC。未使用常驻身份和数据。未见上轮专用容器或网络在运行。
+
+本轮以 `cec43b9` 本机 Go 测试进程提供 HTTPS、测试 OIDC 和 Provider 夹具，沿用上节 Chromium 和命令。L4 使用独立 postgres:17（17.11，镜像 ID `sha256:82903352d6faf8f8a318bc4353d1cb1db67d4a5ff968d2799b2718e2cb00afa2`），禁用网络和 TCP，数据目录为 512 MiB tmpfs。经 SSH 将独占 Unix socket 转发至本机私有目录，两项数据库变量指向 `postgresql://postgres@/postgres?host=$r&port=5432`（将 $r 展开为本机 socket 目录）。实际运行 workspace 40.771 秒、server 60.280 秒，上表四类断言均复现，七项及七个子项通过，无跳过。未覆盖常驻门户登录和生产 Provider。复核主干 `0a204ed` 相对 `12597fc` 仅增加 BEN-13-02 告警变更及相关测试、证据，不沿用其投递结果。
+
+服务启动时由 server.go 启动 RunConfirmationCases。confirmation_cases.go 仅在原操作不再待确认时写入结案证据、残留、后续动作和时间。TestPendingConfirmationCases 验证缺证据保持保护，恢复后按原操作结案。该路径没有人工结案请求，不能把工单接手人记作执行人。可从实现定位自动执行组件，记录本身未单列执行身份。仍待复核此项及拒绝后外部副作用覆盖范围，保留受阻。
+
+原件 `~/.local/state/bento-c/evidence/BEN-13-04/l4-cec43b9/test` SHA-256 为 `566084f1bdf775420730dbdba42f22f969c81f1a43de3a450cf21ad035926b76`。测试后非系统且非 public 的 schema 为零，已关闭转发，停止并自动移除专用容器，删除空挂载目录。L4 仍为原五容器，门户复查 303。
