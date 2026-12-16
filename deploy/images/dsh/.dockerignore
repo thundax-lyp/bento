@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!workspace.patch.yml
+!start.mjs
+!capacity.mjs

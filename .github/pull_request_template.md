@@ -14,9 +14,9 @@
 
 <!-- 列出未执行的验证、未覆盖的场景或 Draft 尚未完成的事项。 -->
 
-## Documentation And RUNBOOK
+## Documentation And Verification
 
-<!-- 链接已同步的文档。涉及 RUNBOOK 时，按现有规则填写收口状态和证据位置。不适用时填 N/A 并说明原因。 -->
+<!-- 链接已同步的文档。涉及验收时，填写验收结果和证据位置。不适用时填 N/A 并说明原因。 -->
 
 ## Risks
 

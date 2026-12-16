@@ -1,10 +1,10 @@
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { readPdf } from "./ben-a02-lifecycle.mjs";
+import { readWorkspaceFile, uploadWorkspaceAttachment } from "./native-workspace-files.mjs";
 
 const [module, portal, listener, issuer] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(module).href);
@@ -184,24 +184,6 @@ try {
     await openWorkspace();
     const before = await summary();
     const origin = before.appUrl;
-    async function verifyPdfLimits() {
-        const response = await get(
-            alice,
-            origin + "/api/bento/workspace-pdf/limits",
-        );
-        assert.equal(response.status, 200);
-        const limits = JSON.parse(response.body);
-        assert.equal(
-            limits.maxBytes,
-            Number(process.env.BENTO_PDF_MAX_BYTES || 262144),
-        );
-        assert.equal(
-            limits.workspaceQuotaBytes,
-            Number(process.env.BENTO_PDF_WORKSPACE_QUOTA_BYTES || 1048576),
-        );
-    }
-    await verifyPdfLimits();
-
     stage = "DSH data and Workspace file";
     const sessionId = "session-" + randomUUID();
     const session = await rpc("session/create", {
@@ -213,178 +195,9 @@ try {
         (await rpc("session/rename", { request: { sessionId, title } })).title,
         title,
     );
-    const file = Buffer.from("%PDF-1.4\n% Bento local acceptance\n%%EOF\n");
-    const name = "ben08-" + randomUUID() + ".pdf";
-    const source = {
-        name,
-        path: "/workspace/" + name,
-        bytes: file.length,
-        sha256: createHash("sha256").update(file).digest("hex"),
-    };
-    const upload = (source) =>
-        alice.evaluate(
-            async ({ source, bytes }) => {
-                const query = new URLSearchParams({
-                    name: source.name,
-                    sha256: source.sha256,
-                });
-                const response = await fetch(
-                    "/api/bento/workspace-pdf?" + query,
-                    {
-                        method: "POST",
-                        headers: { "Content-Type": "application/pdf" },
-                        body: new Uint8Array(bytes),
-                    },
-                );
-                return { status: response.status, body: await response.json() };
-            },
-            { source, bytes: [...file] },
-        );
-    const saved = await upload(source);
-    assert.equal(saved.status, 201);
-    assert.equal(saved.body.path, source.path);
-    assert.equal(saved.body.sha256, source.sha256);
-    await readPdf(alice, origin, source, 15_000, assert.ok);
+    const source = await uploadWorkspaceAttachment(alice, origin, sessionId);
+    await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
 
-    stage = "PDF rename and delete";
-    const copy = "copy-" + name;
-    const moved = "moved-" + name;
-    assert.equal((await upload({ ...source, name: copy })).status, 201);
-    const mutate = (name, to, version) =>
-        alice.evaluate(
-            async ({ name, to, version }) => {
-                const query = new URLSearchParams({
-                    path: "/workspace/" + name,
-                });
-                if (to) query.set("to", to);
-                if (version) query.set("version", version);
-                const response = await fetch(
-                    "/api/bento/workspace-pdf/mutation?" + query,
-                    { method: version ? "POST" : "GET" },
-                );
-                return { status: response.status, body: await response.json() };
-            },
-            { name, to, version },
-        );
-    const initial = await mutate(copy, moved);
-    assert.equal(initial.status, 200);
-    assert.equal(initial.body.source.sha256, source.sha256);
-    assert.equal(initial.body.destination, null);
-    const renamed = await mutate(copy, moved, initial.body.source.version);
-    assert.equal(renamed.body.outcome, "renamed");
-    const current = await mutate(moved);
-    assert.equal(current.body.source.sha256, source.sha256);
-    const deleted = await mutate(moved, null, current.body.source.version);
-    assert.equal(deleted.body.outcome, "deleted");
-    assert.equal((await mutate(copy)).body.source, null);
-    assert.equal((await mutate(moved)).body.source, null);
-
-    if (process.env.BENTO_TEST_TRANSFER === "1") {
-        for (const size of [1, 10, 100]) {
-            stage = "transfer " + size + " MiB";
-            const name = "transfer-" + randomUUID() + ".pdf";
-            const result = await alice.evaluate(
-                async ({ name, size, sessionId }) => {
-                    const data = new Uint8Array(size * 1024 * 1024);
-                    for (let i = 0; i < data.length; i += 65536)
-                        crypto.getRandomValues(data.subarray(i, i + 65536));
-                    data.set(new TextEncoder().encode("%PDF-1.4\n"));
-                    data.set(
-                        new TextEncoder().encode("%%EOF\n"),
-                        data.length - 6,
-                    );
-                    async function digest(bytes) {
-                        return Array.from(
-                            new Uint8Array(
-                                await crypto.subtle.digest("SHA-256", bytes),
-                            ),
-                            (n) => n.toString(16).padStart(2, "0"),
-                        ).join("");
-                    }
-                    const sha256 = await digest(data);
-                    const path = "/workspace/" + name;
-                    const start = performance.now();
-                    const upload = await fetch(
-                        "/api/bento/workspace-pdf?" +
-                            new URLSearchParams({ name, sha256 }),
-                        {
-                            method: "POST",
-                            headers: { "Content-Type": "application/pdf" },
-                            body: new Blob([data], { type: "application/pdf" }),
-                            signal: AbortSignal.timeout(120000),
-                        },
-                    );
-                    const receipt = await upload.json();
-                    const uploadMs = performance.now() - start;
-                    if (
-                        upload.status !== 201 ||
-                        receipt.sha256 !== sha256 ||
-                        receipt.path !== path
-                    )
-                        return { upload: upload.status };
-                    const rpcId = crypto.randomUUID();
-                    const downloadStart = performance.now();
-                    const response = await fetch(
-                        "/api/workspaceFiles/readBytes",
-                        {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            signal: AbortSignal.timeout(120000),
-                            body: JSON.stringify({
-                                type: "client-request",
-                                rpcId,
-                                method: "workspaceFiles/readBytes",
-                                payload: {
-                                    args: {
-                                        workspaceFileScopeId: sessionId,
-                                        path,
-                                        options: {},
-                                    },
-                                },
-                            }),
-                        },
-                    );
-                    if (
-                        !response.ok ||
-                        !response.headers
-                            .get("content-type")
-                            ?.startsWith("multipart/form-data")
-                    )
-                        return { download: response.status, uploadMs };
-                    const parts = await response.formData();
-                    const envelope = JSON.parse(parts.get("metadata"));
-                    const attachment = envelope.attachments?.find(
-                        (item) =>
-                            item.codec === "bytes" && item.path?.[0] === "data",
-                    );
-                    const bytes = await parts
-                        .get(attachment.part)
-                        .arrayBuffer();
-                    const downloadMs = performance.now() - downloadStart;
-                    const read = envelope.result.value;
-                    const verified =
-                        envelope.rpcId === rpcId &&
-                        envelope.result.ok &&
-                        read.eof &&
-                        read.offset === 0 &&
-                        read.absolutePath === path &&
-                        bytes.byteLength === data.length &&
-                        (await digest(bytes)) === sha256;
-                    return { uploadMs, downloadMs, sha256, verified };
-                },
-                { name, size, sessionId },
-            );
-            console.log(JSON.stringify({ sizeMiB: size, ...result }));
-            assert.equal(result.verified, true);
-            const current = await mutate(name);
-            assert.equal(current.body.source.sha256, result.sha256);
-            assert.equal(
-                (await mutate(name, null, current.body.source.version)).body
-                    .outcome,
-                "deleted",
-            );
-        }
-    }
     // The operator drives the two real cutovers outside the browser.
     // A signal alone is insufficient: reauthorize and read both objects.
     const checkpoints = process.env.BENTO_TEST_PROVIDER_CUTOVERS;
@@ -412,7 +225,7 @@ try {
             request: { sessionId },
         });
         assert.equal(result.values.title, title);
-        await readPdf(alice, origin, source, 15000, assert.ok);
+        await readWorkspaceFile(alice, origin, source, 15000, assert.ok);
         console.log(
             JSON.stringify({
                 target,
@@ -521,7 +334,6 @@ try {
     const after = await summary();
     assert.equal(after.workspaceId, before.workspaceId);
     assert.equal(after.appUrl, origin);
-    await verifyPdfLimits();
     const sessions = await rpc("session/list", { _request: {} });
     assert.ok(
         sessions.items.some((item) => item.sessionId === sessionId),
@@ -531,7 +343,103 @@ try {
         request: { sessionId },
     });
     assert.equal(original.values.title, title);
-    await readPdf(alice, origin, source, 15_000, assert.ok);
+    await readWorkspaceFile(alice, origin, source, 15_000, assert.ok);
+    if (process.env.BENTO_TEST_TRANSFER === "1") {
+        for (const size of [1, 10, 100]) {
+            stage = "transfer " + size + " MiB";
+            const name = "transfer-" + randomUUID() + ".bin";
+            const result = await alice.evaluate(
+                async ({ name, size, sessionId }) => {
+                    const data = new Uint8Array(size * 1024 * 1024);
+                    for (let i = 0; i < data.length; i += 65536)
+                        crypto.getRandomValues(data.subarray(i, i + 65536));
+                    async function digest(bytes) {
+                        return Array.from(
+                            new Uint8Array(
+                                await crypto.subtle.digest("SHA-256", bytes),
+                            ),
+                            (n) => n.toString(16).padStart(2, "0"),
+                        ).join("");
+                    }
+                    const sha256 = await digest(data);
+                    const path = "/workspace/.dsh/attachments/v1/files/" + sha256.slice(0, 2) + "/" + sha256 + "/" + name;
+                    const start = performance.now();
+                    const upload = await fetch(
+                        "/api/session/uploadFileBinary?" +
+                            new URLSearchParams({ sessionId, name }),
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/octet-stream" },
+                            body: new Blob([data], { type: "application/octet-stream" }),
+                            signal: AbortSignal.timeout(120000),
+                        },
+                    );
+                    const receipt = await upload.json();
+                    const uploadMs = performance.now() - start;
+                    if (
+                        upload.status !== 200 ||
+                        !receipt.ok || !receipt.value?.receiptId ||
+                        receipt.value.file?.attachmentId !== "sha256:" + sha256 ||
+                        receipt.value.file.name !== name ||
+                        receipt.value.file.bytes !== data.length
+                    )
+                        return { upload: upload.status };
+                    const rpcId = crypto.randomUUID();
+                    const downloadStart = performance.now();
+                    const response = await fetch(
+                        "/api/workspaceFiles/readBytes",
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            signal: AbortSignal.timeout(120000),
+                            body: JSON.stringify({
+                                type: "client-request",
+                                rpcId,
+                                method: "workspaceFiles/readBytes",
+                                payload: {
+                                    args: {
+                                        workspaceFileScopeId: sessionId,
+                                        path,
+                                        options: {},
+                                    },
+                                },
+                            }),
+                        },
+                    );
+                    if (
+                        !response.ok ||
+                        !response.headers
+                            .get("content-type")
+                            ?.startsWith("multipart/form-data")
+                    )
+                        return { download: response.status, uploadMs };
+                    const parts = await response.formData();
+                    const envelope = JSON.parse(parts.get("metadata"));
+                    const attachment = envelope.attachments?.find(
+                        (item) =>
+                            item.codec === "bytes" && item.path?.[0] === "data",
+                    );
+                    const bytes = await parts
+                        .get(attachment.part)
+                        .arrayBuffer();
+                    const downloadMs = performance.now() - downloadStart;
+                    const read = envelope.result.value;
+                    const verified =
+                        envelope.rpcId === rpcId &&
+                        envelope.result.ok &&
+                        read.eof &&
+                        read.offset === 0 &&
+                        read.absolutePath === path &&
+                        bytes.byteLength === data.length &&
+                        (await digest(bytes)) === sha256;
+                    return { uploadMs, downloadMs, sha256, verified };
+                },
+                { name, size, sessionId },
+            );
+            console.log(JSON.stringify({ sizeMiB: size, ...result }));
+            assert.equal(result.verified, true);
+        }
+    }
     let connectionFaultVerified = false;
     if (faultURL) {
         const evidence = await (await fault("evidence")).json();
@@ -660,7 +568,6 @@ try {
     }
     console.log(
         JSON.stringify({
-            pdfMutation: [renamed.body.outcome, deleted.body.outcome],
             revocation,
             connectionFaultVerified,
             lostReleaseConfirmation: true,

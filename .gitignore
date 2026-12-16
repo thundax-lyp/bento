@@ -16,3 +16,7 @@ node_modules/
 # IDE 与系统文件
 .idea/
 .DS_Store
+
+# 本地临时执行手册
+RUNBOOK.md
+RUNBOOK-*.md

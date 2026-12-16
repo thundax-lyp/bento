@@ -60,8 +60,25 @@ Bento 使用受限服务身份调用 Kubernetes API 管理 SandboxClaim，通过
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | 沙盒和调度     | 按 20 个运行或启动中的环境、其中 5 个并发打开定容。用实际 DSH 模板的 CPU、内存、临时空间与存储挂载需求计算节点容量，扣除系统和控制器占用。任一沙盒节点失效后的剩余节点应能承载目标负载及恢复所需的调度和挂载。                            | DSH 单实例峰值、卷挂载上限、节点失效后的可调度容量，以及镜像拉取、排队和挂载是否能支撑首次打开与重开的 90 秒 P95。 |
 | 平台和入口     | 按 60 条应用长连接，以及 4 个上传和 4 个下载同时运行定容。入口和 Bento 跨节点部署，按单副本或节点故障后的剩余容量校核连接、代理 CPU、缓冲、内存与文件描述符。限制单成员的连接和传输，避免文件流量占满登录、操作受理和状态查询使用的资源。 | 流式传输和缓冲开销、正常峰值及单用户超限时的 3 秒登录与已就绪环境打开、1 秒操作受理与查询目标。                    |
-| 传输路径       | 每方向 730 MiB/小时用于持续负载；峰值按并发和文件时限单独检查。若同一方向 4 条流同时传 100 MiB，并各在 60 秒内完成，该方向需约 6.7 MiB/s 的有效文件吞吐，另计协议开销和 DSH 应用流量。浏览器入口、Bento、私网入口和存储逐段校核。         | 逐档端到端延迟和校验值，以及双向高峰时网络、代理或存储先达到的限制。                                               |
+| 传输路径       | 按各方向核准尺寸及样本数计算每小时字节量，按四路并发和时限检查峰值。                                                                                                                                                                      | 分段记录代理、网络与存储的延迟及吞吐。                                                                             |
 | 控制面与状态库 | 在事务提交后返回生命周期受理结果，排队、PVC 操作和沙盒就绪异步推进。按混合负载分别观测请求、队列和后端操作耗时。持续保留原操作和分配键，避免告警、重试或恢复放大后端调用。                                                                | 状态库负载、Kubernetes API 限流与队列积压，以及停止和释放所需观测能否在 60 秒 P95 内完成。                         |
+
+#### DSH 与 Pi 补充说明
+
+**长会话和大文件传输都可能推高内存，但需要分开测量。** Bento 的[双成员复验](../40-readiness/evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md#共享入口内存实测)使用 DSH 0.2.2-rc.5。两个 Session 创建后才开始采样，首次并发整读 32 MiB 文件时，两个 DSH 主进程 RSS 分别从 412.9、475.7 MiB 升至 654.1、681.4 MiB，Gateway 测试进程从 20.4 变为 20.2 MiB。关页 20 秒后，三进程合计仍比基线高 250.4 MiB。该轮无法量出创建 Session 的成本，也不能仅凭 RSS 判定泄漏。
+
+**DSH 会话历史。** 上游使用 Discussions 接收缺陷报告。[#14594](https://github.com/deepseek-ai/deepseek-harness/discussions/14594) 报告同版 Web 宿主恢复多个大日志后耗尽 V8 堆，[#12706](https://github.com/deepseek-ai/deepseek-harness/discussions/12706) 报告连续创建会话后内存未回落。核对固定版本，恢复时[事件进入会话日志](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L675-L700)，会话还会[缓存派生消息](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L1054-L1077)。[注册表在 detach 时移除会话](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/session/src/index.ts#L1328-L1356)。关页、一次对话结束和服务端卸载会话是不同事件。现有证据支持大历史占用内存的风险，尚未证明所有已完成会话都无法回收。
+
+**普通附件上传。** [#10857](https://github.com/deepseek-ai/deepseek-harness/discussions/10857) 涉及第三方上传插件将整文件转为 Base64 后引起浏览器卡死。当前 [session/uploadFileBinary](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts#L124-L139) 将流交给附件服务，[逐块写盘并计算摘要](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/attachment/attachment-local/src/store.ts#L324-L334)，会话暂存[附件引用与回执](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/file-upload/src/index.ts#L255-L270)。五轮正常上传阶段三进程合计最高 1333.3 MiB，包含前序下载后仍驻留的内存。该值不能算作一次上传的分配量，浏览器内存也未计入。
+
+**文件下载。** [#15223](https://github.com/deepseek-ai/deepseek-harness/discussions/15223) 报告 Web 下载整文件缓冲。当前 [workspaceFiles/readBytes](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/api/workspace-files/src/index.ts#L277-L294) 支持范围读取，复验请求未指定范围，走整读分支。[本地文件系统](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/fs/fs-local/src/fsio.ts#L416-L446) 用 Buffer.concat 拼接分块，[HTTP 响应](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/connection/src/rpc-host.ts#L382-L391) 再构造 Uint8Array 和 Blob。多个完整缓冲区可能同时存在。[旧镜像探针](../40-readiness/evidence/BEN-08-01-E2B-DSH-MEMORY-VERIFICATION.md#探针定位与验收策略)也观察到逐份增加，但旧版上传扩展和放宽的整读上限不适用于当前容量估算。提高下载上限前应先验证分段读取或流式响应的峰值。
+
+**Pi 的适用范围。** 本轮依赖锁包含 pi-ai 1.10.0，未安装 pi-coding-agent。DSH 的 [Pi 适配器](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/llm/llm-pi-ai/src/adapter.ts#L475-L481) 调用模型流接口。文件复验没有发起模型请求。
+
+- [Pi #10642](https://github.com/earendil-works/pi/issues/10642) 报告嵌入式长会话在压缩后仍保留历史。报告版本 1.1.0 的 SessionManager [恢复时收集日志条目](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L627-L672)，[压缩时追加摘要](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L1261-L1287)，[追加操作保留已有条目](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/src/core/session-manager.ts#L1191-L1198)。这解释了模型上下文缩短后历史仍可能驻留，不能用来解释 Bento 本轮 RSS。
+- [Pi #9265](https://github.com/earendil-works/pi/issues/9265) 报告流式工具参数反复全量解析。核对本轮版本，[OpenAI 兼容接口](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/openai-completions.ts#L580-L590) 已将增量交给[流式解析器](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/utils/streaming-json.ts#L452-L489)。解析期间仍累积原始参数文本，结束时执行完整解析。大参数需单独测量。
+
+复验时先测空宿主，再分别测空会话反复创建与卸载、长历史恢复、只上传、只下载。记录活动会话数、历史字节数、各进程 RSS、Node 堆和外部缓冲区、浏览器内存以及空闲后的变化。结合堆快照核对仍在引用历史或文件数据的对象，再判断是否存在持续泄漏。
 
 #### 跨集群访问
 
@@ -72,6 +89,7 @@ Bento 使用受限服务身份调用 Kubernetes API 管理 SandboxClaim，通过
 #### Workspace 存储与恢复
 
 - **容量与保护范围。** PVC 按 Workspace 生命周期保留。容量按已初始化的 Workspace、退出保留卷及未确认回收卷计，运行环境数只用于估算并发挂载和 I/O。若 100 名成员各使用 10 GiB 文件配额，已有约 1,000 GiB 的逻辑文件额度。还需核算 DSH 持久数据、暂存、高可用副本、备份和回收余量。文件配额与底层卷容量分别核算。待验证 StorageClass、绑定方式、复制故障域、容量与吞吐限制。
+- **附件容量错误。** [DSH 宿主插件](../../deploy/images/dsh/capacity.mjs) 包装原生附件流写入，只对存储明确报告的 ENOSPC 或 EDQUOT 返回可辨认的容量错误。失败后限时、限量读取剩余请求体，减少未读完时连接重置造成的错误丢失。存储层执行硬上限，Gateway 透传，原生 DSH 继续负责文件和回执。升级 DSH 时按[容量与传输验证](../40-readiness/evidence/BEN-05-05-NATIVE-DSH-FILES-VERIFICATION.md)复核服务接口与返回格式。
 - **在线单故障。** 状态记录和已确认落盘文件须在承诺的单故障范围内可从健康节点取得。按事务持久化和文件落盘成功两个边界分别验收 RPO 0。恢复顺序为核对原操作和卷身份、确认旧写入端已停止或隔离、挂载原卷并验证 DSH Web 就绪及原路径文件，再开放路由。以 PVC 绑定成功、释放回执或路由关闭单独判定旧写入权回收均不足，证据要求见 [Server 写入权回收判定](BENTO-SERVER-DESIGN.md#写入权回收判定)。
 - **恢复目标与证据。** 新请求入口恢复 60 秒和受影响 Workspace 恢复 10 分钟分别计时。记录故障发生、健康入口恢复、旧写入权回收、原卷重挂和浏览器读回的时刻。按核准负载分别验证入口、Bento 副本、状态数据库、DNS、OIDC、Kubernetes API、私有 Web 路径、沙盒节点和存储节点。待验证故障域、实际持久化边界、写入权隔离信号和各阶段耗时。
 - **备份恢复。** 平台状态与 Workspace 和 DSH 持久数据须能按对应恢复点还原。备份与恢复所需的可信撤权和销毁记录应能独立于待还原快照核对。按 [备份与恢复开放条件](#备份与恢复开放条件) 在隔离环境恢复并复核后开放，单独验收 4 小时 RTO 和 24 小时 RPO。待验证备份位置和故障域、快照一致性、恢复数据规模、可信记录的完整性与实测恢复时间。
@@ -83,7 +101,7 @@ Bento 使用受限服务身份调用 Kubernetes API 管理 SandboxClaim，通过
 | 容量与过载         | 节点和副本规格、跨节点布置及故障余量。环境、连接、在途传输的计量点和超限行为。仍占资源或状态未知的环境继续占用相应额度，确认释放后返还。区分产品允许规模、测试配置及基础设施容量。          | 峰值混合负载、并发打开、单用户超限隔离和单节点失效后剩余容量。                       |
 | 跨集群访问和身份   | Kubernetes API 与私有 Web 的网络接法、故障域、服务身份和权限、DNS/TLS、OIDC 以及长连接与传输适用的代理配置。定义会话撤权的通知和授权复核周期，通知丢失时仍需满足关闭时限。                  | 独立及共同故障点、已就绪访问、登录、重连、撤权和大文件代理。                         |
 | 状态库、存储与恢复 | 状态库提交与切换方案、CSI 和 StorageClass、绑定及回收策略、旧写入端隔离信号、文件成功回执边界。明确备份故障域、平台与文件恢复点如何对应，以及独立撤权和销毁记录的来源、覆盖范围和恢复顺序。 | 单故障已确认数据 RPO 0、原卷重挂、删除和容量回收，以及旧备份恢复后的授权与数据安全。 |
-| DSH 版本和文件能力 | 固定 DSH 版本，确认由原生功能或扩展负责定位、下载、改名和删除。确定写入与改名删除冲突、临时文件清理、配额计量及失败反馈的契约。                                                             | 浏览器文件操作、并发竞争、各文件档位及失败清理。                                     |
+| DSH 版本和文件能力 | 固定版本，核对原生操作与代理一致性。                                                                                                                                                        | 跨成员隔离、容量和实际使用量。                                                       |
 | 运营和版本变更     | 明确告警接收人、处置和审计责任，落实取回及销毁授权。定义滚动升级期间的状态库版本兼容、未决操作接手、连接排空和失败回退或前滚条件。                                                          | 权限与审计、长期待确认告警、后端维护、滚动升级和中断演练。                           |
 
 待验证的机制如果无法在候选部署兑现承诺，应回到对应决策重新选型，或提交需求评审调整承诺。验收仍按核准版本记录，不能使用试验性降级结果代替通过证据。
@@ -100,7 +118,7 @@ Bento 使用受限服务身份调用 Kubernetes API 管理 SandboxClaim，通过
 | 跨集群连接         | 同一区域内使用私网。管理侧访问沙盒集群私有 Kubernetes API，应用侧经独立私有入口访问已绑定的 DSH Web。平台入口使用 TLS，域名按门户和环境子域名分隔。采用组织现有 OIDC，准入前确认服务实例故障承诺。撤权使用事件通知并建议最长每 10 秒复核一次，给 30 秒关闭时限留出传播余量。                                                   | 私网具体接法、故障域是否实际独立、端到端 TLS、连接中断与认证行为，通知丢失后的最坏关闭时间。                                               |
 | PVC 与文件存储     | 选择可跨存储节点复制、可核实旧写入端隔离和后端删除的 CSI 存储。建议选独立于沙盒的 PVC、支持先绑定的 StorageClass，底层卷保留至授权处置。用单写访问能力和环境写入权记录共同约束重挂。持久化确认以文件按约定落盘后的成功回执为准。100 名成员的 1,000 GiB 文件额度之外另计 DSH 数据、暂存、副本和备份。                           | CSI 和 StorageClass 实际选择、复制确认语义、卷身份和写端隔离信号、文件回执的持久化时点、底层容量回收。                                     |
 | 备份与恢复记录     | 将状态和卷的配对恢复点保留在独立于在线存储故障域的备份位置。保留可验证的恢复清单，关联平台恢复点、Workspace 与卷身份。已提交的撤权和销毁事件经可靠交接保存在可独立读取的审计记录中。恢复时须能验证覆盖到恢复开放前，发现交接缺口则保持受影响 Workspace 锁定。                                                                  | 备份介质、访问权限、跨恢复点的一致性与事件覆盖证明。在核准的数据规模下验证恢复时限。                                                       |
-| DSH 与文件能力     | 选定一个固定 DSH 发布版本和镜像摘要。优先以原生功能验证文件能力和容量口径，缺项由沙盒内扩展补足。文件竞争、路径和配额由沙盒内组件处理，Gateway 负责会话授权及连接和传输资源保护。                                                                                                                                              | 版本选择、文件接口、容量计量、下载和变更竞争、浏览器兼容性。                                                                               |
+| DSH 与文件能力     | DSH 负责文件操作和冲突语义，Gateway 负责授权与传输，存储层执行 Workspace 总容量。                                                                                                                                                                                                                                              | 固定版本、原生边界、代理行为与卷计量。                                                                                                     |
 | 版本变更与日常运营 | 逐副本滚动升级并先停接新连接、再排空已有连接。相邻版本需能读取同一操作和绑定记录。先引入兼容字段，待不再运行旧副本后再清理旧结构。升级失败优先回退已验证的应用版本，数据已经跨越兼容边界时按经演练的恢复或前滚路径处置。生产双人销毁按提案记录两名独立授权人，同一人不能同时完成范围确认与执行；执行时仍须复核确认及实际绑定。 | 有活跃连接和未决操作时的升级、回退和接手，值班告警与工单、审计和用户结果的关联。                                                           |
 
 ### E2B 沙盒部署
@@ -202,8 +220,8 @@ flowchart LR
 | 职责             | 目录                          | 语言与交付                                                                                                                       |
 | ---------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | Bento 平台服务   | `apps/bento-server/`          | Go。一个服务入口，包含门户、OIDC、Gateway、Workspace、生命周期对账和 Provider adapter。三个 adapter 先作为同一 Go 工程的内部包。 |
-| DSH 沙盒镜像打包 | `deploy/images/dsh/`          | 固定上游 DSH 版本，打包启动脚本和 PDF 导入扩展。从仓库根目录用 `docker build deploy/images/dsh` 构建。                           |
-| DSH Web 扩展     | `packages/dsh-web-extension/` | TypeScript。仅在固定版本的官方配置和现成插件不足以支持默认 Workspace 或 PDF 落盘时建立。通过 DSH 插件入口发布。                  |
+| DSH 沙盒镜像打包 | `deploy/images/dsh/`          | 固定上游 DSH 版本，只打包启动脚本与原生工作目录配置。从仓库根目录用 `docker build deploy/images/dsh` 构建。                      |
+| DSH Web 扩展     | `packages/dsh-web-extension/` | TypeScript。仅用于默认 Workspace 等集成，不接管 DSH 原生上传下载。通过 DSH 插件入口发布。                                        |
 | 集群部署         | `deploy/kubernetes/`          | YAML 与必要的 Node.js 脚本，按平台、Provider 和验收环境组织。                                                                    |
 
 Bento Server 的唯一 Go 入口位于 `apps/bento-server/main.go`，Go 模块声明与启动入口一起维护在该工程目录。可从仓库根目录运行 `npm run dev`，或在工程目录运行 `go run .`。仓库级检查和开发脚本放在 `scripts/`。新增 Go 工程时按各自的依赖与发布边界声明模块。
@@ -239,7 +257,7 @@ Provider 将平台的环境操作和应用连接映射到各后端。[Bento Serv
 
 ### 本地 E2B Embed 与 OpenShell 的共同接入
 
-[Go Provider 桥接](../../apps/bento-server/internal/environment/local_bridge.go) 声明支持释放。门户按能力展示操作，服务端在调用后端前拒绝停止请求。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/RUNBOOK.md)。
+[Go Provider 桥接](../../apps/bento-server/internal/environment/local_bridge.go) 声明支持释放。门户按能力展示操作，服务端在调用后端前拒绝停止请求。启动与浏览器验收入口见 [本地 Provider 部署](../../deploy/local-providers/DEPLOYMENT.md)。
 
 ### E2B Embed adapter
 
@@ -357,11 +375,16 @@ sequenceDiagram
     actor U as 用户浏览器
     participant B as Bento
     participant P as Provider adapter
-    participant D as 沙盒内 DSH Web 与导入模块
+    participant D as 沙盒内 DSH Web
     participant W as Workspace 持久卷
-    U->>B: 经 DSH Web 导入 PDF
+    U->>B: 从 DSH 会话添加附件
+    B->>D: 授权后代理原生上传
+    D-->>B: 返回会话附件回执
+    B-->>U: 显示附件已接收
+    Note over U,D: 以下步骤要求用户另行保存到指定路径
+    U->>B: 请求保存到 Workspace
     B->>D: Gateway 授权并代理 DSH 请求
-    D->>W: 写入 /workspace/资料/合同.pdf
+    D->>W: 写入 /workspace/资料/样本.txt
     W-->>D: 文件写入确认或错误
     D-->>B: 返回写入结果与文件路径
     B-->>U: 成功时返回路径，失败时返回错误
@@ -387,13 +410,13 @@ sequenceDiagram
     Note over U,B: 兑换入口并完成 DSH 启动认证
     U->>B: 在新会话中打开原文件
     B->>D: 转发已授权的读取请求
-    D->>W: 读取 /workspace/资料/合同.pdf
+    D->>W: 读取 /workspace/资料/样本.txt
     W-->>D: 返回原文件或读取错误
     D-->>B: 返回文件响应
     B-->>U: 转发读取结果
 ```
 
-导入由镜像内的 [DSH Web 扩展](../../deploy/images/dsh/pdf-import/host.mjs)处理。扩展核对文件版本、导入额度和覆盖确认，在原 Workspace 内发布文件。Bento 提供授权代理、持久数据绑定和重挂载。DSH 自行加载会话与配置。
+上图的路径写入和重开是独立验收目标。DSH 在挂载卷的 `.dsh/attachments` 中持久化附件，上传不会自动在卷根发布同名文件。下载从原生文件树读取已有文件。Bento 负责授权、绑定及重挂载，不改写原生传输协议或整读上限。
 
 ### 创建超时与副本接手
 
@@ -464,11 +487,11 @@ flowchart LR
     Bento -->|"私网连接 DSH Web"| Route
 ```
 
-MVP 测试覆盖两用户的独立环境、真实浏览器登录和 DSH 交互，以及上传 PDF 后正常停止、重开并读回原文件。平台副本接手、沙盒节点和存储节点失效后的挂载进入生产前故障演练。测试 OIDC 如果只有一个实例，本轮仅验证登录流程，生产验收仍须独立验证身份服务切换。
+MVP 测试覆盖两用户的独立环境、真实浏览器登录和 DSH 交互，以及保存多种类型文件后正常停止、重开并读回原文件。平台副本接手、沙盒节点和存储节点失效后的挂载进入生产前故障演练。测试 OIDC 如果只有一个实例，本轮仅验证登录流程，生产验收仍须独立验证身份服务切换。
 
 ## 交付与后端准入
 
-MVP 使用 Kubernetes 双集群，按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)完成 OIDC、双用户隔离、PDF 导入与原路径复用、计算停止及释放后重开、正常退出、取回和销毁。MVP 保留可沿用的资源绑定和操作记录。故障注入、异常对账和恢复目标随生产前验收执行。
+MVP 使用 Kubernetes 双集群，按 [MVP 验收](../10-requirements/BENTO-REQUIREMENTS.md#mvp-验收)完成 OIDC、双用户隔离、多类型文件导入与原路径复用、计算停止及释放后重开、正常退出、取回和销毁。MVP 保留可沿用的资源绑定和操作记录。故障注入、异常对账和恢复目标随生产前验收执行。
 
 生产共用跨节点 Bento 副本、高可用入口和状态存储。按 [生产上线验收](../10-requirements/BENTO-REQUIREMENTS.md#生产上线验收)进一步验证依赖切换、备份恢复、容量隔离、升级和运营审计。各后端分别提交释放后重开、文件校验、DSH 持久数据重新挂载、撤权和故障切换证据。某个后端未满足共同门槛时，仅用于开发验证。
 

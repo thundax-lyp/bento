@@ -32,8 +32,6 @@ workspace:
   dsh_image: bento-dsh:test
   storage_class: test
   capacity: 1Gi
-  pdf_max_bytes: 65536
-  pdf_workspace_quota_bytes: 131072
 gateway:
   ticket_ttl: 8s
 exit:
@@ -59,7 +57,6 @@ retrieval:
 	}
 	if cfg.DatabaseURL != env["BENTO_DATABASE_URL"] || cfg.ClientSecret != "test-secret" ||
 		cfg.ConnectionLimit != 4 || cfg.Listen != "127.0.0.1:8080" ||
-		cfg.Kubernetes.PDFMaxBytes != 65536 || cfg.Kubernetes.PDFWorkspaceQuotaBytes != 131072 ||
 		cfg.GatewayTiming.TicketTTL != 8*time.Second || cfg.Retention != 90*time.Second ||
 		cfg.Timeouts.Get(OIDCState) != 15*time.Second || cfg.Timeouts.Get(RetrievalExecute) != 30*time.Second {
 		t.Fatal("YAML, environment, and defaults did not reach the runtime configuration")
@@ -72,7 +69,7 @@ retrieval:
 	delete(env, "BENTO_GATEWAY_TICKET_TTL")
 
 	for _, test := range []struct{ old, value, err string }{
-		{"pdf_max_bytes: 65536", "pdf_max_bytes: 131073", "BENTO_PDF_MAX_BYTES must not exceed"},
+		{"capacity: 1Gi", "pdf_max_bytes: 65536", "unknown configuration field"},
 		{"execution_timeout: 30s", "execution_timeout: 121s", "retrieval Job admission ceiling"},
 		{"oidc_state_ttl: 15s", "oidc_state_ttl: 15", "BENTO_OIDC_STATE_TTL"},
 	} {

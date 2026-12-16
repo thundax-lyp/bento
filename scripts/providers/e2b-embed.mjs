@@ -7,7 +7,6 @@ import {
     atomicWrite,
     BindingMismatch,
     Pending,
-    pdfLimitEnvironment,
     serveProvider,
 } from "./local-bridge.mjs";
 
@@ -252,7 +251,6 @@ async function startRuntime(record) {
         BENTO_DSH_PORT: String(port),
         BENTO_DSH_AUTHORITY: authority(record),
         DSH_HOME: "/workspace/.dsh",
-        ...pdfLimitEnvironment(),
     };
     await sandbox.commands.run(
         "chmod 755 /opt/bento-local/run-dsh.sh && chmod 700 /opt/bento-local/stop-dsh.sh && " +

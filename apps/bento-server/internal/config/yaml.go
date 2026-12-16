@@ -42,8 +42,6 @@ var yamlConfigFields = map[string]map[string]string{
 		"storage_class":             "BENTO_STORAGE_CLASS",
 		"capacity":                  "BENTO_WORKSPACE_CAPACITY",
 		"access_mode":               "BENTO_WORKSPACE_ACCESS_MODE",
-		"pdf_max_bytes":             "BENTO_PDF_MAX_BYTES",
-		"pdf_workspace_quota_bytes": "BENTO_PDF_WORKSPACE_QUOTA_BYTES",
 		"initial_provision_timeout": "BENTO_WORKSPACE_INITIAL_PROVISION_TIMEOUT",
 	},
 	"gateway": {

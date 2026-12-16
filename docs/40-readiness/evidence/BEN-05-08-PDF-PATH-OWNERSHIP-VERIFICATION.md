@@ -82,7 +82,7 @@ node --test deploy/images/dsh/pdf-import/host.test.mjs
 npm run check
 ```
 
-运行器为每次验收构建当前 checkout 的 DSH 镜像，使用随机的 `bento-l2-ben0103-` 前缀建立两个 DSH 容器和一个 PostgreSQL 17 实例，结束时按本轮名称清理容器和镜像标签。Go 验收以竞态检测启动实际 Server 和 HTTPS Gateway。浏览器在独立上下文通过原生界面导入，使用当前 DSH 会话读回。另用容器文件系统快照和按账号记录的上游请求计数验证副作用与转发结果。 [验收运行器](../../../scripts/acceptance/ben-01-03.mjs) · [浏览器用例](../../../scripts/acceptance/ben-01-03-browser.mjs) · [Gateway 验收](../../../apps/bento-server/internal/server/pdf_isolation_browser_test.go)
+运行器为每次验收构建当前 checkout 的 DSH 镜像，使用随机的 `bento-l2-ben0103-` 前缀建立两个 DSH 容器和一个 PostgreSQL 17 实例，结束时按本轮名称清理容器和镜像标签。Go 验收以竞态检测启动实际 Server 和 HTTPS Gateway。浏览器在独立上下文通过原生界面导入，使用当前 DSH 会话读回。另用容器文件系统快照和按账号记录的上游请求计数验证副作用与转发结果。 [验收运行器](../../../scripts/acceptance/ben-01-03.mjs) · [浏览器用例](../../../scripts/acceptance/ben-01-03-browser.mjs) · [Gateway 验收](../../../apps/bento-server/internal/server/workspace_file_isolation_browser_test.go)
 
 ## 已有证据与目标缺口
 

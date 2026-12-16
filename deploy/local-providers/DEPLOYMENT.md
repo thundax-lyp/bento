@@ -14,7 +14,7 @@ export BENTO_DSH_PORT=3000
 
 启动相应的桥接进程，再启动 `go -C apps/bento-server run .`。本地 Provider 使用正常 Workspace 和 Gateway 路由。Kubernetes 的取回和销毁配置只用于 Kubernetes Provider。桥接进程及 Bento Server 在同一可信开发机上运行，回环端口和 Docker socket 由本机管理员管理。
 
-在桥接进程的环境中设置 `BENTO_PDF_MAX_BYTES` 和 `BENTO_PDF_WORKSPACE_QUOTA_BYTES` 可配置沙盒的 PDF 单文件上限和 Workspace 导入配额，单位为字节。E2B 启动 DSH 时注入这些值，OpenShell 在创建沙盒时注入。已创建的 OpenShell 沙盒在保留登记并重开时沿用创建参数。
+新镜像只配置原生 DSH 工作目录。升级前删除 YAML 中的 `workspace.pdf_max_bytes`、`workspace.pdf_workspace_quota_bytes`，否则严格解析会拒绝启动。清除已停用的 `BENTO_PDF_MAX_BYTES`、`BENTO_PDF_WORKSPACE_QUOTA_BYTES`，重建模板并核对实际运行版本。旧沙盒不会随桥接进程升级。旧 PDF 配额不会转为通用文件配额，依赖该保护的部署须先验证替代策略。
 
 ## E2B Embed
 
@@ -70,6 +70,8 @@ node scripts/acceptance/run-ben-08-local.mjs embed
 node scripts/acceptance/run-ben-08-local.mjs openshell
 ```
 
+两条命令均通过 DSH 0.2.2-rc.5 原生会话上传文本附件，核对回执和摘要。释放前与重开后分别创建新会话，以 `workspaceFiles/readBytes` 读取同一挂载卷内的 `/workspace/.dsh/attachments/v1/files` 样本，并单独核对原会话标题。此检查覆盖卷内附件持久化，不证明用户另存到卷根的文件已恢复。升级 DSH 时须核对附件布局。
+
 故障注入只切断该次测试桥接进程的转发。运行器结束后核对并清理本次探测的计算资源，保留日志和归档证据。结果用于 BEN-08 开发验证，BEN-P04 的正式准入独立判定。
 
 ### 专用 Embed 与撤权复验
@@ -80,11 +82,11 @@ node scripts/acceptance/run-ben-08-local.mjs openshell
 
 ### OpenShell 独立切换
 
-每轮新建空私有目录作为 `BENTO_TEST_PROVIDER_CUTOVERS`，设置 `BENTO_TEST_PROVIDER_CUTOVER` 为 gateway 或 database，分别运行。等待目录中出现同名的 `.ready` 文件，表示浏览器已确认 PDF 和会话。只在对应专用环境执行一次切换，核对实际接管者与旧端停止证据，完成后创建同名 `.done` 文件。测试在 120 秒内等待信号，再经门户重开入口，比对原绑定、标题和文件。保留独立的故障时间、接管状态和运行器输出，不能单凭信号计为切换成功。
+每轮新建空私有目录作为 `BENTO_TEST_PROVIDER_CUTOVERS`，设置 `BENTO_TEST_PROVIDER_CUTOVER` 为 gateway 或 database，分别运行。等待目录中出现同名的 `.ready` 文件，表示浏览器已确认原生附件和会话。只在对应专用环境执行一次切换，核对实际接管者与旧端停止证据，完成后创建同名 `.done` 文件。测试在 120 秒内等待信号，再经门户重开入口，比对原绑定、标题和文件。保留独立的故障时间、接管状态和运行器输出，不能单凭信号计为切换成功。
 
 ### 传输与解析器配置
 
-设置 `BENTO_TEST_TRANSFER=1` 后，单文件上限为 100 MiB，Workspace 导入限额为 200 MiB。浏览器依次生成 1、10、100 MiB 带 PDF 签名的随机字节，通过上传接口写入，再从 DSH 会话读取并比较 SHA-256。每档校验后按版本删除，另留原小文件验证持久化。这是单次功能测量，不包含 100 MiB 文件的归档恢复。未设置时沿用小文件开发限额。
+设置 `BENTO_TEST_TRANSFER=1` 后，在重开并核对原附件之后，分别上传 1、10、100 MiB 原生附件并读回校验。仅用于一次性测试环境，保留附件直至清理；这不覆盖大文件归档恢复，也不改变服务端上限。
 
 服务器独立 Embed 复验另设 `BENTO_TEST_EMBED_SHORT_DNS=1`，仅为测试沙盒中的 DSH 设置 `RES_OPTIONS="attempts:1 timeout:1"`。该配置降低解析重试预算，可能提前报告解析失败，未修改宿主机解析器。默认不启用。
 

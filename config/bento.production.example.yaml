@@ -19,9 +19,6 @@ workspace:
     storage_class: replace-with-approved-class
     capacity: replace-with-approved-pvc-capacity
     access_mode: ReadWriteOncePod
-    # Review values only. Approve the limits and backing PVC capacity before use.
-    pdf_max_bytes: 104857600
-    pdf_workspace_quota_bytes: 10737418240
 
 gateway:
     member_connection_limit: 6

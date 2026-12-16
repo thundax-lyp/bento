@@ -62,7 +62,6 @@ func TestNativeDSHSingleNodeRecovery(t *testing.T) {
 		Kubeconfig: kubeconfig, Context: "default", Namespace: recoveryNamespace, Template: "ben-06-04",
 		StorageClass: "ben0604-longhorn", AccessMode: "ReadWriteOncePod", Capacity: "1Gi",
 		Image: "bento-local-dsh:9f684b3", RuntimeClass: "ben0604-dsh", Port: 3000, AppDomain: domain,
-		PDFMaxBytes: 262144, PDFWorkspaceQuotaBytes: 1048576,
 	}
 	if os.Getenv("BENTO_BEN0604_FENCE_BIN") == "" || os.Getenv("BENTO_BEN0604_FENCE_KUBECONFIG") == "" {
 		t.Fatal("configure the deployed Lima/Longhorn observer and its kubeconfig")
