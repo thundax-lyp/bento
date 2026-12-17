@@ -235,6 +235,7 @@ func kubernetesProvider(cfg config.Config) environment.Kubernetes {
 	}
 	provider.WatchHostPathFence = cfg.Destruction != nil && cfg.Destruction.HostPathMeterNamespace != ""
 	provider.ProbeFence = provider.ConfigMapFenceProbe(k.FenceNamespace)
+	provider.ShareConcurrentInspections()
 	return provider
 }
 

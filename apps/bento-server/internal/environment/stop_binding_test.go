@@ -19,6 +19,15 @@ shift 7
 if [ "$1" != get ]; then
     exit 1
 fi
+if [ "$2" = --raw ]; then
+    case "$3" in
+        */persistentvolumeclaims/*) set -- get pvc "${3##*/}" ;;
+        */persistentvolumes/*) set -- get pv "${3##*/}" ;;
+        */sandboxes/*) set -- get sandboxes.agents.x-k8s.io "${3##*/}" ;;
+        */pods/*) set -- get pod "${3##*/}" ;;
+        *) exit 1 ;;
+    esac
+fi
 exec cat "$(dirname "$0")/$2-$3.json"
 `
 	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(kubectl), 0700); err != nil {
