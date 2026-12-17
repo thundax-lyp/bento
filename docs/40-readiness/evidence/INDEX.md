@@ -87,6 +87,7 @@
 ## 生产运行与恢复
 
 - [K8S-P01 部署与访问](K8S-P01-DEPLOYMENT-VERIFICATION.md) · 空 Docker 基线、双集群访问、原生 DSH 流式对话与授权边界。
+- [K8S-P02 峰值定容与过载隔离](K8S-P02-CAPACITY-VERIFICATION.md) · 实测规模、服务指标、过载结果与验收缺口。
 
 - [BEN-11-01 单用户资源耗尽与双成员隔离](BEN-11-01-CONNECTION-QUOTA-VERIFICATION.md)
 - [BEN-11-02 配对恢复、旧权限隔离与功能验收](BEN-11-02-PAIRED-RECOVERY-VERIFICATION.md#2026-12-16-功能验收)
