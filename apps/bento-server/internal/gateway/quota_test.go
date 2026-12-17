@@ -186,7 +186,7 @@ func TestConnectionQuotaPostgres(t *testing.T) {
 	waitCount("alice", 0)
 
 	// An unsuccessful release must retain the reservation for a later retry.
-	slot, err := firstGateway.Quota.acquire(requestCtx, "alice")
+	slot, err := firstGateway.Quota.acquire(requestCtx, "alice", connectionSlot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,4 +306,108 @@ func TestConnectionQuotaPostgres(t *testing.T) {
 	}
 	expect(first.URL, "alice", alice[1], "/ws", "ws", http.StatusSwitchingProtocols, "")
 	waitCount("alice", 5)
+}
+
+func TestTransferQuotaAcrossReplicas(t *testing.T) {
+	dsn := os.Getenv("BENTO_GATEWAY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set BENTO_GATEWAY_TEST_DATABASE_URL to an isolated PostgreSQL database")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(Schema); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	started := make(chan struct{}, 3)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("hold") {
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				return
+			}
+			started <- struct{}{}
+			select {
+			case <-r.Context().Done():
+			case <-ctx.Done():
+			}
+			return
+		}
+		fmt.Fprint(w, "file")
+	}))
+	defer upstream.Close()
+
+	first, second := quotaGateway(db, upstream.URL), quotaGateway(db, upstream.URL)
+	call := func(ctx context.Context, replica *Gateway, member, route string) *httptest.ResponseRecorder {
+		t.Helper()
+		binding := quotaBinding(member, upstream.URL)
+		key, err := replica.Store.put(ctx, false, binding.Host, grant{
+			user:      Identity{MemberID: member, SessionID: member + "-session"},
+			workspace: member + "-workspace", binding: bindingHash(binding),
+		}, time.Minute)
+		if err != nil {
+			t.Error(err)
+			return httptest.NewRecorder()
+		}
+		req := httptest.NewRequest(http.MethodPost, "https://"+binding.Host+route, strings.NewReader("file")).WithContext(ctx)
+		req.URL.Scheme, req.URL.Host = "", ""
+		req.RequestURI = route
+		req.Header.Set("Origin", "https://"+binding.Host)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: key})
+		response := httptest.NewRecorder()
+		replica.ServeHTTP(response, req)
+		return response
+	}
+
+	const upload = "/api/session/uploadFileBinary"
+	const download = "/api/workspaceFiles/readBytes"
+	var transfers sync.WaitGroup
+	release := make([]context.CancelFunc, 0, 3)
+	defer func() {
+		for _, stop := range release {
+			stop()
+		}
+		transfers.Wait()
+	}()
+	hold := func(replica *Gateway, route string) {
+		t.Helper()
+		inflight, stop := context.WithCancel(ctx)
+		release = append(release, stop)
+		transfers.Go(func() { call(inflight, replica, "alice", route+"?hold") })
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("transfer did not reach the upstream")
+		}
+	}
+	hold(first, upload)
+	hold(first, download)
+	hold(second, download)
+	for _, tc := range []struct{ route, code string }{
+		{upload, "member_upload_limit"},
+		{download, "member_download_limit"},
+	} {
+		for _, replica := range []*Gateway{first, second} {
+			r := call(ctx, replica, "alice", tc.route)
+			if r.Code != http.StatusTooManyRequests || !strings.Contains(r.Body.String(), tc.code) {
+				t.Errorf("saturated %s: got %d %s", tc.route, r.Code, r.Body.String())
+			}
+		}
+		if r := call(ctx, second, "bob", tc.route); r.Code != http.StatusOK {
+			t.Errorf("other member %s: got %d", tc.route, r.Code)
+		}
+	}
+	for _, stop := range release {
+		stop()
+	}
+	transfers.Wait()
+	for _, route := range []string{upload, download} {
+		if r := call(ctx, second, "alice", route); r.Code != http.StatusOK {
+			t.Errorf("retry after cancellation %s: got %d", route, r.Code)
+		}
+	}
 }

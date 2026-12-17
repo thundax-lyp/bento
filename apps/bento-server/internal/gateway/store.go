@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS gateway_connection_slot (
     owner_id text NOT NULL,
     opened_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
-CREATE INDEX IF NOT EXISTS gateway_connection_slot_member ON gateway_connection_slot (member_id);
+ALTER TABLE gateway_connection_slot ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'connection';
+CREATE INDEX IF NOT EXISTS gateway_connection_slot_member_kind ON gateway_connection_slot (member_id, kind);
 CREATE INDEX IF NOT EXISTS gateway_connection_slot_owner ON gateway_connection_slot (owner_id);
 `
 
