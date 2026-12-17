@@ -49,6 +49,16 @@
 
 ## K8S-P01 部署拓扑、访问路径与版本前置
 
+### 测试环境从空 Docker 开始
+
+每轮使用独占 Docker context。创建资源前，检查该 context 的容器、镜像、自建网络和卷清单，登记实际可用 CPU、内存和磁盘。为本轮生成独立运行编号。从候选提交重建 Bento 与 DSH 镜像，固定 K3s、Agent Sandbox、PostgreSQL、OIDC、CSI 与浏览器版本，并回读镜像摘要。保留配置引用和合成测试账号，凭据通过 Secret 注入。环境准备见[本机配置和隔离约定](../../ENVIRONMENTS-GUIDE.md#测试资源与隔离)。
+
+按 [Kubernetes 双集群拓扑](../30-designs/BENTO-DESIGN.md#mvp-测试部署图--kubernetes-双集群)部署平台与沙盒。安装 [Agent Sandbox 控制器](../../deploy/kubernetes/controller/kustomization.yaml)，部署[沙盒身份和网络策略](../../deploy/kubernetes/sandbox/kustomization.yaml)及[平台服务和入口](../../deploy/kubernetes/platform/kustomization.yaml)，配置可写测试 PostgreSQL、OIDC、可信 TLS 和支持 ReadWriteOncePod 的 CSI。实际配置和访问断言按本项下文验收。每轮执行前核对 kubeconfig/context、测试数据和资源归属。其他环境的容器和卷由各自所有者处置。
+
+P01 至 P09 按编号记录配置、样本、执行步骤、通过标准、结果及剩余断言。按下文的阶段放行顺序执行。已有的隔离子场景结果保留在[对应编号证据](evidence/INDEX.md#生产运行与恢复)。
+
+性能基线见 [K8S-P01 设备性能](evidence/K8S-P01-DEPLOYMENT-VERIFICATION.md#设备性能)。共享资源按实际可用容量核算，故障用例按核准范围分别验证。
+
 ### 部署与访问配置评审
 
 以 [首批 Kubernetes 建议部署配置](../30-designs/BENTO-DESIGN.md#首批-kubernetes-建议部署配置)为底稿。已有建议值均为评审基线，需要核准后才能作为验收配置。表中待定案项须填写实际选择；待验证项用于选定环境后的取证。
