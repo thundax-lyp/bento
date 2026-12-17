@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 
@@ -17,10 +18,21 @@ import (
 
 const lockMemberSlots = "SELECT pg_advisory_xact_lock(117467771, hashtext($1))"
 
-var (
-	errConnectionLimit  = errors.New("member connection limit reached")
-	errQuotaUnavailable = errors.New("connection quota unavailable")
+type slotKind string
+
+const (
+	connectionSlot slotKind = "connection"
+	uploadSlot     slotKind = "upload"
+	downloadSlot   slotKind = "download"
 )
+
+type slotLimitError slotKind
+
+func (e slotLimitError) Error() string {
+	return "member " + string(e) + " limit reached"
+}
+
+var errQuotaUnavailable = errors.New("connection quota unavailable")
 
 // ConnectionQuota uses durable slots so database or Gateway disconnection
 // cannot free capacity while the upstream connection may still be alive.
@@ -39,7 +51,7 @@ func NewConnectionQuota(db *sql.DB, limit int, report func(string, ...any)) *Con
 
 func (q *ConnectionQuota) OwnerID() string { return q.ownerID }
 
-func (q *ConnectionQuota) acquire(ctx context.Context, member string) (string, error) {
+func (q *ConnectionQuota) acquire(ctx context.Context, member string, kind slotKind) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, q.Timeouts.Get(config.GatewayQuotaQuery))
 	defer cancel()
 	tx, err := q.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -52,15 +64,22 @@ func (q *ConnectionQuota) acquire(ctx context.Context, member string) (string, e
 	if _, err := tx.ExecContext(ctx, lockMemberSlots, member); err != nil {
 		return "", errQuotaUnavailable
 	}
+	limit := q.limit
+	switch kind {
+	case uploadSlot:
+		limit = 1
+	case downloadSlot:
+		limit = 2
+	}
 	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_connection_slot WHERE member_id = $1", member).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_connection_slot WHERE member_id = $1 AND kind = $2", member, kind).Scan(&count); err != nil {
 		return "", errQuotaUnavailable
 	}
-	if count >= q.limit {
-		return "", errConnectionLimit
+	if count >= limit {
+		return "", slotLimitError(kind)
 	}
 	id := rand.Text()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO gateway_connection_slot (slot_id, member_id, owner_id) VALUES ($1, $2, $3)", id, member, q.ownerID); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO gateway_connection_slot (slot_id, member_id, owner_id, kind) VALUES ($1, $2, $3, $4)", id, member, q.ownerID, kind); err != nil {
 		return "", errQuotaUnavailable
 	}
 	if err := tx.Commit(); err != nil {
@@ -113,10 +132,10 @@ type streamReservation struct {
 	body   *streamBody
 }
 
-func (s *streamReservation) reserve(ctx context.Context, member string) error {
+func (s *streamReservation) reserve(ctx context.Context, member string, kind slotKind) error {
 	var err error
 	s.member = member
-	s.id, err = s.quota.acquire(ctx, member)
+	s.id, err = s.quota.acquire(ctx, member, kind)
 	return err
 }
 
@@ -125,7 +144,7 @@ func (s *streamReservation) observe(ctx context.Context, member string, res *htt
 		return nil
 	}
 	if s.id == "" && (res.StatusCode == http.StatusSwitchingProtocols || eventStream(res.Header.Get("Content-Type"))) {
-		if err := s.reserve(ctx, member); err != nil {
+		if err := s.reserve(ctx, member, connectionSlot); err != nil {
 			return err
 		}
 	}
@@ -187,12 +206,36 @@ func acceptsEventStream(values []string) bool {
 	return false
 }
 
+// Classify the native DSH transfer endpoints before forwarding. Keep the
+// independent long-connection budget for upgrades and event streams.
+func requestSlot(r *http.Request) slotKind {
+	if r.Method == http.MethodPost {
+		switch path.Clean(r.URL.Path) {
+		case "/api/session/uploadFileBinary":
+			return uploadSlot
+		case "/api/workspaceFiles/readBytes":
+			return downloadSlot
+		}
+	}
+	if r.Header.Get("Upgrade") != "" || acceptsEventStream(r.Header.Values("Accept")) {
+		return connectionSlot
+	}
+	return ""
+}
+
+func quotaError(err error) bool {
+	var limit slotLimitError
+	return errors.As(err, &limit) || errors.Is(err, errQuotaUnavailable)
+}
+
 func writeProxyError(w http.ResponseWriter, _ *http.Request, err error) {
-	if !errors.Is(err, errConnectionLimit) && !errors.Is(err, errQuotaUnavailable) {
+	if !quotaError(err) {
 		writeUpstreamUnavailable(w)
 		return
 	}
-	status, code := http.StatusTooManyRequests, "member_connection_limit"
+	var limit slotLimitError
+	errors.As(err, &limit)
+	status, code := http.StatusTooManyRequests, "member_"+string(limit)+"_limit"
 	if errors.Is(err, errQuotaUnavailable) {
 		status, code = http.StatusServiceUnavailable, "connection_quota_unavailable"
 	}

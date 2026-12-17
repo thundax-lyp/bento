@@ -229,8 +229,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.Quota != nil {
 		stream.quota = g.Quota
 		defer stream.finish()
-		if r.Header.Get("Upgrade") != "" || acceptsEventStream(r.Header.Values("Accept")) {
-			if err := stream.reserve(ctx, value.user.MemberID); err != nil {
+		if kind := requestSlot(r); kind != "" {
+			if err := stream.reserve(ctx, value.user.MemberID, kind); err != nil {
 				audit.decision("deny", "quota")
 				writeProxyError(w, r, err)
 				return
@@ -242,7 +242,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Restore our ID on both paths before the final status is written.
 	proxy := httputil.ReverseProxy{Transport: auditedTransport{audit, g.Transport}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set(requestIDHeader, audit.id)
-		if g.ObserveUpstream != nil && !errors.Is(err, errConnectionLimit) && !errors.Is(err, errQuotaUnavailable) && ctx.Err() == nil {
+		if g.ObserveUpstream != nil && !quotaError(err) && ctx.Err() == nil {
 			g.ObserveUpstream(ctx, value.workspace, binding.Version, true, at)
 		}
 		writeProxyError(w, r, err)

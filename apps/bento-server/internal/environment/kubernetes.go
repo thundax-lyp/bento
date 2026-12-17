@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ const dshWorkspaceHome = "/workspace/.dsh"
 
 // Kubernetes uses Agent Sandbox v1beta1 and a dedicated kubeconfig context.
 // The image entrypoint must serve DSH on Port, include sh and awk, and
-// publish the current native token only to /run/bento/launch-token.
+// publish one native launch token per container lifetime to /run/bento/launch-token.
 type Kubernetes struct {
 	WatchHostPathFence                bool
 	Timeouts                          config.Timing
@@ -35,6 +36,7 @@ type Kubernetes struct {
 	AccessMode                        string
 	Port                              int
 	ProbeFence                        FenceProbe
+	inspections                       *inspectionGroup
 }
 
 type object = map[string]any
@@ -82,9 +84,9 @@ type fields struct {
 		Phase, PodIP      string
 		NodeInfo          struct{ BootID string }
 		ContainerStatuses []struct {
-			Name    string
-			Started *bool
-			State   struct {
+			Name, ContainerID string
+			Started           *bool
+			State             struct {
 				Waiting, Terminated struct{ Reason string }
 			}
 		}
@@ -114,7 +116,25 @@ func (k Kubernetes) run(ctx context.Context, input []byte, args ...string) ([]by
 
 func (k Kubernetes) get(ctx context.Context, resource, name string) (fields, error) {
 	var f fields
-	data, err := k.run(ctx, nil, "get", resource, name, "-o", "json")
+	args := []string{"get", resource, name, "-o", "json"}
+	namespace := url.PathEscape(k.Namespace)
+	var api string
+	switch resource {
+	case "pvc":
+		api = "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims"
+	case "pv":
+		api = "/api/v1/persistentvolumes"
+	case "pod":
+		api = "/api/v1/namespaces/" + namespace + "/pods"
+	case sandboxResource:
+		api = "/apis/agents.x-k8s.io/v1beta1/namespaces/" + namespace + "/sandboxes"
+	}
+	if api != "" {
+		// These routes have fixed group/version/resource names. Avoid discovery
+		// on every point read while retaining kubectl's credential handling.
+		args = []string{"get", "--raw", api + "/" + url.PathEscape(name)}
+	}
+	data, err := k.run(ctx, nil, args...)
 	if err != nil {
 		return f, err
 	}
@@ -350,7 +370,7 @@ func (k Kubernetes) inspectWriter(ctx context.Context, a Allocation) (Observatio
 	return empty, fields{}, fields{}, ErrBindingMismatch
 }
 
-func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, error) {
+func (k Kubernetes) inspect(ctx context.Context, a Allocation) (Observation, error) {
 	observation, sandbox, pod, err := k.inspectWriter(ctx, a)
 	if err != nil {
 		var pending pendingClaim
@@ -371,23 +391,12 @@ func (k Kubernetes) Inspect(ctx context.Context, a Allocation) (Observation, err
 		// Report that the expected writer is visible while readiness is pending.
 		return observation, errors.New("sandbox readiness not confirmed")
 	}
-	_, name, _ := names(a)
-	// A streaming exec can wait on an unreachable kubelet beyond the API
-	// request timeout. Bound the local process so the portal can recover.
-	probe, cancel := context.WithTimeout(ctx, kubernetesRequestTimeout)
-	token, err := k.run(probe, nil, "exec", name, "-c", "dsh", "--", "cat", "/run/bento/launch-token")
-	cancel()
-	launchToken := strings.TrimSpace(string(token))
-	current, readErr := k.get(ctx, "pod", name)
-	if readErr == nil && current.Metadata.UID != pod.Metadata.UID {
-		return Observation{}, ErrBindingMismatch
-	}
-	if err != nil || readErr != nil ||
-		current.Metadata.DeletionTimestamp != nil || current.Status.PodIP != pod.Status.PodIP || !current.ready(0) {
-		return observation, errors.New("DSH launch token is unavailable")
-	}
-	if launchToken == "" {
-		return observation, DSHStartupFailed
+	launchToken, err := k.launchToken(ctx, a, pod)
+	if err != nil {
+		if errors.Is(err, ErrBindingMismatch) {
+			return Observation{}, err
+		}
+		return observation, err
 	}
 	observation.DSHReady = true
 	observation.Target = "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(k.Port))
@@ -409,7 +418,8 @@ func (k Kubernetes) ConfirmRoute(ctx context.Context, a Allocation) (Observation
 	for _, line := range strings.Split(string(data), "\n") {
 		f := strings.Fields(line)
 		if len(f) > 6 && f[4] == "/workspace" && strings.Contains(","+f[5]+",", ",rw,") {
-			return k.Inspect(ctx, a)
+			k.inspections = nil // The mount probe requires a fresh launch credential.
+			return k.inspect(ctx, a)
 		}
 	}
 	return Observation{}, ErrBindingMismatch

@@ -84,7 +84,7 @@ WITH failed AS MATERIALIZED (
  UNION ALL
  SELECT 'connection_capacity', w.workspace_id, w.workspace_id, w.operation_id
  FROM default_workspace w JOIN (
-   SELECT member_id FROM gateway_connection_slot GROUP BY member_id HAVING count(*)::numeric * 100 >= $2::numeric * $3::int
+   SELECT member_id FROM gateway_connection_slot WHERE kind = 'connection' GROUP BY member_id HAVING count(*)::numeric * 100 >= $2::numeric * $3::int
  ) slots USING (member_id) WHERE $2 > 0 AND NOT w.archived
  UNION ALL
  SELECT d.kind, d.workspace_id, d.workspace_id, d.operation_id
