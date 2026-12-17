@@ -69,6 +69,7 @@ Bento 校验会话与环境归属，通过环境域名代理原生 DSH Web 请�
 - 会话附件使用 `POST /api/session/uploadFileBinary`。核对会话、文件名、响应成功标志、回执 ID、字节数和附件内容摘要。附件存入 DSH 数据目录，回执不含用户指定的 Workspace 保存承诺。
 - 下载已有文件使用文件树右键菜单的 `/api/workspaceFiles/readBytes`。32 MiB 整读成功，多 1 字节时即使 HTTP 为 200，界面仍提示失败且没有下载文件。须核对业务结果与浏览器保存的字节。
 - 保存为 Workspace 文件需独立确认目标路径及写入结果。只收到附件时不得推断同名文件已被创建或覆盖。
+- Gateway 按已认证成员分别限制原生附件上传 1 路和文件下载 2 路，多个副本共享同一计数。达到上限时在发往 DSH 之前返回 HTTP `429`，响应 `error` 分别为 `member_upload_limit` 或 `member_download_limit`。传输预算与 SSE、WebSocket 连接预算各自计数。入口须允许至少 32 MiB 附件及所用协议的请求开销。
 
 新镜像不注册旧版 `/api/bento/workspace-pdf` 及子路径，不修改原生整读上限。旧版专用的配额、覆盖确认和改删回执不能作为原生接口保证。迁移见[本地 Provider 操作说明](../../deploy/local-providers/DEPLOYMENT.md)。
 

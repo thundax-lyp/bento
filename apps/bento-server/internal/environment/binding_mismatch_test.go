@@ -37,6 +37,15 @@ printf '%s\n' "$1 $2 $3" >> "$root/calls"
 if [ "$1" != get ]; then
     exit 1
 fi
+if [ "$2" = --raw ]; then
+    case "$3" in
+        */persistentvolumeclaims/*) set -- get pvc "${3##*/}" ;;
+        */persistentvolumes/*) set -- get pv "${3##*/}" ;;
+        */sandboxes/*) set -- get sandboxes.agents.x-k8s.io "${3##*/}" ;;
+        */pods/*) set -- get pod "${3##*/}" ;;
+        *) exit 1 ;;
+    esac
+fi
 exec cat "$root/$2-$3.json"
 `), 0700)
 	a := Allocation{WorkspaceID: "fixture-workspace", MemberID: "fixture-member", Key: "fixture-allocation", Template: "fixture"}
