@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -91,7 +94,52 @@ func Run() error {
 		IdleTimeout: cfg.Timeouts.Get(config.HTTPIdle),
 	}
 	log.Printf("Bento listening on %s", cfg.Listen)
-	return server.ListenAndServe()
+	shutdown, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+	return serveUntilShutdown(shutdown, &server, listener)
+}
+
+// Shutdown doesn't track hijacked WebSockets. Keep the database open until
+// their proxy handlers have closed the upstream and released their own slots.
+// A timeout deliberately leaves unconfirmed slots for operator reconciliation.
+func serveUntilShutdown(shutdown context.Context, server *http.Server, listener net.Listener) error {
+	requests, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	server.BaseContext = func(net.Listener) context.Context { return requests }
+	var handlers sync.WaitGroup
+	handler := server.Handler
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		handler.ServeHTTP(w, r)
+	})
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Serve(listener) }()
+	select {
+	case err := <-stopped:
+		return err
+	case <-shutdown.Done():
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	server.RegisterOnShutdown(cancel)
+	if err := server.Shutdown(ctx); err != nil {
+		return err
+	}
+	// At this point the listener and ordinary HTTP connections are closed.
+	// Every hijacked connection already entered the handler above.
+	done := make(chan struct{})
+	go func() { handlers.Wait(); close(done) }()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return nil
+	}
 }
 
 func initSchema(ctx context.Context, db *sql.DB) error {
