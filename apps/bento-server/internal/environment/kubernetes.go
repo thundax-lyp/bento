@@ -37,6 +37,7 @@ type Kubernetes struct {
 	Port                              int
 	ProbeFence                        FenceProbe
 	inspections                       *inspectionGroup
+	reader                            *pointReader
 }
 
 type object = map[string]any
@@ -130,9 +131,13 @@ func (k Kubernetes) get(ctx context.Context, resource, name string) (fields, err
 		api = "/apis/agents.x-k8s.io/v1beta1/namespaces/" + namespace + "/sandboxes"
 	}
 	if api != "" {
-		// These routes have fixed group/version/resource names. Avoid discovery
-		// on every point read while retaining kubectl's credential handling.
-		args = []string{"get", "--raw", api + "/" + url.PathEscape(name)}
+		path := api + "/" + url.PathEscape(name)
+		if k.reader != nil {
+			if client := k.reader.clientFor(k); client != nil {
+				return client.get(ctx, path)
+			}
+		}
+		args = []string{"get", "--raw", path}
 	}
 	data, err := k.run(ctx, nil, args...)
 	if err != nil {
@@ -207,6 +212,9 @@ func (k Kubernetes) boundVolume(ctx context.Context, claimName, owner string) (s
 
 // An API transport or authentication failure says nothing about the volume.
 func volumeReadError(err error) error {
+	if errors.Is(err, errPointNotFound) {
+		return ErrStorageUnavailable
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && strings.HasPrefix(string(exit.Stderr), "Error from server (NotFound):") {
 		return ErrStorageUnavailable

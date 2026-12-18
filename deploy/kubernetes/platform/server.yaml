@@ -5,6 +5,12 @@ metadata:
     namespace: bento-platform
 spec:
     replicas: 3
+    minReadySeconds: 5
+    strategy:
+        type: RollingUpdate
+        rollingUpdate:
+            maxSurge: 1
+            maxUnavailable: 0
     selector:
         matchLabels:
             app.kubernetes.io/name: bento-server
@@ -48,6 +54,11 @@ spec:
                   ports:
                       - name: http
                         containerPort: 8080
+                  # Allow Service endpoints to converge before SIGTERM closes streams.
+                  lifecycle:
+                      preStop:
+                          sleep:
+                              seconds: 5
                   readinessProbe:
                       tcpSocket:
                           port: http

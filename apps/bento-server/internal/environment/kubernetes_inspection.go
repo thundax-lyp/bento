@@ -13,6 +13,7 @@ import (
 // concurrently share one live Kubernetes probe. Completed probes are never
 // cached. Each caller still checks its own grant and persisted Workspace.
 func (k *Kubernetes) ShareConcurrentInspections() {
+	k.reader = new(pointReader)
 	k.inspections = &inspectionGroup{
 		inflight: make(map[Allocation]*inspection),
 		tokens:   make(map[Allocation]launchCredential),
