@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/auth"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/config"
 	"github.com/thundax-lyp/bento/apps/bento-server/internal/environment"
@@ -143,12 +143,33 @@ func serveUntilShutdown(shutdown context.Context, server *http.Server, listener 
 }
 
 func initSchema(ctx context.Context, db *sql.DB) error {
+	// The advisory lock serializes migrations but not traffic from old replicas.
+	// Roll back the entire migration before retrying transient lock contention.
+	for {
+		err := initSchemaOnce(ctx, db)
+		var pg *pq.Error
+		if !errors.As(err, &pg) || (pg.Code != "55P03" && pg.Code != "40P01") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func initSchemaOnce(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(385087427)"); err != nil {
+		return err
+	}
+	// Avoid holding a chain of DDL locks while waiting on a busy table.
+	if _, err := tx.ExecContext(ctx, "SET LOCAL lock_timeout = '100ms'"); err != nil {
 		return err
 	}
 	for _, schema := range []string{auth.Schema, workspace.Schema, gateway.Schema, operations.Schema} {
