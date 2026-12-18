@@ -27,11 +27,11 @@ func TestKubernetesRouteRefresh(t *testing.T) {
 	work := sha256.Sum256([]byte("work"))
 	fixture := fmt.Sprintf(`#!/bin/sh
 shift 7
-case "$1:$2" in
-get:pvc) echo '{"metadata":{"uid":"claim","labels":{"bento-owner":"%[1]x"}},"spec":{"volumeName":"vol"},"status":{"phase":"Bound"}}';;
-get:pv) echo '{"metadata":{"uid":"pv"},"spec":{"claimRef":{"uid":"claim","name":"workspace-%[2]x","namespace":"ns"}},"status":{"phase":"Bound"}}';;
-get:sandboxes.agents.x-k8s.io) echo '{"metadata":{"uid":"sandbox","labels":{"bento-owner":"%[1]x","bento-pvc":"claim","bento-pv":"pv"}},"spec":{"operatingMode":"Running"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}';;
-get:pod) echo '{"metadata":{"uid":"'"${POD_ID:-pod}"'","ownerReferences":[{"controller":true,"uid":"sandbox"}]},"spec":{"nodeName":"node","volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":"workspace-%[2]x"}}],"containers":[{"name":"dsh","image":"dsh","volumeMounts":[{"name":"workspace","mountPath":"/workspace"}]}]},"status":{"phase":"Running","podIP":"10.0.0.2","conditions":[{"type":"Ready","status":"True"}]}}';;
+case "$1:$2:$3" in
+get:--raw:/api/v1/namespaces/ns/persistentvolumeclaims/*) echo '{"metadata":{"uid":"claim","labels":{"bento-owner":"%[1]x"}},"spec":{"volumeName":"vol"},"status":{"phase":"Bound"}}';;
+get:--raw:/api/v1/persistentvolumes/*) echo '{"metadata":{"uid":"pv"},"spec":{"claimRef":{"uid":"claim","name":"workspace-%[2]x","namespace":"ns"}},"status":{"phase":"Bound"}}';;
+get:--raw:/apis/agents.x-k8s.io/v1beta1/namespaces/ns/sandboxes/*) echo '{"metadata":{"uid":"sandbox","labels":{"bento-owner":"%[1]x","bento-pvc":"claim","bento-pv":"pv"}},"spec":{"operatingMode":"Running"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}';;
+get:--raw:/api/v1/namespaces/ns/pods/*) echo '{"metadata":{"uid":"'"${POD_ID:-pod}"'","ownerReferences":[{"controller":true,"uid":"sandbox"}]},"spec":{"nodeName":"node","volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":"workspace-%[2]x"}}],"containers":[{"name":"dsh","image":"dsh","volumeMounts":[{"name":"workspace","mountPath":"/workspace"}]}]},"status":{"phase":"Running","podIP":"10.0.0.2","conditions":[{"type":"Ready","status":"True"}]}}';;
 exec:*) case "$*" in *mountinfo*) echo "1 0 0:1 / /workspace ${MOUNT_MODE:-rw} - ext4 /dev/test rw";; *) echo fixture;; esac;;
 *) exit 1;;
 esac
