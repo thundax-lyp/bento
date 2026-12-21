@@ -86,6 +86,8 @@
 
 ## 生产运行与恢复
 
+[BF6 验收手册](../BF6-ACCEPTANCE.md) · [第十轮和第十一轮归档](K8S-P01-DEPLOYMENT-VERIFICATION.md#第十轮和第十一轮归档) · [P02 最终长窗与复判](K8S-P02-LOAD-VERIFICATION.md#最终长窗与复判)
+
 - [K8S-P01 部署与访问](K8S-P01-DEPLOYMENT-VERIFICATION.md) · 空 Docker 基线、双集群访问、原生 DSH 流式对话与授权边界。
 - [K8S-P02 负载与过载](K8S-P02-LOAD-VERIFICATION.md)
 - [K8S-P03 平台单节点入口恢复与分级复判](K8S-P03-PLATFORM-NODE-VERIFICATION.md)
