@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -58,9 +59,16 @@ func (k Kubernetes) ObserveLimaLonghornFence(ctx context.Context, sandboxName, o
 	if err != nil || node.Metadata.UID != target.NodeUID || node.Metadata.DeletionTimestamp != nil {
 		return FenceEvidence{}, errors.New("original writer node identity changed")
 	}
+	var before replicaPlacement
 	if powerOffHeld {
 		if !limaStopped(ctx, writer) {
 			return FenceEvidence{}, errors.New("original VM power-off is unconfirmed")
+		}
+		// Stopping the VM prevents future writes, but the isolated engine
+		// may already have acknowledged writes on its local replica alone.
+		before, err = k.replicaPlacement(ctx, target.VolumeHandle, writer)
+		if err != nil {
+			return FenceEvidence{}, err
 		}
 		if err := k.markLimaOutOfService(ctx, writer, target.NodeUID); err != nil {
 			return FenceEvidence{}, err
@@ -79,9 +87,6 @@ func (k Kubernetes) ObserveLimaLonghornFence(ctx context.Context, sandboxName, o
 	source := "lima-cri/longhorn-v1"
 	if powerOffHeld {
 		source = "lima-poweroff/longhorn-v1"
-		if !limaStopped(ctx, writer) {
-			return FenceEvidence{}, errors.New("original VM power-off is no longer confirmed")
-		}
 	} else if !limaRuntimeStopped(ctx, target, pv.Metadata.Name, node.Status.NodeInfo.BootID) {
 		return FenceEvidence{}, errors.New("original guest, CRI or CSI mount cleanup is unconfirmed")
 	}
@@ -94,6 +99,15 @@ func (k Kubernetes) ObserveLimaLonghornFence(ctx context.Context, sandboxName, o
 	if err != nil || currentNode.Metadata.UID != target.NodeUID || currentNode.Metadata.DeletionTimestamp != nil ||
 		currentNode.Status.NodeInfo.BootID != node.Status.NodeInfo.BootID {
 		return FenceEvidence{}, errors.New("original writer changed during fence observation")
+	}
+	if powerOffHeld {
+		after, err := k.replicaPlacement(ctx, target.VolumeHandle, writer)
+		if err != nil || !maps.Equal(before, after) {
+			return FenceEvidence{}, errors.New("Longhorn replica identity or health changed or is unconfirmed")
+		}
+		if !limaStopped(ctx, writer) {
+			return FenceEvidence{}, errors.New("original VM power-off is no longer confirmed")
+		}
 	}
 	return FenceEvidence{Target: target, RuntimeStopped: true, StorageFenced: true,
 		Source: source, ObservedAt: time.Now().UTC(), StorageObservedAt: storageObservedAt}, nil
@@ -193,4 +207,58 @@ func (k Kubernetes) markLimaOutOfService(ctx context.Context, writer, uid string
 	}
 	_, err = k.run(ctx, nil, "patch", "node", writer, "--type=json", "--patch", string(patch))
 	return err
+}
+
+// Placement is a veto only. Matching snapshots do not establish write durability.
+type replicaPlacement map[string]struct{ UID, HealthyAt string }
+
+func (k Kubernetes) replicaPlacement(ctx context.Context, volume, writer string) (replicaPlacement, error) {
+	raw, err := k.run(ctx, nil, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	placement := independentReplicas(raw, volume, writer)
+	if placement == nil {
+		return nil, errors.New("three healthy Longhorn replicas independent of the writer are unconfirmed")
+	}
+	return placement, nil
+}
+
+func independentReplicas(raw []byte, volume, writer string) replicaPlacement {
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				UID               string
+				DeletionTimestamp *string
+			}
+			Spec   struct{ VolumeName, NodeID, FailedAt, HealthyAt string }
+			Status struct{ CurrentState string }
+		}
+	}
+	if volume == "" || writer == "" || json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	nodes := make(replicaPlacement)
+	seen := make(map[string]bool)
+	for _, r := range list.Items {
+		if r.Spec.VolumeName == "" {
+			return nil
+		}
+		if r.Spec.VolumeName != volume {
+			continue
+		}
+		id, uid := r.Spec.NodeID, r.Metadata.UID
+		healthy, err := time.Parse(time.RFC3339Nano, r.Spec.HealthyAt)
+		if _, exists := nodes[id]; exists || !fenceObjectName.MatchString(id) || id == writer || strings.TrimSpace(uid) == "" || seen[uid] ||
+			r.Metadata.DeletionTimestamp != nil || r.Spec.FailedAt != "" || err != nil || healthy.IsZero() ||
+			r.Status.CurrentState != "running" {
+			return nil
+		}
+		seen[uid] = true
+		nodes[id] = struct{ UID, HealthyAt string }{uid, r.Spec.HealthyAt}
+	}
+	if len(nodes) != 3 {
+		return nil
+	}
+	return nodes
 }

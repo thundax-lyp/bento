@@ -303,6 +303,7 @@ func kubernetesProvider(cfg config.Config) environment.Kubernetes {
 		AccessMode: k.AccessMode, Port: k.Port,
 	}
 	provider.WatchHostPathFence = cfg.Destruction != nil && cfg.Destruction.HostPathMeterNamespace != ""
+	provider.ReplacementNamespace = k.RBDProofNamespace
 	provider.ProbeFence = provider.ConfigMapFenceProbe(k.FenceNamespace)
 	provider.ShareConcurrentInspections()
 	return provider

@@ -40,7 +40,8 @@ type Kubernetes struct {
 	StorageClass, Capacity, AppDomain, AccessMode string
 	Port                                          int
 
-	FenceNamespace string
+	FenceNamespace    string
+	RBDProofNamespace string
 }
 
 type Retrieval struct{ Kubeconfig, Context, Image string }
@@ -234,6 +235,10 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	if fenceNamespace != "" && !dnsLabel.MatchString(fenceNamespace) {
 		return Config{}, errors.New("BENTO_FENCE_EVIDENCE_NAMESPACE must be a Kubernetes namespace")
 	}
+	rbdProof := getenv("BENTO_RBD_PROOF_NAMESPACE")
+	if rbdProof != "" && (!dnsLabel.MatchString(rbdProof) || rbdProof == getenv("BENTO_KUBE_NAMESPACE") || rbdProof == fenceNamespace) {
+		return Config{}, errors.New("BENTO_RBD_PROOF_NAMESPACE requires an independent namespace")
+	}
 	retention, err := configuredDuration(getenv, "BENTO_WORKSPACE_RETENTION", 30*24*time.Hour)
 	if err != nil {
 		return Config{}, err
@@ -242,7 +247,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		Listen: listen, DatabaseURL: getenv("BENTO_DATABASE_URL"), Origin: origin, PortalHost: u.Host,
 		Issuer: issuer, ClientID: getenv("BENTO_OIDC_CLIENT_ID"), ClientSecret: getenv("BENTO_OIDC_CLIENT_SECRET"), Members: members,
 		Operators: operators, LocalProviderSocket: socket, LocalEmbedProxyPort: embedPort,
-		Kubernetes: Kubernetes{FenceNamespace: fenceNamespace,
+		Kubernetes: Kubernetes{FenceNamespace: fenceNamespace, RBDProofNamespace: rbdProof,
 			Kubeconfig: getenv("BENTO_KUBECONFIG"), Context: getenv("BENTO_KUBE_CONTEXT"), Namespace: getenv("BENTO_KUBE_NAMESPACE"),
 			Template: getenv("BENTO_SANDBOX_TEMPLATE"), Image: getenv("BENTO_DSH_IMAGE"), RuntimeClass: getenv("BENTO_RUNTIME_CLASS"),
 			StorageClass: getenv("BENTO_STORAGE_CLASS"), Capacity: getenv("BENTO_WORKSPACE_CAPACITY"), AppDomain: domain,

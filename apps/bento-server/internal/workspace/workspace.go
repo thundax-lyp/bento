@@ -205,11 +205,13 @@ func (s Service) inspect(ctx context.Context, r record) (environment.Binding, bo
 	at := time.Now()
 	o, err := s.Provider.Inspect(ctx, r.Allocation)
 
-	if k, ok := s.Provider.(environment.Kubernetes); ok && err == nil && r.instance.Valid && o.Target != r.target.String && o.Confirms(r.Allocation) && o.Instance == r.instance.String && o.Version == r.version.String && o.Volume == r.volume.String {
-		if s.refreshRoute(ctx, k, r, o) {
+	if k, ok := s.Provider.(environment.Kubernetes); ok && err == nil && r.instance.Valid && (o.Target != r.target.String || (k.ReplacementNamespace != "" && o.Instance != r.instance.String)) && o.Confirms(r.Allocation) && o.Version == r.version.String && o.Volume == r.volume.String {
+		if (o.Instance == r.instance.String || k.ConfirmReplacement(ctx, o, r.instance.String)) && s.refreshRoute(ctx, k, r, o) {
 			return o.Binding, true, "", false, false
 		}
-		return empty, false, "", false, true
+		if o.Instance == r.instance.String {
+			return empty, false, "", false, true
+		}
 	}
 	if r.mismatches(o, err) {
 		result, err := s.DB.ExecContext(ctx, `UPDATE default_workspace
@@ -308,7 +310,15 @@ func (s Service) refreshRoute(ctx context.Context, k environment.Kubernetes, r r
 		}
 		return false
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET target=$2,binding_mismatch_at=NULL, mismatch_since=NULL WHERE workspace_id=$1`, r.WorkspaceID, o.Target)
+	if o.Instance != r.instance.String {
+		if !k.ConfirmReplacement(ctx, current, r.instance.String) {
+			return false
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM gateway_grant WHERE workspace_id=$1`, r.WorkspaceID); err != nil {
+			return false
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE default_workspace SET target=$2, instance=$3,binding_mismatch_at=NULL, mismatch_since=NULL WHERE workspace_id=$1`, r.WorkspaceID, o.Target, o.Instance)
 	if err != nil {
 		return false
 	}
