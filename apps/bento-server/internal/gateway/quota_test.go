@@ -411,3 +411,74 @@ func TestTransferQuotaAcrossReplicas(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the periodic retry path with a real blocked PostgreSQL delete.
+// A different stream of the same member must keep its quota.
+func TestConnectionQuotaRetryAfterBlockedRelease(t *testing.T) {
+	dsn := os.Getenv("BENTO_GATEWAY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set BENTO_GATEWAY_TEST_DATABASE_URL to an isolated PostgreSQL database")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(Schema); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	g := quotaGateway(db, "")
+	g.Timing.ConnectionCheckInterval = 20 * time.Millisecond
+	member := "retry-" + g.Quota.OwnerID()
+	defer db.Exec("DELETE FROM gateway_connection_slot WHERE owner_id = $1", g.Quota.OwnerID())
+	closed, err := g.Quota.acquire(ctx, member, connectionSlot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := g.Quota.acquire(ctx, member, connectionSlot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, lockMemberSlots, member); err != nil {
+		t.Fatal(err)
+	}
+	g.Quota.closed.Store(closed, member)
+	blocked, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	g.Quota.release(blocked, closed, member)
+	stop()
+	if _, queued := g.Quota.closed.Load(closed); !queued {
+		t.Fatal("lost blocked release")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	checks, finish := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); g.RunConnectionChecks(checks, db, func(err error) { t.Error(err) }) }()
+	defer func() { finish(); <-done }()
+	for {
+		if _, queued := g.Quota.closed.Load(closed); !queued {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	var count int
+	var remaining string
+	if err := db.QueryRowContext(ctx, "SELECT count(*),min(slot_id) FROM gateway_connection_slot WHERE owner_id=$1", g.Quota.OwnerID()).Scan(&count, &remaining); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || remaining != live {
+		t.Fatalf("unexpected remaining reservations: %d", count)
+	}
+}

@@ -33,6 +33,10 @@ if (!process.argv.includes("--go-only")) {
         "scripts/acceptance/fixtures/provider-signal.test.mjs",
         "scripts/hooks/prettier.test.mjs",
         "scripts/acceptance/ben-10-01-capacity.test.mjs",
+        "scripts/acceptance/bf6-postgres.test.mjs",
+        "scripts/acceptance/bf6-rbd.test.mjs",
+        "scripts/acceptance/bf6-rbd-recovery.test.mjs",
+        "scripts/acceptance/bf6-writer.test.mjs",
         "scripts/acceptance/gateway-audit.test.mjs",
     ]);
     const npm = process.env.npm_execpath;
