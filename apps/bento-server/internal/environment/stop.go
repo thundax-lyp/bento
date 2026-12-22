@@ -44,6 +44,7 @@ type FenceEvidence struct {
 	StorageFenced     bool
 	Source            string
 	StorageObservedAt time.Time
+	Quarantine        *RBDQuarantine `json:",omitempty"`
 }
 
 // FenceProbe is a trusted node/runtime and CSI-specific observer. It must verify
@@ -151,7 +152,7 @@ func (k Kubernetes) Stop(ctx context.Context, target StopTarget) (StopState, err
 }
 
 func (e FenceEvidence) confirms(target FenceTarget, now time.Time, maxAge time.Duration) bool {
-	return e.Target == target && e.RuntimeStopped && e.StorageFenced &&
+	return e.Target == target && (e.RuntimeStopped || e.hasQuarantine(target)) && e.StorageFenced &&
 		!e.ObservedAt.Before(target.RequestedAt) && !e.ObservedAt.After(now) && now.Sub(e.ObservedAt) <= maxAge
 }
 

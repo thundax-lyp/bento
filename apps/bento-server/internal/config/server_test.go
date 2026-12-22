@@ -27,7 +27,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	key := Identity{Issuer: issuer, Subject: "alice"}
 	if cfg.Members[key] != "a" || cfg.Listen != "127.0.0.1:8080" || cfg.Kubernetes.Port != 3000 ||
-		cfg.ConnectionLimit != 6 || cfg.Kubernetes.Context != "sandbox" || cfg.PortalHost != "portal.example.test" || cfg.Kubernetes.FenceNamespace != "" {
+		cfg.ConnectionLimit != 6 || cfg.Kubernetes.Context != "sandbox" || cfg.PortalHost != "portal.example.test" || cfg.Kubernetes.FenceNamespace != "" || cfg.Kubernetes.RBDProofNamespace != "" {
 		t.Fatal("configured members, defaults, and sandbox context were not preserved")
 	}
 	if cfg.GatewayTiming.TicketTTL != time.Minute || cfg.GatewayTiming.SessionTTL != 8*time.Hour ||
@@ -84,6 +84,18 @@ func TestLoadConfig(t *testing.T) {
 	if configured, err := loadConfig(getenv); err != nil || configured.Kubernetes.FenceNamespace != "bento-fence" {
 		t.Fatalf("configured fence namespace did not enable receipt lookup: %v", err)
 	}
+	for _, ns := range []string{"bento", "bento-fence", "bad/name"} {
+		env["BENTO_RBD_PROOF_NAMESPACE"] = ns
+		if _, err := loadConfig(getenv); err == nil {
+			t.Fatalf("accepted unsafe proof namespace %q", ns)
+		}
+	}
+	env["BENTO_RBD_PROOF_NAMESPACE"] = "independent-proof"
+	if c, err := loadConfig(getenv); err != nil || c.Kubernetes.RBDProofNamespace != "independent-proof" {
+		t.Fatalf("independent proof namespace: %v", err)
+	}
+	delete(env, "BENTO_RBD_PROOF_NAMESPACE")
+
 	if err := os.WriteFile(file, []byte(`[{"issuer":"`+issuer+`","subject":"alice","memberId":"a"},{"issuer":"`+issuer+`","subject":"bob","memberId":"a"}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
